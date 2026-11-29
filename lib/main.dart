@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:js_interop';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -80,6 +81,23 @@ void printPrescription(Map v, String patientName) {
   runJs("var w=window.open('','_blank'); if(w){w.document.write(" + jsonEncode(html) + "); w.document.close(); w.focus(); setTimeout(function(){w.print();},400);}");
 }
 
+// Patients sign in with phone + password. Supabase needs an email, so the phone
+// becomes a hidden login email. The doctor can still use his real email.
+const kEmailDomain = 'gmail.com';
+
+String normPhone(String x) {
+  const ar = '٠١٢٣٤٥٦٧٨٩';
+  var out = '';
+  for (final ch in x.trim().split('')) {
+    final i = ar.indexOf(ch);
+    out += i >= 0 ? i.toString() : ch;
+  }
+  return out.replaceAll(' ', '');
+}
+
+bool isValidPhone(String x) => RegExp(r'^01[0125][0-9]{8}$').hasMatch(normPhone(x));
+String phoneToEmail(String x) => 'p' + normPhone(x) + '@' + kEmailDomain;
+
 InputDecoration deco(String label, IconData icon) => InputDecoration(
       labelText: label,
       prefixIcon: Icon(icon, color: kMuted),
@@ -141,6 +159,36 @@ class ClinicApp extends StatelessWidget {
 }
 
 // ---------------- shared widgets ----------------
+// Doctor logo: a file named logo.png in the GitHub repo root. Placeholder until it exists.
+class LogoMark extends StatelessWidget {
+  final double size;
+  const LogoMark({super.key, this.size = 40});
+  @override
+  Widget build(BuildContext context) {
+    final holder = Container(
+      width: size,
+      height: size,
+      color: kPrimary,
+      child: Icon(Icons.medical_services_rounded, color: Colors.white, size: size * 0.55),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.26),
+      child: Container(
+        width: size,
+        height: size,
+        color: Colors.white,
+        child: Image.network(
+          Uri.base.resolve('logo.png').toString(),
+          width: size,
+          height: size,
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => holder,
+        ),
+      ),
+    );
+  }
+}
+
 class Panel extends StatelessWidget {
   final Widget child;
   final EdgeInsets padding;
@@ -242,7 +290,11 @@ Widget logoutButton(BuildContext context) => IconButton(
     );
 
 AppBar pageBar(BuildContext context, String title, {List<Widget> extra = const []}) => AppBar(
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+      title: Row(mainAxisSize: MainAxisSize.min, children: [
+        const LogoMark(size: 32),
+        const SizedBox(width: 10),
+        Flexible(child: Text(title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800))),
+      ]),
       centerTitle: false,
       backgroundColor: kBg,
       foregroundColor: kInk,
@@ -443,41 +495,60 @@ class AuthPage extends StatefulWidget {
 
 class _AuthPageState extends State<AuthPage> {
   bool signup = false, busy = false, hide = true;
-  final email = TextEditingController(),
+  final idCtl = TextEditingController(),
       pass = TextEditingController(),
       name = TextEditingController(),
       phone = TextEditingController();
 
   Future<void> submit() async {
-    final e = email.text.trim();
-    if (!e.contains('@') || !e.contains('.')) {
-      toast(context, 'اكتب إيميل صحيح');
-      return;
-    }
     if (pass.text.length < 6) {
-      toast(context, 'الباسورد 6 حروف على الأقل');
-      return;
-    }
-    if (signup && (name.text.trim().isEmpty || phone.text.trim().length < 8)) {
-      toast(context, 'اكتب الاسم ورقم الموبايل');
+      toast(context, 'الباسورد 6 حروف أو أرقام على الأقل');
       return;
     }
     setState(() => busy = true);
     try {
       if (signup) {
+        if (name.text.trim().length < 3) {
+          toast(context, 'اكتب اسمك بالكامل');
+          return;
+        }
+        if (!isValidPhone(phone.text)) {
+          toast(context, 'رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
+          return;
+        }
+        final ph = normPhone(phone.text);
         await sb.auth.signUp(
-          email: e,
+          email: phoneToEmail(ph),
           password: pass.text,
-          data: {'full_name': name.text.trim(), 'phone': phone.text.trim()},
+          data: {'full_name': name.text.trim(), 'phone': ph},
         );
         if (sb.auth.currentSession == null && mounted) {
-          toast(context, 'اتبعتلك إيميل تأكيد، افتحه وبعدين سجل دخول');
+          toast(context, 'الحساب اتعمل، سجل دخول');
         }
       } else {
-        await sb.auth.signInWithPassword(email: e, password: pass.text);
+        final id = idCtl.text.trim();
+        String email;
+        if (id.contains('@')) {
+          email = id; // doctor / admin account
+        } else if (isValidPhone(id)) {
+          email = phoneToEmail(id);
+        } else {
+          toast(context, 'رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
+          return;
+        }
+        await sb.auth.signInWithPassword(email: email, password: pass.text);
       }
     } on AuthException catch (err) {
-      if (mounted) toast(context, err.message);
+      final m = err.message.toLowerCase();
+      if (mounted) {
+        if (m.contains('already')) {
+          toast(context, 'الرقم ده مسجل قبل كده، سجل دخول');
+        } else if (m.contains('invalid login')) {
+          toast(context, 'الرقم أو الباسورد غلط');
+        } else {
+          toast(context, err.message);
+        }
+      }
     } catch (err) {
       if (mounted) toast(context, 'حصل خطأ: ' + err.toString());
     } finally {
@@ -493,15 +564,7 @@ class _AuthPageState extends State<AuthPage> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
               child: Column(children: [
-                Container(
-                  width: 84,
-                  height: 84,
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(colors: [kPrimary, kPrimaryDark]),
-                    borderRadius: BorderRadius.circular(26),
-                  ),
-                  child: const Icon(Icons.medical_services_rounded, color: Colors.white, size: 42),
-                ),
+                const LogoMark(size: 96),
                 const SizedBox(height: 16),
                 const Text('د/ محمد العزب',
                     style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk)),
@@ -517,10 +580,19 @@ class _AuthPageState extends State<AuthPage> {
                     if (signup) ...[
                       TextField(controller: name, textInputAction: TextInputAction.next, decoration: deco('الاسم بالكامل', Icons.person_outline)),
                       const SizedBox(height: 12),
-                      TextField(controller: phone, keyboardType: TextInputType.phone, decoration: deco('رقم الموبايل', Icons.phone_outlined)),
-                      const SizedBox(height: 12),
-                    ],
-                    TextField(controller: email, keyboardType: TextInputType.emailAddress, decoration: deco('الإيميل', Icons.mail_outline)),
+                      TextField(
+                        controller: phone,
+                        keyboardType: TextInputType.phone,
+                        maxLength: 11,
+                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9٠-٩]'))],
+                        decoration: deco('رقم الموبايل (11 رقم)', Icons.phone_outlined).copyWith(counterText: ''),
+                      ),
+                    ] else
+                      TextField(
+                        controller: idCtl,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: deco('رقم الموبايل', Icons.phone_outlined),
+                      ),
                     const SizedBox(height: 12),
                     TextField(
                       controller: pass,
@@ -874,7 +946,13 @@ class _PatientsTabState extends State<PatientsTab> {
         content: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: name, decoration: deco('الاسم', Icons.person_outline)),
           const SizedBox(height: 12),
-          TextField(controller: phone, keyboardType: TextInputType.phone, decoration: deco('رقم الموبايل', Icons.phone_outlined)),
+          TextField(
+            controller: phone,
+            keyboardType: TextInputType.phone,
+            maxLength: 11,
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9٠-٩]'))],
+            decoration: deco('رقم الموبايل (11 رقم)', Icons.phone_outlined).copyWith(counterText: ''),
+          ),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
@@ -883,10 +961,14 @@ class _PatientsTabState extends State<PatientsTab> {
       ),
     );
     if (ok == true && name.text.trim().isNotEmpty) {
+      if (!isValidPhone(phone.text)) {
+        if (mounted) toast(context, 'رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
+        return;
+      }
       await sb.from('patients').insert({
         'clinic_id': widget.clinicId,
         'full_name': name.text.trim(),
-        'phone': phone.text.trim(),
+        'phone': normPhone(phone.text),
       });
       setState(() => f = load());
     }
@@ -1384,7 +1466,11 @@ class _PatientHomeState extends State<PatientHome> {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(txt(widget.clinic['name']), style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
+                  Row(children: [
+                    const LogoMark(size: 48),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(txt(widget.clinic['name']), style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900))),
+                  ]),
                   const SizedBox(height: 6),
                   if (txt(widget.clinic['address']).isNotEmpty)
                     Row(children: [
