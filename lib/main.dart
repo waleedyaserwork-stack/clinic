@@ -112,6 +112,30 @@ class ClinicApp extends StatelessWidget {
           colorScheme: ColorScheme.fromSeed(seedColor: kPrimary),
           scaffoldBackgroundColor: kBg,
         ),
+        builder: (context, child) {
+          final mq = MediaQuery.of(context);
+          final inner = child ?? const SizedBox.shrink();
+          if (mq.size.width < 700) return inner;
+          // Wide screen (computer): show the app inside a phone-sized frame.
+          final h = (mq.size.height - 32).clamp(500.0, 900.0).toDouble();
+          const w = 420.0;
+          return Container(
+            color: const Color(0xFFCBD5E1),
+            alignment: Alignment.center,
+            child: Container(
+              width: w,
+              height: h,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(32),
+                boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 40, offset: Offset(0, 16))],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(32),
+                child: MediaQuery(data: mq.copyWith(size: Size(w, h)), child: inner),
+              ),
+            ),
+          );
+        },
         home: const AuthGate(),
       );
 }
