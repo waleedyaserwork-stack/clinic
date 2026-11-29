@@ -46,7 +46,7 @@ class AuthGate extends StatelessWidget {
   Widget build(BuildContext context) => StreamBuilder<AuthState>(
         stream: sb.auth.onAuthStateChange,
         builder: (_, __) =>
-            sb.auth.currentSession == null ? const AuthPage() : const RoleRouter();
+            sb.auth.currentSession == null ? const AuthPage() : const RoleRouter(),
       );
 }
 
