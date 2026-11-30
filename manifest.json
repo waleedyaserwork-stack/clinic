@@ -1,11 +1,11 @@
 {
-  "name": "عيادة د. محمد العزب",
+  "name": "العيادة",
   "short_name": "العيادة",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#F3F6F8",
+  "background_color": "#F3F6FC",
   "theme_color": "#1E40AF",
   "lang": "ar",
   "dir": "rtl",
