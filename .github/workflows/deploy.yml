@@ -25,7 +25,7 @@ jobs:
               logo = Image.open(found[0]).convert('RGBA')
           else:
               n = 512
-              logo = Image.new('RGBA', (n, n), (15, 118, 110, 255))
+              logo = Image.new('RGBA', (n, n), (30, 64, 175, 255))
               d = ImageDraw.Draw(logo)
               d.rectangle([n // 2 - 46, n // 2 - 138, n // 2 + 46, n // 2 + 138], fill=(255, 255, 255, 255))
               d.rectangle([n // 2 - 138, n // 2 - 46, n // 2 + 138, n // 2 + 46], fill=(255, 255, 255, 255))
@@ -52,7 +52,7 @@ jobs:
             "display": "standalone",
             "orientation": "portrait",
             "background_color": "#F3F6F8",
-            "theme_color": "#0F766E",
+            "theme_color": "#1E40AF",
             "lang": "ar",
             "dir": "rtl",
             "icons": [
@@ -64,7 +64,7 @@ jobs:
           }
           EOF2
           sed -i 's|<title>.*</title>|<title>العيادة</title>|' web/index.html
-          sed -i 's|<head>|<head>\n  <meta name="theme-color" content="#0F766E">\n  <meta name="mobile-web-app-capable" content="yes">\n  <style>html,body{overscroll-behavior:none;background:#CBD5E1}</style>|' web/index.html
+          sed -i 's|<head>|<head>\n  <meta name="theme-color" content="#1E40AF">\n  <meta name="mobile-web-app-capable" content="yes">\n  <style>html,body{overscroll-behavior:none;background:#CBD5E1}</style>|' web/index.html
       - run: flutter pub get
       - run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
       - uses: peaceiris/actions-gh-pages@v4
