@@ -1,10 +1,13 @@
-name: Build and publish web app
+name: Deploy to GitHub Pages
+
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,7 +23,7 @@ jobs:
           python3 - <<'PY'
           import glob
           from PIL import Image, ImageDraw
-          found = sorted(glob.glob('logo.*'))
+          found = sorted(glob.glob('[lL][oO][gG][oO].*'))
           if found:
               logo = Image.open(found[0]).convert('RGBA')
           else:
@@ -45,13 +48,13 @@ jobs:
           PY
           cat > web/manifest.json <<'EOF2'
           {
-            "name": "عيادة د. محمد العزب",
+            "name": "العيادة",
             "short_name": "العيادة",
             "start_url": ".",
             "scope": ".",
             "display": "standalone",
             "orientation": "portrait",
-            "background_color": "#F3F6F8",
+            "background_color": "#F3F6FC",
             "theme_color": "#1E40AF",
             "lang": "ar",
             "dir": "rtl",
@@ -65,6 +68,43 @@ jobs:
           EOF2
           sed -i 's|<title>.*</title>|<title>العيادة</title>|' web/index.html
           sed -i 's|<head>|<head>\n  <meta name="theme-color" content="#1E40AF">\n  <meta name="mobile-web-app-capable" content="yes">\n  <style>html,body{overscroll-behavior:none;background:#CBD5E1}</style>|' web/index.html
+      - run: flutter pub add image_picker
+      - name: Add fonts (Plus Jakarta Sans and IBM Plex Sans Arabic)
+        continue-on-error: true
+        run: |
+          python3 - <<'PY'
+          import re, os, urllib.request, urllib.parse
+          UA = 'Mozilla/5.0 (Macintosh; U; Intel Mac OS X 10_6_8; en-us) AppleWebKit/533.21.1 (KHTML, like Gecko) Version/5.0.5 Safari/533.21.1'
+          def get(u):
+              return urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': UA}), timeout=60).read()
+          fams = [('Jakarta', 'Plus Jakarta Sans', [400, 500, 600, 700, 800]),
+                  ('IBMPlexArabic', 'IBM Plex Sans Arabic', [300, 400, 500, 600, 700])]
+          os.makedirs('assets/fonts', exist_ok=True)
+          blocks = []
+          for key, name, weights in fams:
+              css = get('https://fonts.googleapis.com/css?family=' + urllib.parse.quote(name) + ':' + ','.join(map(str, weights))).decode()
+              items = []
+              for m in re.finditer(r'@font-face\s*\{(.*?)\}', css, re.S):
+                  b = m.group(1)
+                  w = re.search(r'font-weight:\s*(\d+)', b)
+                  u = re.search(r'url\((https?://[^)]+)\)', b)
+                  if not (w and u):
+                      continue
+                  fn = 'assets/fonts/%s-%s.ttf' % (key, w.group(1))
+                  open(fn, 'wb').write(get(u.group(1)))
+                  items.append("        - asset: %s\n          weight: %s\n" % (fn, w.group(1)))
+              if items:
+                  blocks.append("    - family: %s\n      fonts:\n%s" % (key, ''.join(i.replace('        ', '        ', 1) for i in items)))
+          if not blocks:
+              raise SystemExit('no fonts downloaded, skipping')
+          p = open('pubspec.yaml').read()
+          fonts = "  fonts:\n" + ''.join(blocks)
+          if re.search(r'^  fonts:', p, re.M):
+              raise SystemExit('fonts already set')
+          p = re.sub(r'^flutter:\s*\n', 'flutter:\n' + fonts, p, count=1, flags=re.M)
+          open('pubspec.yaml', 'w').write(p)
+          print('fonts added')
+          PY
       - run: flutter pub get
       - run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
       - uses: peaceiris/actions-gh-pages@v4
