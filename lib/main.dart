@@ -11,9 +11,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 const supabaseUrl = 'https://jlskqdygbzigqomwctwl.supabase.co';
 const supabaseAnonKey = 'sb_publishable_Uop1Pwr-pUIrbIzDQEDI1g_fkgPvoVQ';
 
-const kPrimary = Color(0xFF0F766E);
-const kPrimaryDark = Color(0xFF134E4A);
-const kBg = Color(0xFFF3F6F8);
+const kPrimary = Color(0xFF1E40AF);
+const kPrimaryDark = Color(0xFF172A73);
+const kCoral = Color(0xFFFF6B57);
+const kBg = Color(0xFFF2F5FB);
 const kInk = Color(0xFF0F172A);
 const kMuted = Color(0xFF64748B);
 const kLine = Color(0xFFE2E8F0);
@@ -23,7 +24,32 @@ final sb = Supabase.instance.client;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
+  // If any screen crashes, show the error text instead of a blank page.
+  ErrorWidget.builder = (details) => Material(
+        color: Colors.white,
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Text(details.exceptionAsString(), style: const TextStyle(color: Colors.red, fontSize: 12)),
+          ),
+        ),
+      );
+  try {
+    await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
+  } catch (e) {
+    runApp(MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Directionality(textDirection: TextDirection.ltr, child: Text('Startup error: ' + e.toString())),
+          ),
+        ),
+      ),
+    ));
+    return;
+  }
   runApp(const ClinicApp());
 }
 
@@ -400,7 +426,7 @@ class VisitCard extends StatelessWidget {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: const Color(0xFFF0FDFA), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: const Color(0xFFEFF4FF), borderRadius: BorderRadius.circular(12)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Row(children: [
                 Icon(Icons.medication_rounded, color: kPrimary, size: 20),
@@ -700,6 +726,49 @@ class _DoctorShellState extends State<DoctorShell> {
   }
 }
 
+List<Widget> doctorApptButtons(BuildContext context, Map a, VoidCallback refresh) => [
+      OutlinedButton.icon(
+        icon: const Icon(Icons.edit_calendar_rounded),
+        label: const Text('تغيير الميعاد'),
+        onPressed: () async {
+          await Navigator.push(context, MaterialPageRoute(builder: (ctx) => BookPage(
+                clinicId: a['clinic_id'].toString(),
+                doctorId: a['doctor_id'].toString(),
+                rescheduleId: a['id'].toString(),
+                asDoctor: true,
+                onBooked: () => Navigator.pop(ctx),
+              )));
+          refresh();
+        },
+      ),
+      OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFDC2626)),
+        icon: const Icon(Icons.event_busy_rounded),
+        label: const Text('إلغاء الحجز'),
+        onPressed: () async {
+          final ok = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('إلغاء الحجز؟'),
+              content: const Text('الميعاد هيتلغي وهيفضى لمريض تاني.'),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لا')),
+                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('أيوه، إلغاء')),
+              ],
+            ),
+          );
+          if (ok == true) {
+            try {
+              await sb.from('appointments').update({'status': 'cancelled'}).eq('id', a['id']);
+            } catch (e) {
+              if (context.mounted) toast(context, 'مقدرتش ألغي الحجز');
+            }
+            refresh();
+          }
+        },
+      ),
+    ];
+
 class DoctorToday extends StatefulWidget {
   final Map clinic;
   const DoctorToday({super.key, required this.clinic});
@@ -829,6 +898,7 @@ class _DoctorTodayState extends State<DoctorToday> {
                                   reload();
                                 },
                               ),
+                              ...doctorApptButtons(context, a, reload),
                             ])
                           : null,
                     ),
@@ -900,7 +970,16 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
                     kids.add(SectionTitle(d));
                     lastDay = d;
                   }
-                  kids.add(Padding(padding: const EdgeInsets.only(bottom: 10), child: ApptTile(a: a, showPatient: true)));
+                  kids.add(Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: ApptTile(
+                      a: a,
+                      showPatient: true,
+                      actions: a['status'] == 'booked'
+                          ? Wrap(spacing: 8, runSpacing: 8, children: doctorApptButtons(context, a, () => setState(() => f = load())))
+                          : null,
+                    ),
+                  ));
                 }
                 return ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: kids);
               },
@@ -1054,6 +1133,32 @@ class _PatientDetailState extends State<PatientDetail> {
     return List<dynamic>.from(r);
   }
 
+  Future<void> deletePatient() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف المريض؟'),
+        content: Text('هيتحذف ' + txt(p['full_name']) + ' مع كل مواعيده وزياراته وروشتاته نهائيا، ومينفعش ترجعهم.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لا')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('احذف نهائيا'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      try {
+        await sb.from('patients').delete().eq('id', p['id']);
+        if (mounted) Navigator.pop(context);
+      } catch (e) {
+        if (mounted) toast(context, 'مقدرتش أحذف المريض');
+      }
+    }
+  }
+
   Future<void> editMedical() async {
     final al = TextEditingController(text: txt(p['allergies']));
     final ch = TextEditingController(text: txt(p['chronic_conditions']));
@@ -1088,6 +1193,13 @@ class _PatientDetailState extends State<PatientDetail> {
           foregroundColor: kInk,
           elevation: 0,
           scrolledUnderElevation: 0,
+          actions: [
+            IconButton(
+              tooltip: 'حذف المريض',
+              icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626)),
+              onPressed: deletePatient,
+            ),
+          ],
         ),
         floatingActionButton: FloatingActionButton.extended(
           icon: const Icon(Icons.add_rounded),
@@ -1490,7 +1602,7 @@ class _PatientHomeState extends State<PatientHome> {
                   const SizedBox(height: 14),
                   Wrap(spacing: 8, runSpacing: 8, children: [
                     FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: kPrimaryDark),
+                      style: FilledButton.styleFrom(backgroundColor: kCoral, foregroundColor: Colors.white),
                       onPressed: widget.goBook,
                       icon: const Icon(Icons.add_rounded),
                       label: const Text('احجز ميعاد', style: TextStyle(fontWeight: FontWeight.w800)),
@@ -1532,7 +1644,8 @@ class BookPage extends StatefulWidget {
   final String clinicId, doctorId;
   final VoidCallback onBooked;
   final String? rescheduleId;
-  const BookPage({super.key, required this.clinicId, required this.doctorId, required this.onBooked, this.rescheduleId});
+  final bool asDoctor;
+  const BookPage({super.key, required this.clinicId, required this.doctorId, required this.onBooked, this.rescheduleId, this.asDoctor = false});
   @override
   State<BookPage> createState() => _BookPageState();
 }
@@ -1588,7 +1701,7 @@ class _BookPageState extends State<BookPage> {
     setState(() => busy = true);
     try {
       if (widget.rescheduleId != null) {
-        await sb.rpc('reschedule_my_appointment', params: {'p_appt': widget.rescheduleId, 'p_start': slot});
+        await sb.rpc(widget.asDoctor ? 'doctor_reschedule_appointment' : 'reschedule_my_appointment', params: {'p_appt': widget.rescheduleId, 'p_start': slot});
       } else {
         await sb.rpc('book_appointment', params: {
           'p_clinic': widget.clinicId,
@@ -1678,7 +1791,7 @@ class _BookPageState extends State<BookPage> {
                     if (slot != null)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
-                        child: Panel(color: const Color(0xFFF0FDFA), child: Text('ميعادك: ' + fmtFull(slot), style: const TextStyle(fontWeight: FontWeight.w800, color: kPrimaryDark))),
+                        child: Panel(color: const Color(0xFFEFF4FF), child: Text('ميعادك: ' + fmtFull(slot), style: const TextStyle(fontWeight: FontWeight.w800, color: kPrimaryDark))),
                       ),
                     FilledButton(
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54), backgroundColor: kPrimary),
