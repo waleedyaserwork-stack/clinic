@@ -41,6 +41,15 @@
       var s = await r.pushManager.getSubscription();
       return s ? s.endpoint : '';
     },
+    subscription: async function () {
+      if (!('serviceWorker' in navigator)) return '';
+      var r = await navigator.serviceWorker.getRegistration();
+      if (!r) return '';
+      var s = await r.pushManager.getSubscription();
+      return s ? JSON.stringify(s) : '';
+    },
+    pref: function (k) { try { return localStorage.getItem('cp_' + k) || ''; } catch (e) { return ''; } },
+    setPref: function (k, v) { try { localStorage.setItem('cp_' + k, v); } catch (e) {} },
     disable: async function () {
       var r = await navigator.serviceWorker.getRegistration();
       if (!r) return '';
