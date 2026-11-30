@@ -1881,6 +1881,7 @@ class _PatientDetailState extends State<PatientDetail> {
               Text('أمراض مزمنة: ' + (txt(p['chronic_conditions']).isEmpty ? 'لا يوجد' : txt(p['chronic_conditions']))),
             ]),
           ),
+          DoctorRemindersList(key: ValueKey(f), patientId: p['id'].toString()),
           const SectionTitle('سجل الزيارات'),
           FutureBuilder<List<dynamic>>(
             future: f,
@@ -1914,6 +1915,7 @@ class _Med {
       dose = TextEditingController(),
       freq = TextEditingController(),
       duration = TextEditingController();
+  List<String> times = [];
 }
 
 class AddVisit extends StatefulWidget {
@@ -1967,6 +1969,27 @@ class _AddVisitState extends State<AddVisit> {
             }
       ];
       if (items.isNotEmpty) await sb.from('prescription_items').insert(items);
+      var reminderError = '';
+      try {
+        final today = DateTime.now();
+        final rem = [
+          for (final m in meds)
+            if (m.medicine.text.trim().isNotEmpty && m.times.isNotEmpty)
+              {
+                'clinic_id': widget.clinicId,
+                'patient_id': widget.patientId,
+                'user_id': null,
+                'medicine': m.medicine.text.trim(),
+                'dose': m.dose.text.trim().isEmpty ? null : m.dose.text.trim(),
+                'times': m.times,
+                'end_date': isoDate(DateTime(today.year, today.month, today.day + guessDays(m.duration.text) - 1)),
+              }
+        ];
+        if (rem.isNotEmpty) await sb.from('med_reminders').insert(rem);
+      } catch (e) {
+        reminderError = e.toString();
+      }
+      if (reminderError.isNotEmpty && mounted) toast(context, 'اتحفظ الكشف لكن التذكيرات مااتسجلتش: ' + reminderError);
       if (widget.appointmentId != null) {
         await sb.from('appointments').update({'status': 'completed'}).eq('id', widget.appointmentId!);
       }
@@ -2061,6 +2084,8 @@ class _AddVisitState extends State<AddVisit> {
                   ]),
                   const SizedBox(height: 10),
                   TextField(controller: meds[k].duration, decoration: deco('المدة', Icons.timelapse_rounded)),
+                  const SizedBox(height: 12),
+                  DoseTimes(meds[k], key: ObjectKey(meds[k])),
                 ]),
               ),
             ),
@@ -2094,6 +2119,11 @@ class _PatientShellState extends State<PatientShell> {
       'p_name': m['full_name'] ?? '',
       'p_phone': m['phone'] ?? '',
     });
+    reg.then((_) {
+      Future.delayed(const Duration(milliseconds: 900), () {
+        if (mounted) maybeAskPush(context);
+      });
+    }).catchError((_) {});
   }
 
   @override
@@ -3288,13 +3318,7 @@ class _RemindersPageState extends State<RemindersPage> {
     try {
       final res = await _pushEnable(vapidKey.toJS).toDart;
       final sub = Map<String, dynamic>.from(jsonDecode(res.toDart));
-      final keys = Map<String, dynamic>.from(sub['keys'] ?? {});
-      await sb.from('push_subscriptions').upsert({
-        'endpoint': sub['endpoint'],
-        'p256dh': keys['p256dh'],
-        'auth': keys['auth'],
-        'user_id': sb.auth.currentUser!.id,
-      }, onConflict: 'endpoint');
+      await saveSubscription(sub);
       if (mounted) toast(context, L('تم تفعيل التذكيرات ✅', 'Reminders enabled ✅'));
     } catch (e) {
       final s = e.toString();
@@ -3398,54 +3422,15 @@ class _RemindersPageState extends State<RemindersPage> {
     );
   }
 
-  Future<void> openEditor({String medicine = '', int perDay = 1, int days = 7}) async {
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
-      builder: (ctx) => ReminderEditor(medicine: medicine, times: defaultTimes(perDay), days: days),
-    );
-    if (ok == true) await load();
-  }
-
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(L('تذكيراتي', 'Reminders'), style: const TextStyle(fontWeight: FontWeight.w700)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
-        floatingActionButton: FloatingActionButton.extended(
-          backgroundColor: kPrimary,
-          foregroundColor: Colors.white,
-          onPressed: () => openEditor(),
-          icon: const Icon(Icons.add_rounded),
-          label: Text(L('تذكير جديد', 'New reminder')),
-        ),
         body: loading
             ? const Center(child: CircularProgressIndicator())
             : ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 100), children: [
                 statusCard(),
-                if (suggestions.isNotEmpty) ...[
-                  SectionTitle(L('من روشتتك', 'From your prescription')),
-                  for (final s in suggestions)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Panel(
-                        onTap: () => openEditor(medicine: s['medicine']!, perDay: guessTimesPerDay(s['frequency']!), days: guessDays(s['duration']!)),
-                        child: Row(children: [
-                          const Icon(Icons.medication_rounded, color: kPrimary),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              mat.Text(s['medicine']!, style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-                              if (s['frequency']!.isNotEmpty || s['duration']!.isNotEmpty) mat.Text((s['frequency']! + '  ' + s['duration']!).trim(), style: const TextStyle(color: kMuted, fontSize: 12.5)),
-                            ]),
-                          ),
-                          mat.Text(L('اعمل تذكير', 'Add reminder'), style: const TextStyle(color: kPrimary, fontWeight: FontWeight.w700, fontSize: 12.5)),
-                        ]),
-                      ),
-                    ),
-                ],
-                SectionTitle(L('تذكيراتي', 'My reminders')),
-                if (reminders.isEmpty) Empty(Icons.alarm_off_outlined, L('مفيش تذكيرات لسه', 'No reminders yet')),
+                SectionTitle(L('مواعيد الدواء من دكتورك', 'Medicine times from your doctor')),
+                if (reminders.isEmpty) Empty(Icons.alarm_off_outlined, L('مفيش مواعيد دواء لسه. الدكتور هيسجلها لك.', 'No medicine times yet. Your doctor will add them.')),
                 for (final r in reminders)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -3459,20 +3444,6 @@ class _RemindersPageState extends State<RemindersPage> {
                             mat.Text(L('لحد ', 'Until ') + txt(r['end_date']), style: const TextStyle(color: kMuted, fontSize: 12)),
                           ]),
                         ),
-                        Switch(
-                          value: r['active'] == true,
-                          onChanged: (v) async {
-                            await sb.from('med_reminders').update({'active': v}).eq('id', r['id']);
-                            load();
-                          },
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626)),
-                          onPressed: () async {
-                            await sb.from('med_reminders').delete().eq('id', r['id']);
-                            load();
-                          },
-                        ),
                       ]),
                     ),
                   ),
@@ -3480,89 +3451,254 @@ class _RemindersPageState extends State<RemindersPage> {
       );
 }
 
-class ReminderEditor extends StatefulWidget {
-  final String medicine;
-  final List<String> times;
-  final int days;
-  const ReminderEditor({super.key, required this.medicine, required this.times, required this.days});
-  @override
-  State<ReminderEditor> createState() => _ReminderEditorState();
+// =================== NEW IN v7: doctor sets dose times, patient is asked to allow notifications ===================
+@JS('clinicPush.subscription')
+external JSPromise<JSString> _pushSubscription();
+@JS('clinicPush.pref')
+external JSString _pushPref(JSString k);
+@JS('clinicPush.setPref')
+external void _pushSetPref(JSString k, JSString v);
+
+Future<void> saveSubscription(Map<String, dynamic> sub) async {
+  final keys = Map<String, dynamic>.from(sub['keys'] ?? {});
+  await sb.rpc('claim_push_subscription', params: {'p_endpoint': sub['endpoint'], 'p_p256dh': keys['p256dh'], 'p_auth': keys['auth']});
 }
 
-class _ReminderEditorState extends State<ReminderEditor> {
-  late final TextEditingController med = TextEditingController(text: widget.medicine);
-  late final TextEditingController days = TextEditingController(text: widget.days.toString());
-  late List<String> times = List<String>.from(widget.times);
-  bool busy = false;
-
-  Future<void> addTime() async {
-    final t = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 9, minute: 0));
-    if (t == null) return;
-    final s = _hhmm5(t);
-    if (!times.contains(s)) setState(() => times = ([...times, s]..sort()));
-  }
-
-  Future<void> save() async {
-    final m = med.text.trim();
-    final n = int.tryParse(_latin(days.text.trim())) ?? 0;
-    if (m.isEmpty || times.isEmpty || n < 1) {
-      toast(context, L('اكتب اسم الدواء وحدد وقت واحد على الأقل وعدد الأيام.', 'Enter the medicine, at least one time, and the number of days.'));
+// Shown once a day to a patient who has not allowed notifications yet (and on iPhone, explains the Home Screen step).
+Future<void> maybeAskPush(BuildContext context) async {
+  try {
+    Map<String, dynamic> sup;
+    try {
+      sup = Map<String, dynamic>.from(jsonDecode(_pushSupport().toDart));
+    } catch (_) {
       return;
     }
+    final ios = sup['ios'] == true, standalone = sup['standalone'] == true;
+    final canPush = sup['sw'] == true && sup['push'] == true;
+    if (!(ios && !standalone) && !canPush) return;
+    if (canPush && sup['perm'] == 'granted') {
+      // Already allowed on this phone: make sure this account owns the subscription.
+      final s = (await _pushSubscription().toDart).toDart;
+      if (s.isNotEmpty) {
+        await saveSubscription(Map<String, dynamic>.from(jsonDecode(s)));
+        return;
+      }
+    }
+    if (canPush && sup['perm'] == 'denied') return;
+    final last = int.tryParse(_pushPref('pushAsk'.toJS).toDart) ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch - last < 24 * 3600 * 1000) return;
+    if (!context.mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => PushPromptSheet(sup: sup),
+    );
+    _pushSetPref('pushAsk'.toJS, DateTime.now().millisecondsSinceEpoch.toString().toJS);
+  } catch (_) {}
+}
+
+class PushPromptSheet extends StatefulWidget {
+  final Map<String, dynamic> sup;
+  const PushPromptSheet({super.key, required this.sup});
+  @override
+  State<PushPromptSheet> createState() => _PushPromptSheetState();
+}
+
+class _PushPromptSheetState extends State<PushPromptSheet> {
+  String vapidKey = '';
+  bool busy = false;
+  @override
+  void initState() {
+    super.initState();
+    // Loaded now so the allow button can ask the phone straight away (phones require it right after the tap).
+    sb.from('app_public').select('v').eq('k', 'vapid_public').maybeSingle().then((k) {
+      if (mounted) setState(() => vapidKey = k == null ? '' : txt(k['v']));
+    }).catchError((_) {});
+  }
+
+  Future<void> allow() async {
     setState(() => busy = true);
     try {
-      final today = DateTime.now();
-      final end = DateTime(today.year, today.month, today.day + n - 1);
-      await sb.from('med_reminders').insert({
-        'user_id': sb.auth.currentUser!.id,
-        'medicine': m,
-        'times': times,
-        'end_date': isoDate(end),
-      });
-      if (mounted) Navigator.pop(context, true);
+      final res = await _pushEnable(vapidKey.toJS).toDart;
+      await saveSubscription(Map<String, dynamic>.from(jsonDecode(res.toDart)));
+      if (mounted) {
+        toast(context, L('تم تفعيل التذكيرات ✅', 'Reminders enabled ✅'));
+        Navigator.pop(context);
+      }
     } catch (e) {
       if (mounted) {
-        toast(context, L('حصل خطأ: ', 'Error: ') + e.toString());
+        toast(context, e.toString().contains('denied') ? L('الإشعارات مرفوضة. فعّلها من إعدادات الموبايل للتطبيق ده.', 'Notifications were blocked. Allow them in the phone settings for this app.') : L('مقدرتش أفعّل التذكيرات: ', "Couldn't enable reminders: ") + e.toString());
         setState(() => busy = false);
       }
     }
   }
 
+  Widget step(int n, String ar, String en) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(color: kPrimary, shape: BoxShape.circle),
+            child: mat.Text(n.toString(), style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: mat.Text(L(ar, en), style: const TextStyle(color: kInk, height: 1.5))),
+        ]),
+      );
+
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
+  Widget build(BuildContext context) {
+    final needHome = widget.sup['ios'] == true && widget.sup['standalone'] != true;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            mat.Text(L('تذكير دواء', 'Medicine reminder'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kInk)),
-            const SizedBox(height: 14),
-            TextField(controller: med, decoration: deco(L('اسم الدواء', 'Medicine'), Icons.medication_rounded)),
-            const SizedBox(height: 14),
-            mat.Text(L('المواعيد (كل يوم)', 'Times (every day)'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final t in times)
-                InputChip(
-                  label: mat.Text(_show12(t)),
-                  onPressed: () async {
-                    final p = t.split(':');
-                    final nt = await showTimePicker(context: context, initialTime: TimeOfDay(hour: int.parse(p[0]), minute: int.parse(p[1])));
-                    if (nt == null) return;
-                    setState(() => times = (times.where((x) => x != t).toList()..add(_hhmm5(nt))..sort()));
-                  },
-                  onDeleted: () => setState(() => times = times.where((x) => x != t).toList()),
-                ),
-              ActionChip(avatar: const Icon(Icons.add_rounded, size: 18), label: Text(L('وقت', 'Time')), onPressed: addTime),
-            ]),
-            const SizedBox(height: 14),
-            TextField(controller: days, keyboardType: TextInputType.number, decoration: deco(L('عدد الأيام', 'Number of days'), Icons.date_range_rounded)),
-            const SizedBox(height: 18),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: kPrimary, minimumSize: const Size.fromHeight(52)),
-              onPressed: busy ? null : save,
-              child: Text(L('حفظ التذكير', 'Save reminder'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            Center(
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: kPrimary.withAlpha(24), shape: BoxShape.circle),
+                child: const Icon(Icons.notifications_active_rounded, color: kPrimary, size: 34),
+              ),
             ),
+            const SizedBox(height: 14),
+            Center(child: mat.Text(L('فعّل تذكيرات الدواء', 'Turn on medicine reminders'), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: kInk))),
+            const SizedBox(height: 8),
+            mat.Text(L('الدكتور هيحدد مواعيد الدواء وإحنا نبعتلك إشعار في كل ميعاد.', 'Your doctor sets the medicine times and we send you a notification at each one.'), textAlign: TextAlign.center, style: const TextStyle(color: kMuted, height: 1.5)),
+            const SizedBox(height: 16),
+            if (needHome) ...[
+              mat.Text(L('على الأيفون لازم الأول تضيف التطبيق للشاشة الرئيسية:', 'On iPhone, first add the app to the Home Screen:'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+              const SizedBox(height: 10),
+              step(1, 'افتح الموقع من متصفح Safari (مش كروم).', 'Open this site in Safari (not Chrome).'),
+              step(2, 'اضغط زر المشاركة (المربع اللي فيه سهم لفوق) في أسفل الشاشة.', 'Tap the Share button (square with an arrow) at the bottom.'),
+              step(3, 'اختار "إضافة إلى الشاشة الرئيسية" (Add to Home Screen) ثم "إضافة".', 'Choose "Add to Home Screen", then "Add".'),
+              step(4, 'اقفل Safari وافتح التطبيق من الأيقونة الجديدة، وهيسألك تفعّل الإشعارات.', 'Close Safari and open the app from the new icon. It will ask you to allow notifications.'),
+              mat.Text(L('محتاج iOS 16.4 أو أحدث.', 'Needs iOS 16.4 or newer.'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                onPressed: () => Navigator.pop(context),
+                child: Text(L('تمام', 'OK')),
+              ),
+            ] else ...[
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: kPrimary, minimumSize: const Size.fromHeight(52)),
+                onPressed: (busy || vapidKey.isEmpty) ? null : allow,
+                icon: const Icon(Icons.notifications_rounded),
+                label: Text(L('فعّل الإشعارات', 'Enable notifications'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              ),
+              TextButton(onPressed: () => Navigator.pop(context), child: Text(L('مش دلوقتي', 'Not now'))),
+              mat.Text(L('ده تذكير مساعد وليس منبّه مضمون.', 'This is a helper reminder, not a guaranteed alarm.'), textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 12)),
+            ],
           ]),
         ),
+      ),
+    );
+  }
+}
+
+// Doctor: dose times for one medicine (patient is reminded at these times).
+class DoseTimes extends StatefulWidget {
+  final _Med med;
+  const DoseTimes(this.med, {super.key});
+  @override
+  State<DoseTimes> createState() => _DoseTimesState();
+}
+
+class _DoseTimesState extends State<DoseTimes> {
+  Future<void> add() async {
+    final t = await showTimePicker(context: context, initialTime: const TimeOfDay(hour: 9, minute: 0));
+    if (t == null) return;
+    final s = _hhmm5(t);
+    if (!widget.med.times.contains(s)) setState(() => widget.med.times = ([...widget.med.times, s]..sort()));
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.alarm_rounded, color: kPrimary, size: 20),
+          const SizedBox(width: 6),
+          Expanded(child: mat.Text(L('مواعيد الجرعات (تذكير للمريض)', 'Dose times (patient reminder)'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 13.5))),
+        ]),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final t in widget.med.times)
+            InputChip(label: mat.Text(hm(t)), onDeleted: () => setState(() => widget.med.times = widget.med.times.where((x) => x != t).toList())),
+          ActionChip(avatar: const Icon(Icons.add_rounded, size: 18), label: Text(L('وقت', 'Time')), onPressed: add),
+          ActionChip(
+            avatar: const Icon(Icons.auto_fix_high_rounded, size: 18),
+            label: Text(L('حسب التكرار', 'From frequency')),
+            onPressed: () => setState(() => widget.med.times = defaultTimes(guessTimesPerDay(widget.med.freq.text))),
+          ),
+        ]),
+        if (widget.med.times.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: mat.Text(L('من غير مواعيد مفيش تذكير للمريض.', 'No times means no reminder for the patient.'), style: const TextStyle(color: kMuted, fontSize: 12)),
+          ),
+      ]);
+}
+
+// Doctor: the patient's active reminders, can be stopped.
+class DoctorRemindersList extends StatefulWidget {
+  final String patientId;
+  const DoctorRemindersList({super.key, required this.patientId});
+  @override
+  State<DoctorRemindersList> createState() => _DoctorRemindersListState();
+}
+
+class _DoctorRemindersListState extends State<DoctorRemindersList> {
+  late Future<List<dynamic>> f;
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<List<dynamic>> load() async {
+    final today = isoDate(DateTime.now());
+    final r = await sb.from('med_reminders').select().eq('patient_id', widget.patientId).gte('end_date', today).order('created_at', ascending: false);
+    return List<dynamic>.from(r);
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<dynamic>>(
+        future: f,
+        builder: (c, s) {
+          final list = s.data ?? [];
+          if (list.isEmpty) return const SizedBox.shrink();
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SectionTitle(L('تذكيرات الدواء الشغالة', 'Active medicine reminders')),
+            for (final r in list)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Panel(
+                  child: Row(children: [
+                    const Icon(Icons.alarm_rounded, color: kPrimary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        mat.Text(txt(r['medicine']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                        mat.Text((r['times'] as List).map((t) => hm(t.toString())).join('  •  ') + '   ' + L('لحد ', 'Until ') + txt(r['end_date']), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                      ]),
+                    ),
+                    IconButton(
+                      tooltip: L('إيقاف', 'Stop'),
+                      icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626)),
+                      onPressed: () async {
+                        await sb.from('med_reminders').delete().eq('id', r['id']);
+                        setState(() => f = load());
+                      },
+                    ),
+                  ]),
+                ),
+              ),
+          ]);
+        },
       );
 }
 
