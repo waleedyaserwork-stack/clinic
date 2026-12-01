@@ -803,7 +803,8 @@ class VisitCard extends StatelessWidget {
   final bool showPrivate;
   final String patientName;
   final Future<void> Function(bool)? onPaid;
-  const VisitCard({super.key, required this.v, this.showPrivate = false, this.patientName = '', this.onPaid});
+  final Future<void> Function(double)? onPayAmount;
+  const VisitCard({super.key, required this.v, this.showPrivate = false, this.patientName = '', this.onPaid, this.onPayAmount});
 
   Widget row(String label, String value) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
@@ -869,7 +870,8 @@ class VisitCard extends StatelessWidget {
         ],
         Builder(builder: (_) {
           final fee = (v['fee'] is num) ? (v['fee'] as num).toDouble() : 0.0;
-          final paid = v['paid'] == true;
+          final paid = vOwed(v) <= 0;
+          final got = vPaid(v);
           if (fee <= 0) return const SizedBox.shrink();
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -878,13 +880,31 @@ class VisitCard extends StatelessWidget {
               const SizedBox(width: 6),
               Text('الكشف: ' + money(fee), style: const TextStyle(color: kInk, fontWeight: FontWeight.w700)),
               const SizedBox(width: 10),
-              if (onPaid != null)
+              if (onPaid != null || onPayAmount != null)
                 ActionChip(
-                  label: Text(paid ? 'مدفوع ✓' : 'لم يُدفع، اضغط للتحصيل'),
-                  onPressed: () => onPaid!(!paid),
+                  label: Text(paid ? 'مدفوع ✓' : (got > 0 ? 'مدفوع ' + money(got) + ' • باقي ' + money(vOwed(v)) : 'لم يُدفع، اضغط للتحصيل')),
+                  onPressed: () async {
+                    if (onPayAmount == null) {
+                      await onPaid!(!paid);
+                      return;
+                    }
+                    final c = TextEditingController(text: got == 0 ? fee.toStringAsFixed(fee == fee.roundToDouble() ? 0 : 2) : got.toStringAsFixed(got == got.roundToDouble() ? 0 : 2));
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: Text('المبلغ المدفوع فعلا (سعر الكشف ' + money(fee) + ')'),
+                        content: TextField(controller: c, keyboardType: TextInputType.number, decoration: deco('المدفوع (جنيه)', Icons.payments_outlined)),
+                        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
+                      ),
+                    );
+                    if (ok != true) return;
+                    final a = double.tryParse(c.text.trim().replaceAll(',', '.'));
+                    if (a == null || a < 0) return;
+                    await onPayAmount!(a);
+                  },
                 )
               else
-                Text(paid ? 'مدفوع' : 'لم يُدفع', style: TextStyle(color: paid ? const Color(0xFF16A34A) : const Color(0xFFDC2626))),
+                Text(paid ? 'مدفوع' : (got > 0 ? 'مدفوع ' + money(got) + ' • باقي ' + money(vOwed(v)) : 'لم يُدفع'), style: TextStyle(color: paid ? const Color(0xFF16A34A) : const Color(0xFFDC2626))),
             ]),
           );
         }),
@@ -1113,6 +1133,12 @@ double gDefaultFee = 0;
 // =================== NEW IN v9: accounts (التحصيل) ===================
 String methodLabel(String m) => m == 'vodafone_cash' ? L('فودافون كاش', 'Vodafone Cash') : (m == 'instapay' ? L('انستاباي', 'InstaPay') : L('كاش', 'Cash'));
 double amt(dynamic v) => (v is num) ? v.toDouble() : (double.tryParse(txt(v)) ?? 0);
+double vPaid(dynamic v) => v['paid_amount'] != null ? amt(v['paid_amount']) : (v['paid'] == true ? amt(v['fee']) : 0.0);
+double vOwed(dynamic v) {
+  final o = amt(v['fee']) - vPaid(v);
+  return o > 0 ? o : 0.0;
+}
+
 String monthKey(DateTime m) => m.year.toString() + '-' + m.month.toString().padLeft(2, '0');
 
 Future<Map<String, String>> peopleNames(String clinicId) async {
@@ -1464,7 +1490,7 @@ class AccountsPage extends StatefulWidget {
 
 class _AccountsPageState extends State<AccountsPage> {
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
-  String mode = 'month'; // day, month, year
+  String mode = 'day'; // day, month, year
   late Future<Map<String, dynamic>> f;
 
   DateTime get pStart => mode == 'day' ? DateTime(month.year, month.month, month.day) : mode == 'year' ? DateTime(month.year, 1, 1) : DateTime(month.year, month.month, 1);
@@ -1487,9 +1513,66 @@ class _AccountsPageState extends State<AccountsPage> {
     final done = List<dynamic>.from(await sb.from('appointments').select('id, starts_at, patients(full_name)').eq('clinic_id', cid).eq('status', 'completed').gte('starts_at', s).lt('starts_at', e).order('starts_at'));
     final vis = List<dynamic>.from(await sb.from('visits').select('appointment_id, fee, paid, patients(full_name)').eq('clinic_id', cid).gte('visit_date', s).lt('visit_date', e));
     final exps = List<dynamic>.from(await sb.from('clinic_expenses').select().eq('clinic_id', cid).gte('spent_on', isoDate(pStart)).lt('spent_on', isoDate(pEnd)).order('spent_on', ascending: false));
+    final chg = List<dynamic>.from(await sb.from('patient_charges').select('*, patients(full_name)').eq('clinic_id', cid).gte('created_at', s).lt('created_at', e).order('created_at', ascending: false));
     final closing = await sb.from('month_closings').select().eq('clinic_id', cid).eq('month', monthKey(month)).maybeSingle();
     final names = await peopleNames(cid);
-    return {'pays': pays, 'sets': sets, 'done': done, 'vis': vis, 'exps': exps, 'closing': closing, 'names': names};
+    return {'pays': pays, 'sets': sets, 'done': done, 'vis': vis, 'chg': chg, 'exps': exps, 'closing': closing, 'names': names};
+  }
+
+  Future<void> pickPeriod() async {
+    final now = DateTime.now();
+    if (mode == 'day') {
+      final d = await showDatePicker(context: context, initialDate: month.isAfter(now) ? now : month, firstDate: DateTime(2020, 1, 1), lastDate: DateTime(now.year + 1, 12, 31), locale: Locale(gLang.value));
+      if (d == null) return;
+      setState(() {
+        month = d;
+        f = load();
+      });
+    } else if (mode == 'year') {
+      final years = [for (int y = now.year + 1; y >= 2020; y--) y];
+      final y = await showDialog<int>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: Text(L('اختار السنة', 'Pick a year')),
+          children: [for (final y in years) SimpleDialogOption(onPressed: () => Navigator.pop(ctx, y), child: mat.Text(y.toString(), style: TextStyle(fontSize: 18, fontWeight: y == month.year ? FontWeight.w900 : FontWeight.w500, color: y == month.year ? kPrimary : kInk)))],
+        ),
+      );
+      if (y == null) return;
+      setState(() {
+        month = DateTime(y, 1, 1);
+        f = load();
+      });
+    } else {
+      var yy = month.year;
+      final r = await showDialog<DateTime>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setD) => AlertDialog(
+            title: Row(children: [
+              IconButton(onPressed: () => setD(() => yy--), icon: const Icon(Icons.chevron_right_rounded)),
+              Expanded(child: Center(child: mat.Text(yy.toString(), style: const TextStyle(fontWeight: FontWeight.w800)))),
+              IconButton(onPressed: yy > now.year ? null : () => setD(() => yy++), icon: const Icon(Icons.chevron_left_rounded)),
+            ]),
+            content: SizedBox(
+              width: 300,
+              child: Wrap(spacing: 8, runSpacing: 8, children: [
+                for (int m = 1; m <= 12; m++)
+                  ChoiceChip(
+                    label: mat.Text(DateFormat('MMMM', loc).format(DateTime(2000, m, 1))),
+                    selected: yy == month.year && m == month.month,
+                    onSelected: (_) => Navigator.pop(ctx, DateTime(yy, m, 1)),
+                  ),
+              ]),
+            ),
+          ),
+        ),
+      );
+      if (r == null) return;
+      setState(() {
+        month = r;
+        f = load();
+      });
+    }
   }
 
   void reload() => setState(() => f = load());
@@ -1631,30 +1714,36 @@ class _AccountsPageState extends State<AccountsPage> {
             final fees = {for (final v in d['vis'] as List) txt(v['appointment_id']): amt(v['fee'])};
             final under = live.where((p) => p['appointment_id'] != null && (fees[txt(p['appointment_id'])] ?? 0) > amt(p['amount'])).toList();
             final voided = pays.where((p) => p['voided'] == true).toList();
-            // One source of truth: a visit counts once. Paid visit fee + secretary payments that are not tied to a visit.
+            // One source of truth. Visits: what was actually paid (partial payments count only what was paid).
+            // A visit that has a secretary payment is counted through that payment, once. Charges: procedures / items.
             final visList = d['vis'] as List<dynamic>;
-            final visAppts = {for (final v in visList) txt(v['appointment_id'])};
+            final chgList = d['chg'] as List<dynamic>;
             final payAppts = {for (final p in live) txt(p['appointment_id'])};
-            var paidVisits = 0.0, unpaidVisits = 0.0, extraPays = 0.0;
-            final unpaidList = <dynamic>[];
+            var paidVisits = 0.0, unpaidVisits = 0.0, extraPays = 0.0, chgPaid = 0.0, chgOwed = 0.0;
+            final unpaidList = <String>[];
             for (final v in visList) {
-              final covered = payAppts.contains(txt(v['appointment_id']));
-              if (v['paid'] == true || covered) {
-                paidVisits += v['paid'] == true ? amt(v['fee']) : 0;
-              } else {
-                unpaidVisits += amt(v['fee']);
-                unpaidList.add(v);
+              if (payAppts.contains(txt(v['appointment_id']))) continue;
+              paidVisits += vPaid(v);
+              final ow = vOwed(v);
+              if (ow > 0) {
+                unpaidVisits += ow;
+                unpaidList.add((v['patients'] is Map ? txt(v['patients']['full_name']) : '') + '  •  ' + L('كشف: باقي ', 'Visit: owes ') + money(ow));
               }
             }
             for (final p in live) {
-              if (p['appointment_id'] == null || !visAppts.contains(txt(p['appointment_id']))) {
-                extraPays += amt(p['amount']);
-              } else {
-                final vv = visList.firstWhere((v) => txt(v['appointment_id']) == txt(p['appointment_id']));
-                if (vv['paid'] != true) paidVisits += amt(p['amount']);
+              extraPays += amt(p['amount']);
+            }
+            for (final c2 in chgList) {
+              final pdv = amt(c2['paid_amount']);
+              chgPaid += pdv;
+              final ow = amt(c2['amount']) - pdv;
+              if (ow > 0.001) {
+                chgOwed += ow;
+                unpaidList.add((c2['patients'] is Map ? txt(c2['patients']['full_name']) : '') + '  •  ' + txt(c2['title']) + L(': باقي ', ': owes ') + money(ow));
               }
             }
-            final income = paidVisits + extraPays;
+            unpaidVisits += chgOwed;
+            final income = paidVisits + extraPays + chgPaid;
             final exps = d['exps'] as List<dynamic>;
             var expTotal = 0.0;
             for (final x in exps) {
@@ -1698,7 +1787,21 @@ class _AccountsPageState extends State<AccountsPage> {
                 ),
                 Row(children: [
                   IconButton(onPressed: () => shift(-1), icon: const Icon(Icons.chevron_right_rounded)),
-                  Expanded(child: Center(child: mat.Text(pLabel, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: kInk)))),
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: pickPeriod,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: kLine)),
+                        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          const Icon(Icons.calendar_month_rounded, color: kPrimary, size: 20),
+                          const SizedBox(width: 8),
+                          Flexible(child: mat.Text(pLabel, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk))),
+                        ]),
+                      ),
+                    ),
+                  ),
                   IconButton(onPressed: () => shift(1), icon: const Icon(Icons.chevron_left_rounded)),
                 ]),
                 Container(
@@ -1707,7 +1810,7 @@ class _AccountsPageState extends State<AccountsPage> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     mat.Text(L('إجمالي اللي دخل العيادة', 'Total received by the clinic'), style: const TextStyle(color: Color(0xCCFFFFFF))),
                     mat.Text(money(income), style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800)),
-                    mat.Text(L('كشوفات ${money(paidVisits)}  •  تحصيلات السكرتارية ${money(extraPays)}  •  كاش ${money(cash)}  •  محافظ ${money(wallets)}', 'Visits ${money(paidVisits)}  •  secretary payments ${money(extraPays)}  •  cash ${money(cash)}  •  wallets ${money(wallets)}'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
+                    mat.Text(L('كشوفات ${money(paidVisits)}  •  عمليات ورسوم ${money(chgPaid)}  •  تحصيلات السكرتارية ${money(extraPays)}', 'Visits ${money(paidVisits)}  •  procedures & charges ${money(chgPaid)}  •  secretary payments ${money(extraPays)}'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
                     if (closed) Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('🔒 الشهر مقفل', '🔒 Month closed'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
                   ]),
                 ),
@@ -1721,7 +1824,7 @@ class _AccountsPageState extends State<AccountsPage> {
                   ]),
                 ),
                 const SizedBox(height: 8),
-                review(L('كشوفات لم تُحصّل', 'Unpaid visits'), unpaidList.length, const Color(0xFFDC2626), () => showList(L('كشوفات لم تُحصّل', 'Unpaid visits'), [for (final v in unpaidList) (v['patients'] is Map ? txt(v['patients']['full_name']) : '') + '  •  ' + money(v['fee'])])),
+                review(L('لم يُحصّل (كشوفات وعمليات)', 'Not collected (visits & charges)'), unpaidList.length, const Color(0xFFDC2626), () => showList(L('لم يُحصّل', 'Not collected'), unpaidList)),
                 SectionTitle(L('المصاريف', 'Expenses')),
                 if (exps.isEmpty) Empty(Icons.receipt_long_outlined, L('مفيش مصاريف في الفترة دي', 'No expenses in this period')),
                 for (final x in exps.take(10))
@@ -1752,6 +1855,22 @@ class _AccountsPageState extends State<AccountsPage> {
                   onPressed: addExpense,
                   icon: const Icon(Icons.add_rounded),
                   label: Text(L('إضافة مصروف', 'Add expense')),
+                ),
+                Container(
+                  margin: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: const Color(0xFFECFDF3), borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFF86EFAC))),
+                  child: Row(children: [
+                    const Icon(Icons.inventory_2_rounded, color: Color(0xFF16A34A), size: 30),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        mat.Text(L('في الدرج (كاش)', 'In the drawer (cash)'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                        mat.Text(L('اللي دخل ناقص المحافظ والمصاريف', 'Income minus wallets and expenses'), style: const TextStyle(color: kMuted, fontSize: 12)),
+                      ]),
+                    ),
+                    mat.Text(money(income - wallets - expTotal), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 24, color: Color(0xFF16A34A))),
+                  ]),
                 ),
                 SectionTitle(L('حسب السكرتيرة', 'By secretary')),
                 if (by.isEmpty) Empty(Icons.groups_outlined, L('مفيش تحصيلات في الشهر ده', 'No payments this month')),
@@ -2252,8 +2371,8 @@ class _MonthVisitsPageState extends State<MonthVisitsPage> {
                       v: v,
                       showPrivate: true,
                       patientName: v['patients'] is Map ? txt(v['patients']['full_name']) : '',
-                      onPaid: (val) async {
-                        await sb.from('visits').update({'paid': val}).eq('id', v['id']);
+                      onPayAmount: (a) async {
+                        await sb.from('visits').update({'paid_amount': a, 'paid': a >= amt(v['fee'])}).eq('id', v['id']);
                         setState(() => f = load());
                       },
                     ),
@@ -2843,6 +2962,7 @@ class _PatientDetailState extends State<PatientDetail> {
               Text('أمراض مزمنة: ' + (txt(p['chronic_conditions']).isEmpty ? 'لا يوجد' : txt(p['chronic_conditions']))),
             ]),
           ),
+          PatientCharges(key: ValueKey(f), clinicId: widget.clinicId, patientId: p['id'].toString()),
           DoctorRemindersList(key: ValueKey(f), patientId: p['id'].toString()),
           const SectionTitle('سجل الزيارات'),
           FutureBuilder<List<dynamic>>(
@@ -2859,8 +2979,8 @@ class _PatientDetailState extends State<PatientDetail> {
                       v: v,
                       showPrivate: true,
                       patientName: txt(p['full_name']),
-                      onPaid: (val) async {
-                        await sb.from('visits').update({'paid': val}).eq('id', v['id']);
+                      onPayAmount: (a) async {
+                        await sb.from('visits').update({'paid_amount': a, 'paid': a >= amt(v['fee'])}).eq('id', v['id']);
                         setState(() => f = load());
                       },
                     ),
@@ -2870,6 +2990,157 @@ class _PatientDetailState extends State<PatientDetail> {
           ),
         ]),
       );
+}
+
+// Doctor: extra charges for one patient (procedures, dental items) and the patient's balance.
+class PatientCharges extends StatefulWidget {
+  final String clinicId, patientId;
+  const PatientCharges({super.key, required this.clinicId, required this.patientId});
+  @override
+  State<PatientCharges> createState() => _PatientChargesState();
+}
+
+class _PatientChargesState extends State<PatientCharges> {
+  late Future<Map<String, dynamic>> f;
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<Map<String, dynamic>> load() async {
+    final ch = List<dynamic>.from(await sb.from('patient_charges').select().eq('patient_id', widget.patientId).order('created_at', ascending: false));
+    final vis = List<dynamic>.from(await sb.from('visits').select('fee, paid, paid_amount').eq('patient_id', widget.patientId));
+    return {'ch': ch, 'vis': vis};
+  }
+
+  void reload() => setState(() => f = load());
+
+  String kindName(String k) => k == 'procedure' ? 'عملية' : k == 'dental' ? 'أسنان وخامات' : 'أخرى';
+
+  Future<void> addCharge() async {
+    var kind = 'procedure';
+    final title = TextEditingController(), amount = TextEditingController(), paid = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('رسوم إضافية للمريض'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Wrap(spacing: 8, children: [
+                for (final k in const ['procedure', 'dental', 'other'])
+                  ChoiceChip(label: mat.Text(kindName(k)), selected: kind == k, onSelected: (_) => setD(() => kind = k)),
+              ]),
+              const SizedBox(height: 10),
+              TextField(controller: title, decoration: deco('البيان (مثلاً: حشو عصب، تركيب)', Icons.medical_services_outlined)),
+              const SizedBox(height: 10),
+              TextField(controller: amount, keyboardType: TextInputType.number, decoration: deco('المبلغ المطلوب', Icons.payments_outlined)),
+              const SizedBox(height: 10),
+              TextField(controller: paid, keyboardType: TextInputType.number, decoration: deco('المدفوع دلوقتي (اختياري)', Icons.price_check_rounded)),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final a = double.tryParse(amount.text.trim().replaceAll(',', '.')) ?? 0;
+    final pd = double.tryParse(paid.text.trim().replaceAll(',', '.')) ?? 0;
+    if (title.text.trim().isEmpty || a <= 0 || pd < 0 || pd > a) {
+      if (mounted) toast(context, 'اكتب البيان والمبلغ صح (المدفوع مايزيدش عن المطلوب)');
+      return;
+    }
+    try {
+      await sb.from('patient_charges').insert({'clinic_id': widget.clinicId, 'patient_id': widget.patientId, 'kind': kind, 'title': title.text.trim(), 'amount': a, 'paid_amount': pd});
+      reload();
+    } catch (e) {
+      if (mounted) toast(context, 'حصل خطأ: ' + e.toString());
+    }
+  }
+
+  Future<void> payCharge(Map c) async {
+    final owed = amt(c['amount']) - amt(c['paid_amount']);
+    final ctl = TextEditingController(text: owed.toStringAsFixed(owed == owed.roundToDouble() ? 0 : 2));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('تحصيل من: ' + txt(c['title'])),
+        content: TextField(controller: ctl, keyboardType: TextInputType.number, decoration: deco('المبلغ المدفوع دلوقتي (الباقي ' + money(owed) + ')', Icons.payments_outlined)),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ'))],
+      ),
+    );
+    if (ok != true) return;
+    final a = double.tryParse(ctl.text.trim().replaceAll(',', '.')) ?? 0;
+    if (a <= 0 || a > owed + 0.001) {
+      if (mounted) toast(context, 'المبلغ لازم يكون أكبر من صفر ومايزيدش عن الباقي');
+      return;
+    }
+    await sb.from('patient_charges').update({'paid_amount': amt(c['paid_amount']) + a}).eq('id', c['id']);
+    reload();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
+        future: f,
+        builder: (c, s) {
+          if (s.connectionState != ConnectionState.done) return const SizedBox.shrink();
+          if (s.hasError) return Padding(padding: const EdgeInsets.only(top: 8), child: Text('الرسوم: ' + s.error.toString(), style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12)));
+          final ch = s.data!['ch'] as List<dynamic>;
+          final vis = s.data!['vis'] as List<dynamic>;
+          var owed = 0.0;
+          for (final v in vis) {
+            owed += vOwed(v);
+          }
+          for (final x in ch) {
+            owed += amt(x['amount']) - amt(x['paid_amount']);
+          }
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const SectionTitle('حساب المريض'),
+            Panel(
+              child: Column(children: [
+                Row(children: [
+                  Expanded(child: Text(owed > 0.5 ? 'عليه باقي' : 'مفيش باقي عليه', style: const TextStyle(fontWeight: FontWeight.w700, color: kInk))),
+                  Text(money(owed), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: owed > 0.5 ? const Color(0xFFDC2626) : const Color(0xFF16A34A))),
+                ]),
+                for (final x in ch)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Row(children: [
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(txt(x['title']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                          Text(kindName(txt(x['kind'])) + '  •  ' + fmtDay(x['created_at']) + '  •  ' + money(x['amount']) + '  •  مدفوع ' + money(x['paid_amount']), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                        ]),
+                      ),
+                      if (amt(x['amount']) - amt(x['paid_amount']) > 0.001)
+                        TextButton(onPressed: () => payCharge(x), child: Text('تحصيل ' + money(amt(x['amount']) - amt(x['paid_amount'])))),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
+                        onPressed: () async {
+                          await sb.from('patient_charges').delete().eq('id', x['id']);
+                          reload();
+                        },
+                      ),
+                    ]),
+                  ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                  onPressed: addCharge,
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('إضافة عملية / رسوم'),
+                ),
+              ]),
+            ),
+          ]);
+        },
+      );
+}
+
+class _Ex {
+  final title = TextEditingController(), amount = TextEditingController();
 }
 
 class _Med {
@@ -2898,7 +3169,9 @@ class _AddVisitState extends State<AddVisit> {
   DateTime? followUp;
   String? followUpSlot;
   final meds = <_Med>[_Med()];
-  bool busy = false, paid = true;
+  bool busy = false;
+  final paidNow = TextEditingController();
+  final extras = <_Ex>[];
 
   Future<void> save() async {
     setState(() => busy = true);
@@ -2914,9 +3187,23 @@ class _AddVisitState extends State<AddVisit> {
         'notes': notes.text.trim(),
         'follow_up_date': followUp == null ? null : isoDate(followUp!),
         'fee': double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0,
-        'paid': paid,
+        'paid': (double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0)) >= (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0),
+        'paid_amount': double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0),
       }).select('id').single();
       gLastFee = fee.text.trim();
+      final ex = [
+        for (final x in extras)
+          if (x.title.text.trim().isNotEmpty && (double.tryParse(x.amount.text.trim().replaceAll(',', '.')) ?? 0) > 0)
+            {
+              'clinic_id': widget.clinicId,
+              'patient_id': widget.patientId,
+              'kind': 'procedure',
+              'title': x.title.text.trim(),
+              'amount': double.parse(x.amount.text.trim().replaceAll(',', '.')),
+              'paid_amount': double.parse(x.amount.text.trim().replaceAll(',', '.')),
+            }
+      ];
+      if (ex.isNotEmpty) await sb.from('patient_charges').insert(ex);
       if (priv.text.trim().isNotEmpty) {
         await sb.from('visit_private_notes').insert({'visit_id': v['id'], 'clinic_id': widget.clinicId, 'note': priv.text.trim()});
       }
@@ -3040,11 +3327,24 @@ class _AddVisitState extends State<AddVisit> {
           Panel(
             child: Column(children: [
               TextField(controller: fee, keyboardType: TextInputType.number, decoration: deco('سعر الكشف (جنيه)', Icons.payments_outlined)),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('تم الدفع'),
-                value: paid,
-                onChanged: (b) => setState(() => paid = b),
+              const SizedBox(height: 10),
+              TextField(controller: paidNow, keyboardType: TextInputType.number, decoration: deco('المدفوع فعلا (سيبه فاضي = دفع كامل)', Icons.price_check_rounded)),
+              const Padding(padding: EdgeInsets.only(top: 6), child: Text('لو دفع أقل، الباقي بيتسجل عليه ديون للمريض.', style: TextStyle(color: kMuted, fontSize: 12.5))),
+              const SizedBox(height: 10),
+              for (int k = 0; k < extras.length; k++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(children: [
+                    Expanded(flex: 3, child: TextField(controller: extras[k].title, decoration: deco('عملية / رسوم إضافية', Icons.medical_services_outlined))),
+                    const SizedBox(width: 8),
+                    Expanded(flex: 2, child: TextField(controller: extras[k].amount, keyboardType: TextInputType.number, decoration: deco('المبلغ', Icons.payments_outlined))),
+                    IconButton(onPressed: () => setState(() => extras.removeAt(k)), icon: const Icon(Icons.close_rounded, color: Color(0xFFDC2626))),
+                  ]),
+                ),
+              OutlinedButton.icon(
+                onPressed: () => setState(() => extras.add(_Ex())),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('إضافة عملية / رسوم (بتتحسب مدفوعة)'),
               ),
             ]),
           ),
