@@ -1260,7 +1260,9 @@ class _StaffTodayState extends State<StaffToday> {
     final s = DateTime(n.year, n.month, n.day), e = DateTime(n.year, n.month, n.day + 1);
     final appts = await sb.from('appointments').select('*, patients(id, full_name, phone)').gte('starts_at', s.toUtc().toIso8601String()).lt('starts_at', e.toUtc().toIso8601String()).neq('status', 'cancelled').order('starts_at');
     final pays = await sb.from('payments').select('amount, appointment_id, voided').eq('received_by', sb.auth.currentUser!.id).gte('created_at', s.toUtc().toIso8601String());
-    return {'appts': List<dynamic>.from(appts), 'pays': List<dynamic>.from(pays)};
+    final list = List<dynamic>.from(appts);
+    list.sort((x, y) => dt(x['starts_at']).compareTo(dt(y['starts_at'])));
+    return {'appts': list, 'pays': List<dynamic>.from(pays)};
   }
 
   @override
@@ -1477,10 +1479,11 @@ class _AccountsPageState extends State<AccountsPage> {
     final pays = List<dynamic>.from(await sb.from('payments').select('*, patients(full_name)').eq('clinic_id', cid).gte('created_at', s).lt('created_at', e).order('created_at', ascending: false));
     final sets = List<dynamic>.from(await sb.from('settlements').select().eq('clinic_id', cid).gte('created_at', s).lt('created_at', e).order('created_at', ascending: false));
     final done = List<dynamic>.from(await sb.from('appointments').select('id, starts_at, patients(full_name)').eq('clinic_id', cid).eq('status', 'completed').gte('starts_at', s).lt('starts_at', e).order('starts_at'));
-    final vis = List<dynamic>.from(await sb.from('visits').select('appointment_id, fee').eq('clinic_id', cid).gte('visit_date', s).lt('visit_date', e));
+    final vis = List<dynamic>.from(await sb.from('visits').select('appointment_id, fee, paid').eq('clinic_id', cid).gte('visit_date', s).lt('visit_date', e));
+    final exps = List<dynamic>.from(await sb.from('clinic_expenses').select().eq('clinic_id', cid).gte('spent_on', isoDate(month)).lt('spent_on', isoDate(DateTime(month.year, month.month + 1, 1))).order('spent_on', ascending: false));
     final closing = await sb.from('month_closings').select().eq('clinic_id', cid).eq('month', monthKey(month)).maybeSingle();
     final names = await peopleNames(cid);
-    return {'pays': pays, 'sets': sets, 'done': done, 'vis': vis, 'closing': closing, 'names': names};
+    return {'pays': pays, 'sets': sets, 'done': done, 'vis': vis, 'exps': exps, 'closing': closing, 'names': names};
   }
 
   void reload() => setState(() => f = load());
@@ -1490,6 +1493,41 @@ class _AccountsPageState extends State<AccountsPage> {
       });
 
   Widget stat(String label, String value, Color c) => Expanded(child: Column(children: [mat.Text(value, style: TextStyle(color: c, fontWeight: FontWeight.w800, fontSize: 15)), mat.Text(label, style: const TextStyle(color: kMuted, fontSize: 11.5))]));
+
+  Future<void> addExpense() async {
+    final title = TextEditingController();
+    final amount = TextEditingController();
+    final note = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(L('مصروف جديد', 'New expense')),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: title, decoration: deco(L('البيان (مثلاً: إيجار، مستهلكات)', 'What (rent, supplies)'), Icons.receipt_long_outlined)),
+          const SizedBox(height: 10),
+          TextField(controller: amount, keyboardType: TextInputType.number, decoration: deco(L('المبلغ', 'Amount'), Icons.payments_outlined)),
+          const SizedBox(height: 10),
+          TextField(controller: note, decoration: deco(L('ملاحظة (اختياري)', 'Note (optional)'), Icons.notes_rounded)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(L('إلغاء', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(L('حفظ', 'Save'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final a = double.tryParse(amount.text.trim().replaceAll(',', '.')) ?? 0;
+    if (title.text.trim().isEmpty || a <= 0) {
+      if (mounted) toast(context, L('اكتب البيان والمبلغ صح', 'Enter a title and a valid amount'));
+      return;
+    }
+    try {
+      await sb.from('clinic_expenses').insert({'clinic_id': cid, 'title': title.text.trim(), 'amount': a, 'note': note.text.trim().isEmpty ? null : note.text.trim()});
+      reload();
+    } catch (e) {
+      if (mounted) toast(context, L('حصل خطأ: ', 'Error: ') + e.toString());
+    }
+  }
 
   void showList(String title, List<String> lines) {
     showModalBottomSheet<void>(
@@ -1586,6 +1624,19 @@ class _AccountsPageState extends State<AccountsPage> {
             final fees = {for (final v in d['vis'] as List) txt(v['appointment_id']): amt(v['fee'])};
             final under = live.where((p) => p['appointment_id'] != null && (fees[txt(p['appointment_id'])] ?? 0) > amt(p['amount'])).toList();
             final voided = pays.where((p) => p['voided'] == true).toList();
+            var paidVisits = 0.0, unpaidVisits = 0.0;
+            for (final v in (d['vis'] as List<dynamic>)) {
+              if (v['paid'] == true) {
+                paidVisits += amt(v['fee']);
+              } else {
+                unpaidVisits += amt(v['fee']);
+              }
+            }
+            final exps = d['exps'] as List<dynamic>;
+            var expTotal = 0.0;
+            for (final x in exps) {
+              expTotal += amt(x['amount']);
+            }
             Widget review(String label, int n, Color col, VoidCallback onTap) => Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Panel(onTap: n == 0 ? null : onTap, child: Row(children: [
@@ -1612,6 +1663,56 @@ class _AccountsPageState extends State<AccountsPage> {
                     mat.Text(L('${live.length} تحصيل  •  كاش ${money(cash)}  •  محافظ ${money(wallets)}', '${live.length} payments  •  cash ${money(cash)}  •  wallets ${money(wallets)}'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
                     if (closed) Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('🔒 الشهر مقفل', '🔒 Month closed'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
                   ]),
+                ),
+                const SizedBox(height: 10),
+                Panel(
+                  child: Row(children: [
+                    stat(L('محصّل (كشوفات)', 'Paid visits'), money(paidVisits), const Color(0xFF16A34A)),
+                    stat(L('لم يُحصّل', 'Unpaid'), money(unpaidVisits), const Color(0xFFDC2626)),
+                    stat(L('المصاريف', 'Expenses'), money(expTotal), const Color(0xFFB45309)),
+                    stat(L('الصافي', 'Net'), money(total - expTotal), kPrimaryDark),
+                  ]),
+                ),
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton(
+                    onPressed: () async {
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) => MonthVisitsPage(clinic: widget.clinic, title: 'لم يُحصّل', mode: 'unpaid')));
+                      reload();
+                    },
+                    child: Text(L('تفاصيل اللي لسه ماتحصلش', 'Unpaid visits details')),
+                  ),
+                ),
+                SectionTitle(L('المصاريف', 'Expenses')),
+                if (exps.isEmpty) Empty(Icons.receipt_long_outlined, L('مفيش مصاريف مسجلة في الشهر ده', 'No expenses recorded this month')),
+                for (final x in exps.take(10))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Panel(
+                      child: Row(children: [
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            mat.Text(txt(x['title']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                            mat.Text(fmtDay(x['spent_on']) + (txt(x['note']).isEmpty ? '' : '  •  ' + txt(x['note'])), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                          ]),
+                        ),
+                        mat.Text(money(x['amount']), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFB45309))),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
+                          onPressed: () async {
+                            await sb.from('clinic_expenses').delete().eq('id', x['id']);
+                            reload();
+                          },
+                        ),
+                      ]),
+                    ),
+                  ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                  onPressed: addExpense,
+                  icon: const Icon(Icons.add_rounded),
+                  label: Text(L('إضافة مصروف', 'Add expense')),
                 ),
                 SectionTitle(L('حسب السكرتيرة', 'By secretary')),
                 if (by.isEmpty) Empty(Icons.groups_outlined, L('مفيش تحصيلات في الشهر ده', 'No payments this month')),
@@ -2145,22 +2246,11 @@ class _DoctorTodayState extends State<DoctorToday> {
     final appts = await loadTodayAppts();
     final pats = await sb.from('patients').select('id');
     final monthStart = DateTime(n.year, n.month, 1);
-    final vis = await sb.from('visits').select('fee, paid').gte('visit_date', monthStart.toUtc().toIso8601String());
-    double collected = 0, unpaid = 0;
-    for (final x in vis) {
-      final fee = (x['fee'] is num) ? (x['fee'] as num).toDouble() : 0.0;
-      if (x['paid'] == true) {
-        collected += fee;
-      } else {
-        unpaid += fee;
-      }
-    }
+    final vis = await sb.from('visits').select('id').gte('visit_date', monthStart.toUtc().toIso8601String());
     return {
       'appts': appts,
       'patients': (pats as List).length,
       'monthVisits': (vis as List).length,
-      'collected': collected,
-      'unpaid': unpaid,
     };
   }
 
@@ -2285,12 +2375,6 @@ class _DoctorTodayState extends State<DoctorToday> {
                   tile('زيارات', s.data!['monthVisits'].toString(), Icons.medical_services_outlined, kPrimary,
                       () => go(MonthVisitsPage(clinic: widget.clinic, title: 'زيارات الشهر', mode: 'all'))),
                   tile('متابعات', 'عرض', Icons.update_rounded, kCoral, () => go(const FollowUps())),
-                ),
-                pair(
-                  tile('محصّل', money(s.data!['collected']), Icons.payments_rounded, const Color(0xFF16A34A),
-                      () => go(MonthVisitsPage(clinic: widget.clinic, title: 'المحصّل', mode: 'paid'))),
-                  tile('لم يُحصّل', money(s.data!['unpaid']), Icons.pending_actions_rounded, const Color(0xFFDC2626),
-                      () => go(MonthVisitsPage(clinic: widget.clinic, title: 'لم يُحصّل', mode: 'unpaid'))),
                 ),
                 const SectionTitle('مواعيد النهاردة'),
                 if (live.isEmpty) const Empty(Icons.free_breakfast_outlined, 'مفيش حجوزات النهاردة'),
