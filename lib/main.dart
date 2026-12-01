@@ -572,23 +572,14 @@ class ClinicApp extends StatelessWidget {
             child: KeyedSubtree(key: ValueKey(lang), child: child ?? const SizedBox.shrink()),
           );
           if (mq.size.width < 700) return inner;
-          // Wide screen (computer): show the app inside a phone-sized frame.
-          final h = (mq.size.height - 32).clamp(500.0, 900.0).toDouble();
-          const w = 420.0;
+          // Wide screen (computer): use the full window; content centered up to 1100 wide.
+          final w = mq.size.width > 1100 ? 1100.0 : mq.size.width;
           return Container(
-            color: const Color(0xFFCBD5E1),
+            color: const Color(0xFFE9F0FD),
             alignment: Alignment.center,
-            child: Container(
+            child: SizedBox(
               width: w,
-              height: h,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(32),
-                boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 40, offset: Offset(0, 16))],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(32),
-                child: MediaQuery(data: mq.copyWith(size: Size(w, h)), child: inner),
-              ),
+              child: MediaQuery(data: mq.copyWith(size: Size(w, mq.size.height)), child: inner),
             ),
           );
         },
@@ -1993,7 +1984,9 @@ Future<List<dynamic>> loadTodayAppts() async {
       .gte('starts_at', start.toUtc().toIso8601String())
       .lt('starts_at', end.toUtc().toIso8601String())
       .order('starts_at');
-  return List<dynamic>.from(r);
+  final list = List<dynamic>.from(r);
+  list.sort((x, y) => dt(x['starts_at']).compareTo(dt(y['starts_at'])));
+  return list;
 }
 
 // Details page for a dashboard card: today's appointments, optionally filtered by status.
@@ -2422,6 +2415,7 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
                   if (p is! Map) return false;
                   return txt(p['full_name']).toLowerCase().contains(q) || txt(p['phone']).contains(q);
                 }).toList();
+                list.sort((x, y) => mode == 'past' ? dt(y['starts_at']).compareTo(dt(x['starts_at'])) : dt(x['starts_at']).compareTo(dt(y['starts_at'])));
                 if (list.isEmpty) return Empty(Icons.event_busy_outlined, L('مفيش مواعيد', 'No appointments'));
                 final counts = <String, int>{};
                 for (final a in list) {
@@ -2434,14 +2428,25 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
                   ),
                 ];
                 String lastDay = '';
+                final contentW = MediaQuery.of(context).size.width - 32;
+                final twoCol = contentW >= 900;
+                final itemW = twoCol ? (contentW - 12) / 2 : contentW;
+                var tiles = <Widget>[];
+                void flush() {
+                  if (tiles.isEmpty) return;
+                  kids.add(Wrap(spacing: 12, children: [for (final t in tiles) SizedBox(width: itemW, child: t)]));
+                  tiles = <Widget>[];
+                }
+
                 for (final a in list) {
                   final d = fmtDay(a['starts_at']);
                   if (d != lastDay) {
+                    flush();
                     kids.add(SectionTitle(d + '  •  ' + L('${counts[d]} حجز', '${counts[d]} bookings')));
                     lastDay = d;
                   }
                   final p = a['patients'];
-                  kids.add(Padding(
+                  tiles.add(Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
@@ -2460,6 +2465,7 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
                     ),
                   ));
                 }
+                flush();
                 return RefreshIndicator(onRefresh: () async => setState(() => f = load()), child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: kids));
               },
             ),
