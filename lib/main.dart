@@ -583,7 +583,7 @@ class ClinicApp extends StatelessWidget {
             ),
           );
         },
-        home: const AuthGate(),
+        home: const SplashGate(),
       ));
 }
 
@@ -938,6 +938,160 @@ class VisitCard extends StatelessWidget {
 }
 
 // ---------------- auth ----------------
+// Opening screen: animated logo over a faint pattern of small logo copies and medical icons, then the app.
+class SplashGate extends StatefulWidget {
+  const SplashGate({super.key});
+  @override
+  State<SplashGate> createState() => _SplashGateState();
+}
+
+class _SplashGateState extends State<SplashGate> {
+  bool done = false;
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(const Duration(milliseconds: 2800), () {
+      if (mounted) setState(() => done = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+        duration: const Duration(milliseconds: 600),
+        child: done ? const AuthGate(key: ValueKey('app')) : const SplashScreen(key: ValueKey('splash')),
+      );
+}
+
+class SplashScreen extends StatefulWidget {
+  const SplashScreen({super.key});
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
+  late final AnimationController run = AnimationController(vsync: this, duration: const Duration(milliseconds: 1700))..forward();
+  @override
+  void dispose() {
+    run.dispose();
+    super.dispose();
+  }
+
+  static const icons = [
+    Icons.medical_services_outlined,
+    Icons.favorite_border_rounded,
+    Icons.medication_outlined,
+    Icons.vaccines_outlined,
+    Icons.healing_rounded,
+    Icons.monitor_heart_outlined,
+    Icons.bloodtype_outlined,
+    Icons.science_outlined,
+    Icons.local_hospital_outlined,
+    Icons.masks_outlined,
+  ];
+
+  Widget pattern(Size size) {
+    const cell = 96.0;
+    final cols = (size.width / cell).ceil() + 1, rows = (size.height / cell).ceil() + 1;
+    final kids = <Widget>[];
+    for (int r = 0; r < rows; r++) {
+      for (int c = 0; c < cols; c++) {
+        final i = r * cols + c;
+        final x = c * cell + (r.isOdd ? cell / 2 : 0) + ((i * 37) % 17) - 8;
+        final y = r * cell + ((i * 53) % 19) - 9;
+        final angle = (((i * 29) % 60) - 30) * 3.14159 / 180;
+        kids.add(Positioned(
+          left: x,
+          top: y,
+          child: Transform.rotate(
+            angle: angle,
+            child: i % 3 == 0
+                ? Opacity(opacity: 0.09, child: LogoMark(size: 34))
+                : Icon(icons[i % icons.length], size: 30, color: kPrimary.withAlpha(26)),
+          ),
+        ));
+      }
+    }
+    return Stack(clipBehavior: Clip.hardEdge, children: kids);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+    return Container(
+      color: const Color(0xFFF4F7FD),
+      child: Stack(children: [
+        Positioned.fill(child: pattern(size)),
+        Center(
+          child: AnimatedBuilder(
+            animation: run,
+            builder: (context, _) {
+              final t = Curves.easeInOutCubic.transform(run.value);
+              final fade = Curves.easeOut.transform((run.value * 2.2).clamp(0.0, 1.0));
+              return SizedBox(
+                width: 190,
+                height: 190,
+                child: Stack(alignment: Alignment.center, children: [
+                  Container(
+                    width: 150,
+                    height: 150,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white,
+                      boxShadow: [BoxShadow(color: Color(0x261E40AF), blurRadius: 30, offset: Offset(0, 12))],
+                    ),
+                  ),
+                  Opacity(
+                    opacity: fade,
+                    child: ClipOval(
+                      child: SizedBox(
+                        width: 136,
+                        height: 136,
+                        child: Image.network(
+                          Uri.base.resolve('logo.png').toString(),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const LogoMark(size: 136),
+                        ),
+                      ),
+                    ),
+                  ),
+                  CustomPaint(size: const Size(190, 190), painter: _RingPainter(t)),
+                ]),
+              );
+            },
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  final double t;
+  _RingPainter(this.t);
+  @override
+  void paint(Canvas canvas, Size s) {
+    final rect = Rect.fromCircle(center: s.center(Offset.zero), radius: s.width / 2 - 6);
+    final sweep = 6.2831853 * t;
+    final start = -1.5707963 + 6.2831853 * (1 - t) * (1 - t);
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 6
+      ..shader = const SweepGradient(
+        colors: [Color(0xFF1E40AF), Color(0xFF2DD4BF), Color(0xFF1E40AF)],
+        transform: GradientRotation(-1.5707963),
+      ).createShader(rect);
+    if (t >= 0.999) {
+      canvas.drawArc(rect, 0, 6.2831853, false, p);
+    } else if (sweep > 0.01) {
+      canvas.drawArc(rect, start, sweep, false, p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter o) => o.t != t;
+}
+
 class AuthGate extends StatelessWidget {
   const AuthGate({super.key});
   @override
