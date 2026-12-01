@@ -1463,8 +1463,14 @@ class AccountsPage extends StatefulWidget {
 }
 
 class _AccountsPageState extends State<AccountsPage> {
-  DateTime month = DateTime(DateTime.now().year, DateTime.now().month, 1);
+  DateTime month = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+  String mode = 'month'; // day, month, year
   late Future<Map<String, dynamic>> f;
+
+  DateTime get pStart => mode == 'day' ? DateTime(month.year, month.month, month.day) : mode == 'year' ? DateTime(month.year, 1, 1) : DateTime(month.year, month.month, 1);
+  DateTime get pEnd => mode == 'day' ? DateTime(month.year, month.month, month.day + 1) : mode == 'year' ? DateTime(month.year + 1, 1, 1) : DateTime(month.year, month.month + 1, 1);
+  String get pLabel => mode == 'day' ? DateFormat('EEEE d MMMM yyyy', loc).format(month) : mode == 'year' ? DateFormat('yyyy', loc).format(month) : DateFormat('MMMM yyyy', loc).format(month);
+  String get pName => mode == 'day' ? L('اليوم ده', 'this day') : mode == 'year' ? L('السنة دي', 'this year') : L('الشهر ده', 'this month');
   @override
   void initState() {
     super.initState();
@@ -1474,13 +1480,13 @@ class _AccountsPageState extends State<AccountsPage> {
   String get cid => widget.clinic['id'].toString();
 
   Future<Map<String, dynamic>> load() async {
-    final s = month.toUtc().toIso8601String();
-    final e = DateTime(month.year, month.month + 1, 1).toUtc().toIso8601String();
+    final s = pStart.toUtc().toIso8601String();
+    final e = pEnd.toUtc().toIso8601String();
     final pays = List<dynamic>.from(await sb.from('payments').select('*, patients(full_name)').eq('clinic_id', cid).gte('created_at', s).lt('created_at', e).order('created_at', ascending: false));
     final sets = List<dynamic>.from(await sb.from('settlements').select().eq('clinic_id', cid).gte('created_at', s).lt('created_at', e).order('created_at', ascending: false));
     final done = List<dynamic>.from(await sb.from('appointments').select('id, starts_at, patients(full_name)').eq('clinic_id', cid).eq('status', 'completed').gte('starts_at', s).lt('starts_at', e).order('starts_at'));
-    final vis = List<dynamic>.from(await sb.from('visits').select('appointment_id, fee, paid').eq('clinic_id', cid).gte('visit_date', s).lt('visit_date', e));
-    final exps = List<dynamic>.from(await sb.from('clinic_expenses').select().eq('clinic_id', cid).gte('spent_on', isoDate(month)).lt('spent_on', isoDate(DateTime(month.year, month.month + 1, 1))).order('spent_on', ascending: false));
+    final vis = List<dynamic>.from(await sb.from('visits').select('appointment_id, fee, paid, patients(full_name)').eq('clinic_id', cid).gte('visit_date', s).lt('visit_date', e));
+    final exps = List<dynamic>.from(await sb.from('clinic_expenses').select().eq('clinic_id', cid).gte('spent_on', isoDate(pStart)).lt('spent_on', isoDate(pEnd)).order('spent_on', ascending: false));
     final closing = await sb.from('month_closings').select().eq('clinic_id', cid).eq('month', monthKey(month)).maybeSingle();
     final names = await peopleNames(cid);
     return {'pays': pays, 'sets': sets, 'done': done, 'vis': vis, 'exps': exps, 'closing': closing, 'names': names};
@@ -1488,7 +1494,7 @@ class _AccountsPageState extends State<AccountsPage> {
 
   void reload() => setState(() => f = load());
   void shift(int d) => setState(() {
-        month = DateTime(month.year, month.month + d, 1);
+        month = mode == 'day' ? DateTime(month.year, month.month, month.day + d) : mode == 'year' ? DateTime(month.year + d, month.month, 1) : DateTime(month.year, month.month + d, 1);
         f = load();
       });
 
@@ -1595,8 +1601,9 @@ class _AccountsPageState extends State<AccountsPage> {
             final names = d['names'] as Map<String, String>;
             final pays = d['pays'] as List<dynamic>;
             final sets = d['sets'] as List<dynamic>;
-            final closed = d['closing'] != null;
+            final closed = mode == 'month' && d['closing'] != null;
             final live = pays.where((p) => p['voided'] != true).toList();
+            // ignore: unused_local_variable
             var total = 0.0, cash = 0.0, wallets = 0.0;
             final by = <String, Map<String, dynamic>>{};
             for (final p in live) {
@@ -1624,14 +1631,30 @@ class _AccountsPageState extends State<AccountsPage> {
             final fees = {for (final v in d['vis'] as List) txt(v['appointment_id']): amt(v['fee'])};
             final under = live.where((p) => p['appointment_id'] != null && (fees[txt(p['appointment_id'])] ?? 0) > amt(p['amount'])).toList();
             final voided = pays.where((p) => p['voided'] == true).toList();
-            var paidVisits = 0.0, unpaidVisits = 0.0;
-            for (final v in (d['vis'] as List<dynamic>)) {
-              if (v['paid'] == true) {
-                paidVisits += amt(v['fee']);
+            // One source of truth: a visit counts once. Paid visit fee + secretary payments that are not tied to a visit.
+            final visList = d['vis'] as List<dynamic>;
+            final visAppts = {for (final v in visList) txt(v['appointment_id'])};
+            final payAppts = {for (final p in live) txt(p['appointment_id'])};
+            var paidVisits = 0.0, unpaidVisits = 0.0, extraPays = 0.0;
+            final unpaidList = <dynamic>[];
+            for (final v in visList) {
+              final covered = payAppts.contains(txt(v['appointment_id']));
+              if (v['paid'] == true || covered) {
+                paidVisits += v['paid'] == true ? amt(v['fee']) : 0;
               } else {
                 unpaidVisits += amt(v['fee']);
+                unpaidList.add(v);
               }
             }
+            for (final p in live) {
+              if (p['appointment_id'] == null || !visAppts.contains(txt(p['appointment_id']))) {
+                extraPays += amt(p['amount']);
+              } else {
+                final vv = visList.firstWhere((v) => txt(v['appointment_id']) == txt(p['appointment_id']));
+                if (vv['paid'] != true) paidVisits += amt(p['amount']);
+              }
+            }
+            final income = paidVisits + extraPays;
             final exps = d['exps'] as List<dynamic>;
             var expTotal = 0.0;
             for (final x in exps) {
@@ -1649,9 +1672,33 @@ class _AccountsPageState extends State<AccountsPage> {
             return RefreshIndicator(
               onRefresh: () async => reload(),
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    for (final m in const ['day', 'month', 'year'])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: ChoiceChip(
+                          label: mat.Text(m == 'day' ? L('يوم', 'Day') : m == 'month' ? L('شهر', 'Month') : L('سنة', 'Year')),
+                          selected: mode == m,
+                          onSelected: (_) => setState(() {
+                            mode = m;
+                            f = load();
+                          }),
+                        ),
+                      ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        month = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+                        f = load();
+                      }),
+                      child: mat.Text(L('النهاردة', 'Today')),
+                    ),
+                  ]),
+                ),
                 Row(children: [
                   IconButton(onPressed: () => shift(-1), icon: const Icon(Icons.chevron_right_rounded)),
-                  Expanded(child: Center(child: mat.Text(DateFormat('MMMM yyyy', loc).format(month), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: kInk)))),
+                  Expanded(child: Center(child: mat.Text(pLabel, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: kInk)))),
                   IconButton(onPressed: () => shift(1), icon: const Icon(Icons.chevron_left_rounded)),
                 ]),
                 Container(
@@ -1659,32 +1706,24 @@ class _AccountsPageState extends State<AccountsPage> {
                   decoration: BoxDecoration(borderRadius: BorderRadius.circular(26), gradient: const LinearGradient(colors: [kPrimary, kPrimaryDark], begin: Alignment.topRight, end: Alignment.bottomLeft), boxShadow: const [BoxShadow(color: Color(0x331E40AF), blurRadius: 18, offset: Offset(0, 8))]),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     mat.Text(L('إجمالي اللي دخل العيادة', 'Total received by the clinic'), style: const TextStyle(color: Color(0xCCFFFFFF))),
-                    mat.Text(money(total), style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800)),
-                    mat.Text(L('${live.length} تحصيل  •  كاش ${money(cash)}  •  محافظ ${money(wallets)}', '${live.length} payments  •  cash ${money(cash)}  •  wallets ${money(wallets)}'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
+                    mat.Text(money(income), style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800)),
+                    mat.Text(L('كشوفات ${money(paidVisits)}  •  تحصيلات السكرتارية ${money(extraPays)}  •  كاش ${money(cash)}  •  محافظ ${money(wallets)}', 'Visits ${money(paidVisits)}  •  secretary payments ${money(extraPays)}  •  cash ${money(cash)}  •  wallets ${money(wallets)}'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
                     if (closed) Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('🔒 الشهر مقفل', '🔒 Month closed'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
                   ]),
                 ),
                 const SizedBox(height: 10),
                 Panel(
                   child: Row(children: [
-                    stat(L('محصّل (كشوفات)', 'Paid visits'), money(paidVisits), const Color(0xFF16A34A)),
+                    stat(L('محصّل', 'Collected'), money(income), const Color(0xFF16A34A)),
                     stat(L('لم يُحصّل', 'Unpaid'), money(unpaidVisits), const Color(0xFFDC2626)),
                     stat(L('المصاريف', 'Expenses'), money(expTotal), const Color(0xFFB45309)),
-                    stat(L('الصافي', 'Net'), money(total - expTotal), kPrimaryDark),
+                    stat(L('الصافي', 'Net'), money(income - expTotal), kPrimaryDark),
                   ]),
                 ),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: TextButton(
-                    onPressed: () async {
-                      await Navigator.push(context, MaterialPageRoute(builder: (_) => MonthVisitsPage(clinic: widget.clinic, title: 'لم يُحصّل', mode: 'unpaid')));
-                      reload();
-                    },
-                    child: Text(L('تفاصيل اللي لسه ماتحصلش', 'Unpaid visits details')),
-                  ),
-                ),
+                const SizedBox(height: 8),
+                review(L('كشوفات لم تُحصّل', 'Unpaid visits'), unpaidList.length, const Color(0xFFDC2626), () => showList(L('كشوفات لم تُحصّل', 'Unpaid visits'), [for (final v in unpaidList) (v['patients'] is Map ? txt(v['patients']['full_name']) : '') + '  •  ' + money(v['fee'])])),
                 SectionTitle(L('المصاريف', 'Expenses')),
-                if (exps.isEmpty) Empty(Icons.receipt_long_outlined, L('مفيش مصاريف مسجلة في الشهر ده', 'No expenses recorded this month')),
+                if (exps.isEmpty) Empty(Icons.receipt_long_outlined, L('مفيش مصاريف في الفترة دي', 'No expenses in this period')),
                 for (final x in exps.take(10))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
@@ -1721,7 +1760,7 @@ class _AccountsPageState extends State<AccountsPage> {
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Panel(
                       onTap: () async {
-                        await Navigator.push(context, MaterialPageRoute(builder: (_) => SecretaryAccountPage(clinicId: cid, userId: e.key, name: names[e.key] ?? '?', month: month, closed: closed)));
+                        await Navigator.push(context, MaterialPageRoute(builder: (_) => SecretaryAccountPage(clinicId: cid, userId: e.key, name: names[e.key] ?? '?', month: DateTime(month.year, month.month, 1), closed: closed)));
                         reload();
                       },
                       child: Column(children: [
@@ -1746,7 +1785,7 @@ class _AccountsPageState extends State<AccountsPage> {
                 review(L('مبلغ أقل من سعر الكشف المسجل', 'Paid less than the recorded visit fee'), under.length, const Color(0xFFB45309), () => showList(L('مبالغ أقل من المسجل', 'Paid less than recorded'), [for (final p in under) (p['patients'] is Map ? txt(p['patients']['full_name']) : '') + '  •  ' + money(p['amount']) + L(' بدل ', ' instead of ') + money(fees[txt(p['appointment_id'])])])),
                 review(L('تحصيلات ملغية', 'Voided payments'), voided.length, const Color(0xFFDC2626), () => showList(L('التحصيلات الملغية', 'Voided payments'), [for (final p in voided) (names[txt(p['received_by'])] ?? '') + '  •  ' + money(p['amount']) + '  •  ' + txt(p['void_reason'])])),
                 const SizedBox(height: 14),
-                if (!closed && by.isNotEmpty)
+                if (mode == 'month' && !closed && by.isNotEmpty)
                   FilledButton.icon(
                     style: FilledButton.styleFrom(backgroundColor: kPrimary, minimumSize: const Size.fromHeight(52)),
                     onPressed: () => closeMonth(d, by),
