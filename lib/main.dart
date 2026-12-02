@@ -2572,6 +2572,7 @@ class _TeethPageState extends State<TeethPage> {
 
   Future<void> editSession(Map s) async {
     final title = TextEditingController(text: txt(s['title']));
+    final work = TextEditingController(text: txt(s['work']));
     final amount = TextEditingController(text: amt(s['amount']).toStringAsFixed(amt(s['amount']) == amt(s['amount']).roundToDouble() ? 0 : 2));
     DateTime? date = s['scheduled_on'] == null ? null : DateTime.tryParse(txt(s['scheduled_on']));
     final r = await showDialog<String>(
@@ -2581,6 +2582,8 @@ class _TeethPageState extends State<TeethPage> {
           title: mat.Text(L('جلسة ${s['session_no']}', 'Session ${s['session_no']}')),
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(controller: title, decoration: deco(L('الوصف', 'Description'), Icons.notes_rounded)),
+            const SizedBox(height: 10),
+            TextField(controller: work, minLines: 2, maxLines: 5, decoration: deco(L('المطلوب عمله في الجلسة دي (مثلاً: تنضيف القنوات)', 'What will be done this session (e.g. clean the canals)'), Icons.assignment_outlined)),
             const SizedBox(height: 10),
             TextField(controller: amount, keyboardType: TextInputType.number, decoration: deco(L('سعر الجلسة', 'Session price'), Icons.payments_outlined)),
             const SizedBox(height: 10),
@@ -2605,7 +2608,7 @@ class _TeethPageState extends State<TeethPage> {
     if (r == 'del') {
       await sb.from('plan_sessions').delete().eq('id', s['id']);
     } else {
-      await sb.from('plan_sessions').update({'title': title.text.trim().isEmpty ? txt(s['title']) : title.text.trim(), 'amount': double.tryParse(amount.text.trim().replaceAll(',', '.')) ?? amt(s['amount']), 'scheduled_on': date == null ? null : isoDate(date!)}).eq('id', s['id']);
+      await sb.from('plan_sessions').update({'title': title.text.trim().isEmpty ? txt(s['title']) : title.text.trim(), 'work': work.text.trim().isEmpty ? null : work.text.trim(), 'amount': double.tryParse(amount.text.trim().replaceAll(',', '.')) ?? amt(s['amount']), 'scheduled_on': date == null ? null : isoDate(date!)}).eq('id', s['id']);
     }
     reload();
   }
@@ -3034,7 +3037,10 @@ class _TeethPageState extends State<TeethPage> {
               onTap: s['done'] == true ? null : () => editSession(s as Map),
               leading: Icon(s['done'] == true ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded, color: s['done'] == true ? const Color(0xFF16A34A) : kMuted),
               title: mat.Text(txt(s['title']), style: TextStyle(fontWeight: FontWeight.w700, decoration: s['done'] == true ? TextDecoration.lineThrough : null)),
-              subtitle: mat.Text([if (amt(s['amount']) > 0) money(s['amount']), if (s['scheduled_on'] != null) txt(s['scheduled_on'])].join('  •  ')),
+              subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (txt(s['work']).isNotEmpty) mat.Text(txt(s['work']), style: const TextStyle(color: kInk, height: 1.4)),
+                mat.Text([if (amt(s['amount']) > 0) money(s['amount']), if (s['scheduled_on'] != null) txt(s['scheduled_on'])].join('  •  ')),
+              ]),
               trailing: s['done'] == true || p['status'] != 'active' ? null : FilledButton.tonal(onPressed: () => completeSession(p, s as Map), child: mat.Text(L('تمت', 'Done'))),
             ),
         ]),
