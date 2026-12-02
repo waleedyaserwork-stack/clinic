@@ -2491,6 +2491,199 @@ class _SurfacePainter extends CustomPainter {
   bool shouldRepaint(_SurfacePainter o) => true;
 }
 
+// =================== NEW IN v21: patient files (X-rays, photos) ===================
+const kFileKinds = <String, List<String>>{
+  'xray': ['أشعة', 'X-ray'],
+  'photo': ['صورة', 'Photo'],
+  'report': ['تقرير / تحليل', 'Report / lab'],
+  'other': ['أخرى', 'Other'],
+};
+
+class PatientFilesPage extends StatefulWidget {
+  final String clinicId;
+  final Map patient;
+  const PatientFilesPage({super.key, required this.clinicId, required this.patient});
+  @override
+  State<PatientFilesPage> createState() => _PatientFilesPageState();
+}
+
+class _PatientFilesPageState extends State<PatientFilesPage> {
+  String filter = 'all';
+  bool busy = false;
+  late Future<List<Map<String, dynamic>>> f;
+  String get pid => widget.patient['id'].toString();
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<List<Map<String, dynamic>>> load() async {
+    final rows = List<dynamic>.from(await sb.from('attachments').select().eq('patient_id', pid).order('created_at', ascending: false));
+    final out = <Map<String, dynamic>>[];
+    if (rows.isEmpty) return out;
+    final paths = [for (final r in rows) txt(r['storage_path'])];
+    final signed = await sb.storage.from('patient-files').createSignedUrls(paths, 3600);
+    final urlOf = {for (final s in signed) s.path: s.signedUrl};
+    for (final r in rows) {
+      out.add({...Map<String, dynamic>.from(r as Map), 'url': urlOf[txt(r['storage_path'])] ?? ''});
+    }
+    return out;
+  }
+
+  void reload() => setState(() => f = load());
+
+  Future<void> add() async {
+    final title = TextEditingController();
+    final tooth = TextEditingController();
+    var kind = 'xray';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: mat.Text(L('إضافة ملف', 'Add a file')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Wrap(spacing: 6, children: [for (final e in kFileKinds.entries) ChoiceChip(label: mat.Text(L(e.value[0], e.value[1])), selected: kind == e.key, onSelected: (_) => setD(() => kind = e.key))]),
+              const SizedBox(height: 12),
+              TextField(controller: title, decoration: deco(L('العنوان (مثلاً: بانوراما)', 'Title (e.g. panoramic)'), Icons.title_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: tooth, decoration: deco(L('رقم السن (اختياري)', 'Tooth no. (optional)'), Icons.healing_rounded)),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('اختار الصورة', 'Choose image'))),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2600, imageQuality: 90);
+      if (x == null) return;
+      setState(() => busy = true);
+      final bytes = await x.readAsBytes();
+      final id = DateTime.now().millisecondsSinceEpoch.toString();
+      final path = widget.clinicId + '/' + pid + '/' + id + '.jpg';
+      await sb.storage.from('patient-files').uploadBinary(path, bytes, fileOptions: const FileOptions(contentType: 'image/jpeg'));
+      await sb.from('attachments').insert({
+        'clinic_id': widget.clinicId,
+        'patient_id': pid,
+        'title': title.text.trim().isEmpty ? L(kFileKinds[kind]![0], kFileKinds[kind]![1]) : title.text.trim(),
+        'storage_path': path,
+        'kind': kind,
+        'tooth': tooth.text.trim().isEmpty ? null : tooth.text.trim(),
+        'size_bytes': bytes.length,
+      });
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أرفع الملف. شغّل ملف SQL بتاع النسخة دي الأول.', 'Upload failed. Run this version\'s SQL file first.'));
+    }
+    if (mounted) setState(() => busy = false);
+    reload();
+  }
+
+  Future<void> remove(Map r) async {
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: mat.Text(L('حذف الملف؟', 'Delete this file?')), content: mat.Text(txt(r['title'])), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لا', 'No'))), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('حذف', 'Delete')))]));
+    if (ok != true) return;
+    try {
+      await sb.storage.from('patient-files').remove([txt(r['storage_path'])]);
+      await sb.from('attachments').delete().eq('id', r['id']);
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أحذف.', 'Could not delete.'));
+    }
+    reload();
+  }
+
+  void view(Map r) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog.fullscreen(
+        backgroundColor: Colors.black,
+        child: Stack(children: [
+          Positioned.fill(child: InteractiveViewer(minScale: 0.5, maxScale: 6, child: Center(child: Image.network(txt(r['url']), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white54, size: 64))))),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              child: Container(
+                color: Colors.black54,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(children: [
+                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded, color: Colors.white)),
+                  Expanded(child: mat.Text(txt(r['title']) + (txt(r['tooth']).isEmpty ? '' : '  •  ' + L('سن ', 'Tooth ') + txt(r['tooth'])) + '  •  ' + fmtDay(r['created_at']), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
+                  IconButton(tooltip: L('فتح في تبويب جديد / تحميل', 'Open in new tab / download'), onPressed: () => openUrl(txt(r['url'])), icon: const Icon(Icons.open_in_new_rounded, color: Colors.white)),
+                ]),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: mat.Text(L('ملفات ', 'Files: ') + txt(widget.patient['full_name']), style: const TextStyle(fontWeight: FontWeight.w800)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
+        floatingActionButton: FloatingActionButton.extended(onPressed: busy ? null : add, icon: busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.add_a_photo_rounded), label: mat.Text(busy ? L('بيترفع...', 'Uploading...') : L('إضافة ملف', 'Add file'))),
+        body: Column(children: [
+          SizedBox(
+            height: 46,
+            child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 16), children: [
+              for (final e in [MapEntry('all', ['الكل', 'All']), ...kFileKinds.entries])
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4), child: ChoiceChip(label: mat.Text(L(e.value[0], e.value[1])), selected: filter == e.key, onSelected: (_) => setState(() => filter = e.key))),
+            ]),
+          ),
+          Expanded(
+            child: FutureBuilder<List<Map<String, dynamic>>>(
+              future: f,
+              builder: (context, s) {
+                if (s.hasError) return Empty(Icons.error_outline, L('الشاشة مش جاهزة. شغّل ملف SQL بتاع النسخة دي الأول.', 'Not ready. Run this version\'s SQL file first.'));
+                if (!s.hasData) return const Center(child: CircularProgressIndicator());
+                final list = s.data!.where((r) => filter == 'all' || r['kind'] == filter).toList();
+                if (list.isEmpty) return Empty(Icons.photo_library_outlined, L('مفيش ملفات. اضغط "إضافة ملف".', 'No files yet. Tap "Add file".'));
+                return GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 220, mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: 0.85),
+                  itemCount: list.length,
+                  itemBuilder: (_, i) {
+                    final r = list[i];
+                    final k = kFileKinds[r['kind']] ?? kFileKinds['other']!;
+                    return Panel(
+                      padding: EdgeInsets.zero,
+                      onTap: () => view(r),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+                            child: Stack(fit: StackFit.expand, children: [
+                              Container(color: const Color(0xFF0F172A), child: Image.network(txt(r['url']), fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white54))),
+                              Positioned(top: 6, left: 6, child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)), child: mat.Text(L(k[0], k[1]), style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)))),
+                            ]),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                          child: Row(children: [
+                            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              mat.Text(txt(r['title']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 13)),
+                              mat.Text(fmtDay(r['created_at']) + (txt(r['tooth']).isEmpty ? '' : '  •  ' + txt(r['tooth'])), style: const TextStyle(color: kMuted, fontSize: 11.5)),
+                            ])),
+                            IconButton(visualDensity: VisualDensity.compact, onPressed: () => remove(r), icon: const Icon(Icons.delete_outline_rounded, size: 20, color: Color(0xFFDC2626))),
+                          ]),
+                        ),
+                      ]),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ]),
+      );
+}
+
 class TeethPage extends StatefulWidget {
   final String clinicId;
   final Map patient;
@@ -3053,7 +3246,8 @@ class _TeethPageState extends State<TeethPage> {
 class PatientPickerPage extends StatefulWidget {
   final String clinicId;
   final String title;
-  const PatientPickerPage({super.key, required this.clinicId, required this.title});
+  final bool files;
+  const PatientPickerPage({super.key, required this.clinicId, required this.title, this.files = false});
   @override
   State<PatientPickerPage> createState() => _PatientPickerPageState();
 }
@@ -3084,7 +3278,7 @@ class _PatientPickerPageState extends State<PatientPickerPage> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Panel(
-                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TeethPage(clinicId: widget.clinicId, patient: p as Map))),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => widget.files ? PatientFilesPage(clinicId: widget.clinicId, patient: p as Map) : TeethPage(clinicId: widget.clinicId, patient: p as Map))),
                       child: Row(children: [
                         Avatar(txt(p['full_name']), size: 38),
                         const SizedBox(width: 12),
@@ -3120,7 +3314,7 @@ const kSideItems = <SideItem>[
   SideItem('reports', Icons.bar_chart_rounded, 'التقارير وتصدير Excel', 'Reports & Excel'),
   SideItem('audit', Icons.history_rounded, 'سجل التعديلات', 'Audit log'),
   SideItem('teeth', Icons.healing_rounded, 'خريطة الأسنان وخطط العلاج', 'Tooth chart & plans'),
-  SideItem('files', Icons.attach_file_rounded, 'مرفقات وأشعة', 'Attachments & X-rays', soon: true),
+  SideItem('files', Icons.attach_file_rounded, 'مرفقات وأشعة', 'Attachments & X-rays'),
   SideItem('stock', Icons.inventory_2_rounded, 'المخزون والمشتريات', 'Inventory', soon: true),
   SideItem('secretary', Icons.badge_rounded, 'حساب السكرتيرة', 'Secretary account', soon: true),
 ];
@@ -3157,6 +3351,8 @@ class _DoctorShellState extends State<DoctorShell> {
         return ReportsPage(clinicId: cid);
       case 'audit':
         return AuditPage(clinicId: cid);
+      case 'files':
+        return PatientPickerPage(clinicId: cid, files: true, title: L('مرفقات وأشعة', 'Attachments & X-rays'));
       case 'teeth':
         return PatientPickerPage(clinicId: cid, title: L('خريطة الأسنان وخطط العلاج', 'Tooth chart & plans'));
       default:
@@ -3319,6 +3515,7 @@ const _auditTables = {
   'payments': ['مدفوعات السكرتارية', 'Secretary payments'],
   'appointments': ['المواعيد', 'Appointments'],
   'settlements': ['التسليم للدكتور', 'Hand-overs'],
+  'attachments': ['ملفات المرضى', 'Patient files'],
   'tooth_status': ['حالة الأسنان', 'Tooth status'],
   'treatment_plans': ['خطط العلاج', 'Treatment plans'],
   'plan_sessions': ['جلسات العلاج', 'Plan sessions'],
@@ -4540,6 +4737,18 @@ class _PatientDetailState extends State<PatientDetail> {
                 const Icon(Icons.healing_rounded, color: kPrimary),
                 const SizedBox(width: 12),
                 Expanded(child: Text(L('خريطة الأسنان وخطط العلاج', 'Tooth chart & treatment plans'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk))),
+                const Icon(Icons.chevron_left_rounded, color: kMuted),
+              ]),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Panel(
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PatientFilesPage(clinicId: widget.clinicId, patient: p))),
+              child: Row(children: [
+                const Icon(Icons.photo_library_rounded, color: kPrimary),
+                const SizedBox(width: 12),
+                Expanded(child: Text(L('أشعة وصور ومرفقات', 'X-rays, photos & files'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk))),
                 const Icon(Icons.chevron_left_rounded, color: kMuted),
               ]),
             ),
