@@ -5153,6 +5153,9 @@ class _Med {
       duration = TextEditingController(),
       note = TextEditingController();
   List<String> times = [];
+  final Map<String, TextEditingController> slotCtl = {};
+  TextEditingController slotNote(String t) => slotCtl.putIfAbsent(t, () => TextEditingController());
+  Map<String, String> slotNotes() => {for (final t in times) if (slotNote(t).text.trim().isNotEmpty) t: slotNote(t).text.trim()};
 }
 
 class AddVisit extends StatefulWidget {
@@ -5237,6 +5240,7 @@ class _AddVisitState extends State<AddVisit> {
                 'dose': m.dose.text.trim().isEmpty ? null : m.dose.text.trim(),
                 'times': m.times,
                 'note': m.note.text.trim().isEmpty ? null : m.note.text.trim(),
+                'slot_notes': m.slotNotes(),
                 'end_date': isoDate(DateTime(today.year, today.month, today.day + guessDays(m.duration.text) - 1)),
               }
         ];
@@ -5371,9 +5375,7 @@ class _AddVisitState extends State<AddVisit> {
                   const SizedBox(height: 10),
                   TextField(controller: meds[k].duration, decoration: deco('المدة', Icons.timelapse_rounded)),
                   const SizedBox(height: 12),
-                  DoseTimes(meds[k], key: ObjectKey(meds[k])),
-                  const SizedBox(height: 10),
-                  MedNoteField(med: meds[k], clinicId: widget.clinicId),
+                  DoseTimes(meds[k], clinicId: widget.clinicId, key: ObjectKey(meds[k])),
                 ]),
               ),
             ),
@@ -5500,9 +5502,10 @@ class _FollowUpPickerState extends State<FollowUpPicker> {
 
 // The doctor's own message shown with each dose reminder, with save/reuse phrases.
 class MedNoteField extends StatefulWidget {
-  final _Med med;
+  final TextEditingController controller;
+  final String label;
   final String clinicId;
-  const MedNoteField({super.key, required this.med, required this.clinicId});
+  const MedNoteField({super.key, required this.controller, required this.label, required this.clinicId});
   @override
   State<MedNoteField> createState() => _MedNoteFieldState();
 }
@@ -5541,7 +5544,7 @@ class _MedNoteFieldState extends State<MedNoteField> {
                         },
                       ),
                       onTap: () {
-                        widget.med.note.text = txt(t['text']);
+                        widget.controller.text = txt(t['text']);
                         Navigator.pop(ctx);
                       },
                     ),
@@ -5552,7 +5555,7 @@ class _MedNoteFieldState extends State<MedNoteField> {
   }
 
   Future<void> savePhrase() async {
-    final s = widget.med.note.text.trim();
+    final s = widget.controller.text.trim();
     if (s.isEmpty) return;
     try {
       await sb.from('message_templates').insert({'clinic_id': widget.clinicId, 'text': s});
@@ -5566,8 +5569,8 @@ class _MedNoteFieldState extends State<MedNoteField> {
   Widget build(BuildContext context) => Row(children: [
         Expanded(
           child: TextField(
-            controller: widget.med.note,
-            decoration: deco('رسالة مع كل جرعة (اختياري)', Icons.message_outlined),
+            controller: widget.controller,
+            decoration: deco(widget.label, Icons.message_outlined),
           ),
         ),
         IconButton(tooltip: 'عبارات محفوظة', onPressed: pickPhrase, icon: const Icon(Icons.bookmark_outline_rounded, color: kPrimary)),
@@ -7091,7 +7094,8 @@ class _PushPromptSheetState extends State<PushPromptSheet> {
 // Doctor: dose times for one medicine (patient is reminded at these times).
 class DoseTimes extends StatefulWidget {
   final _Med med;
-  const DoseTimes(this.med, {super.key});
+  final String clinicId;
+  const DoseTimes(this.med, {super.key, required this.clinicId});
   @override
   State<DoseTimes> createState() => _DoseTimesState();
 }
@@ -7126,6 +7130,11 @@ class _DoseTimesState extends State<DoseTimes> {
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: mat.Text(L('من غير مواعيد مفيش تذكير للمريض.', 'No times means no reminder for the patient.'), style: const TextStyle(color: kMuted, fontSize: 12)),
+          ),
+        for (final t in widget.med.times)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: MedNoteField(key: ValueKey(t), controller: widget.med.slotNote(t), label: L('رسالة ميعاد ${hm(t)} (اختياري)', 'Message for ${hm(t)} (optional)'), clinicId: widget.clinicId),
           ),
       ]);
 }
