@@ -2499,6 +2499,12 @@ const kFileKinds = <String, List<String>>{
   'other': ['أخرى', 'Other'],
 };
 
+List<double> _imgMatrix(double b, double c, bool inv) {
+  final sc = inv ? -c : c;
+  final off = (inv ? 255 * c : 0) + 128 * (1 - c) + 255 * b;
+  return [sc, 0, 0, 0, off, 0, sc, 0, 0, off, 0, 0, sc, 0, off, 0, 0, 0, 1, 0];
+}
+
 class PatientFilesPage extends StatefulWidget {
   final String clinicId;
   final Map patient;
@@ -2595,13 +2601,51 @@ class _PatientFilesPageState extends State<PatientFilesPage> {
     reload();
   }
 
+  // View-only adjustment (the stored image is never changed).
   void view(Map r) {
+    double bright = 0, contrast = 1;
+    bool invert = false;
     showDialog(
       context: context,
-      builder: (ctx) => Dialog.fullscreen(
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setV) => Dialog.fullscreen(
         backgroundColor: Colors.black,
         child: Stack(children: [
-          Positioned.fill(child: InteractiveViewer(minScale: 0.5, maxScale: 6, child: Center(child: Image.network(txt(r['url']), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white54, size: 64))))),
+          Positioned.fill(child: InteractiveViewer(minScale: 0.5, maxScale: 6, child: Center(child: ColorFiltered(colorFilter: ColorFilter.matrix(_imgMatrix(bright, contrast, invert)), child: Image.network(txt(r['url']), fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.white54, size: 64)))))),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              top: false,
+              child: Container(
+                color: Colors.black87,
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Row(children: [
+                    const Icon(Icons.brightness_6_rounded, color: Colors.white70, size: 20),
+                    const SizedBox(width: 6),
+                    SizedBox(width: 64, child: mat.Text(L('السطوع', 'Brightness'), style: const TextStyle(color: Colors.white70, fontSize: 12))),
+                    Expanded(child: Slider(value: bright, min: -0.6, max: 0.6, onChanged: (v) => setV(() => bright = v))),
+                  ]),
+                  Row(children: [
+                    const Icon(Icons.contrast_rounded, color: Colors.white70, size: 20),
+                    const SizedBox(width: 6),
+                    SizedBox(width: 64, child: mat.Text(L('التباين', 'Contrast'), style: const TextStyle(color: Colors.white70, fontSize: 12))),
+                    Expanded(child: Slider(value: contrast, min: 0.3, max: 3.0, onChanged: (v) => setV(() => contrast = v))),
+                  ]),
+                  Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    FilterChip(avatar: const Icon(Icons.invert_colors_rounded, size: 18), label: mat.Text(L('عكس الألوان', 'Invert')), selected: invert, onSelected: (v) => setV(() => invert = v)),
+                    const SizedBox(width: 12),
+                    OutlinedButton.icon(style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)), onPressed: () => setV(() {
+                          bright = 0;
+                          contrast = 1;
+                          invert = false;
+                        }), icon: const Icon(Icons.restart_alt_rounded, size: 18), label: mat.Text(L('إعادة ضبط', 'Reset'))),
+                  ]),
+                ]),
+              ),
+            ),
+          ),
           Positioned(
             top: 0,
             left: 0,
@@ -2619,7 +2663,7 @@ class _PatientFilesPageState extends State<PatientFilesPage> {
             ),
           ),
         ]),
-      ),
+      )),
     );
   }
 
@@ -2684,6 +2728,241 @@ class _PatientFilesPageState extends State<PatientFilesPage> {
       );
 }
 
+// =================== NEW IN v23: procedure price list + chair time ===================
+const kStdProcedures = <List<dynamic>>[
+  ['كشف', 20], ['متابعة', 15], ['أشعة بانوراما', 10], ['تنضيف وتلميع', 30], ['حشو عادي', 30], ['حشو تجميلي', 45],
+  ['علاج عصب (جلسة)', 60], ['خلع بسيط', 30], ['خلع جراحي', 45], ['تاج / جاكت', 60], ['تبييض أسنان', 60],
+  ['زراعة سن', 60], ['تقويم (زيارة شهرية)', 30], ['تركيب طقم', 45],
+];
+
+double procMin(Map p, double chair) => amt(p['minutes']) * chair + amt(p['materials_cost']);
+double procProfit(Map p, double chair) => amt(p['price']) - procMin(p, chair);
+double procHourly(Map p) => amt(p['minutes']) <= 0 ? 0 : (amt(p['price']) - amt(p['materials_cost'])) / amt(p['minutes']) * 60;
+
+// Picker used by plans and extra charges. Returns the chosen procedure row or null.
+Future<Map?> pickProcedure(BuildContext context, String clinicId) async {
+  List<dynamic> rows;
+  try {
+    rows = List<dynamic>.from(await sb.from('procedures').select().eq('clinic_id', clinicId).eq('active', true).order('name'));
+  } catch (e) {
+    toast(context, L('قائمة الأسعار مش جاهزة. شغّل ملف SQL بتاع النسخة دي.', 'Price list not ready. Run this version\'s SQL file.'));
+    return null;
+  }
+  if (rows.isEmpty) {
+    toast(context, L('قائمة الأسعار فاضية. افتحها من القائمة الجانبية وأضف إجراءات.', 'Price list is empty. Open it from the sidebar and add procedures.'));
+    return null;
+  }
+  if (!context.mounted) return null;
+  return showDialog<Map>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: mat.Text(L('اختار إجراء من قائمة الأسعار', 'Pick a procedure')),
+      children: [
+        SizedBox(
+          width: 360,
+          height: 360,
+          child: ListView(children: [
+            for (final p in rows)
+              ListTile(
+                title: mat.Text(txt(p['name']), style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: mat.Text(L('${p['minutes']} دقيقة', '${p['minutes']} min')),
+                trailing: mat.Text(money(p['price']), style: const TextStyle(fontWeight: FontWeight.w800, color: kPrimary)),
+                onTap: () => Navigator.pop(ctx, p as Map),
+              ),
+          ]),
+        ),
+      ],
+    ),
+  );
+}
+
+class ProceduresPage extends StatefulWidget {
+  final Map clinic;
+  const ProceduresPage({super.key, required this.clinic});
+  @override
+  State<ProceduresPage> createState() => _ProceduresPageState();
+}
+
+class _ProceduresPageState extends State<ProceduresPage> {
+  late Future<List<dynamic>> f;
+  late final TextEditingController chairCtl;
+  String get cid => widget.clinic['id'].toString();
+  double chair = 0;
+  @override
+  void initState() {
+    super.initState();
+    chair = amt(widget.clinic['chair_minute_cost']);
+    chairCtl = TextEditingController(text: chair == 0 ? '' : chair.toStringAsFixed(chair == chair.roundToDouble() ? 0 : 2));
+    f = load();
+  }
+
+  Future<List<dynamic>> load() async {
+    try {
+      final c = await sb.from('clinics').select('chair_minute_cost').eq('id', cid).maybeSingle();
+      if (c != null) chair = amt(c['chair_minute_cost']);
+    } catch (_) {}
+    return List<dynamic>.from(await sb.from('procedures').select().eq('clinic_id', cid).order('name'));
+  }
+
+  void reload() => setState(() => f = load());
+
+  Future<void> saveChair() async {
+    final v = double.tryParse(chairCtl.text.trim().replaceAll(',', '.')) ?? 0;
+    try {
+      await sb.from('clinics').update({'chair_minute_cost': v}).eq('id', cid);
+      widget.clinic['chair_minute_cost'] = v;
+      setState(() => chair = v);
+      if (mounted) toast(context, L('اتحفظ', 'Saved'));
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أحفظ. شغّل ملف SQL بتاع النسخة دي.', 'Could not save. Run this version\'s SQL file.'));
+    }
+  }
+
+  Future<void> edit([Map? p]) async {
+    final name = TextEditingController(text: txt(p?['name']));
+    final mins = TextEditingController(text: p == null ? '30' : txt(p['minutes']));
+    final mat0 = TextEditingController(text: p == null || amt(p['materials_cost']) == 0 ? '' : txt(p['materials_cost']));
+    final price = TextEditingController(text: p == null || amt(p['price']) == 0 ? '' : txt(p['price']));
+    final r = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) {
+          final m = double.tryParse(mins.text.trim()) ?? 0, mc = double.tryParse(mat0.text.trim().replaceAll(',', '.')) ?? 0, pr = double.tryParse(price.text.trim().replaceAll(',', '.')) ?? 0;
+          final min = m * chair + mc;
+          final profit = pr - min;
+          final hourly = m <= 0 ? 0.0 : (pr - mc) / m * 60;
+          return AlertDialog(
+            title: mat.Text(p == null ? L('إجراء جديد', 'New procedure') : L('تعديل الإجراء', 'Edit procedure')),
+            content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                TextField(controller: name, decoration: deco(L('اسم الإجراء', 'Procedure'), Icons.medical_services_outlined)),
+                const SizedBox(height: 10),
+                TextField(controller: mins, keyboardType: TextInputType.number, onChanged: (_) => setD(() {}), decoration: deco(L('المدة بالدقائق (وقت الكرسي)', 'Chair minutes'), Icons.timer_outlined)),
+                const SizedBox(height: 10),
+                TextField(controller: mat0, keyboardType: TextInputType.number, onChanged: (_) => setD(() {}), decoration: deco(L('تكلفة الخامات', 'Materials cost'), Icons.inventory_2_outlined)),
+                const SizedBox(height: 10),
+                TextField(controller: price, keyboardType: TextInputType.number, onChanged: (_) => setD(() {}), decoration: deco(L('سعر الإجراء للمريض', 'Price to patient'), Icons.payments_outlined)),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(12)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    mat.Text(L('أقل سعر مقترح: ', 'Suggested minimum: ') + money(min) + L('  (${m.toStringAsFixed(0)} دقيقة × ${chair.toStringAsFixed(chair == chair.roundToDouble() ? 0 : 2)} + خامات)', '  (${m.toStringAsFixed(0)} min × ${chair.toStringAsFixed(chair == chair.roundToDouble() ? 0 : 2)} + materials)'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                    const SizedBox(height: 4),
+                    mat.Text(L('الربح: ', 'Profit: ') + (pr <= 0 ? '-' : money(profit)), style: TextStyle(fontWeight: FontWeight.w800, color: pr <= 0 ? kMuted : profit >= 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626))),
+                    const SizedBox(height: 4),
+                    mat.Text(L('الدخل في ساعة الكرسي: ', 'Income per chair hour: ') + (pr <= 0 ? '-' : money(hourly)), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                    if (chair <= 0) mat.Text(L('اكتب تكلفة دقيقة الكرسي فوق في الصفحة عشان الحساب يظهر صح.', 'Set the chair-minute cost on the page so the numbers are right.'), style: const TextStyle(color: kAmber, fontSize: 12)),
+                  ]),
+                ),
+              ]),
+            ),
+            actions: [
+              if (p != null) TextButton(onPressed: () => Navigator.pop(ctx, 'del'), child: mat.Text(L('حذف', 'Delete'), style: const TextStyle(color: Color(0xFFDC2626)))),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: mat.Text(L('إلغاء', 'Cancel'))),
+              FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: mat.Text(L('حفظ', 'Save'))),
+            ],
+          );
+        },
+      ),
+    );
+    if (r == null) return;
+    try {
+      if (r == 'del') {
+        await sb.from('procedures').delete().eq('id', p!['id']);
+      } else {
+        if (name.text.trim().isEmpty) {
+          toast(context, L('اكتب اسم الإجراء', 'Enter a name'));
+          return;
+        }
+        final row = {'name': name.text.trim(), 'minutes': (int.tryParse(mins.text.trim()) ?? 0), 'materials_cost': double.tryParse(mat0.text.trim().replaceAll(',', '.')) ?? 0, 'price': double.tryParse(price.text.trim().replaceAll(',', '.')) ?? 0};
+        if (p == null) {
+          await sb.from('procedures').insert({'clinic_id': cid, ...row});
+        } else {
+          await sb.from('procedures').update(row).eq('id', p['id']);
+        }
+      }
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أحفظ.', 'Could not save.'));
+    }
+    reload();
+  }
+
+  Future<void> seed() async {
+    try {
+      await sb.from('procedures').insert([for (final e in kStdProcedures) {'clinic_id': cid, 'name': e[0], 'minutes': e[1]}]);
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أضيف القايمة. شغّل ملف SQL بتاع النسخة دي.', 'Could not add. Run this version\'s SQL file.'));
+    }
+    reload();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: Colors.transparent,
+        floatingActionButton: FloatingActionButton.extended(onPressed: () => edit(), icon: const Icon(Icons.add_rounded), label: mat.Text(L('إجراء جديد', 'New procedure'))),
+        body: Column(children: [
+          pageHeader(L('قائمة الأسعار وساعة الكرسي', 'Price list & chair time')),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Panel(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                mat.Text(L('تكلفة دقيقة الكرسي (جنيه)', 'Chair-minute cost (EGP)'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                const SizedBox(height: 4),
+                mat.Text(L('إيجار + كهرباء + مرتبات + أجهزة ÷ دقايق الشغل. مثال: 2.5 جنيه للدقيقة = 150 جنيه في الساعة.', 'Rent + power + salaries + equipment ÷ working minutes. Example: 2.5 per minute = 150 per hour.'), style: const TextStyle(color: kMuted, fontSize: 12, height: 1.4)),
+                const SizedBox(height: 8),
+                Row(children: [
+                  SizedBox(width: 140, child: TextField(controller: chairCtl, keyboardType: TextInputType.number, decoration: deco(L('للدقيقة', 'Per minute'), Icons.timer_outlined))),
+                  const SizedBox(width: 10),
+                  FilledButton(onPressed: saveChair, child: mat.Text(L('حفظ', 'Save'))),
+                  const SizedBox(width: 12),
+                  mat.Text(L('= ${money(chair * 60)} في الساعة', '= ${money(chair * 60)} per hour'), style: const TextStyle(color: kMuted)),
+                ]),
+              ]),
+            ),
+          ),
+          Expanded(
+            child: FutureBuilder<List<dynamic>>(
+              future: f,
+              builder: (context, s) {
+                if (s.hasError) return Empty(Icons.error_outline, L('الشاشة مش جاهزة. شغّل ملف SQL بتاع النسخة دي الأول.', 'Not ready. Run this version\'s SQL file first.'));
+                if (!s.hasData) return const Center(child: CircularProgressIndicator());
+                final rows = s.data!;
+                if (rows.isEmpty) {
+                  return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Empty(Icons.price_change_outlined, L('القايمة فاضية.', 'The list is empty.')),
+                    FilledButton.icon(onPressed: seed, icon: const Icon(Icons.auto_awesome_rounded), label: mat.Text(L('ضيف إجراءات الأسنان الشائعة (بمددها، وإنت تكتب الأسعار)', 'Add common dental procedures (with durations; you set prices)'))),
+                  ]);
+                }
+                return ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 100), children: [
+                  for (final p in rows)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Panel(
+                        onTap: () => edit(p as Map),
+                        child: Row(children: [
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              mat.Text(txt(p['name']), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                              const SizedBox(height: 2),
+                              mat.Text(L('${p['minutes']} دقيقة  •  خامات ${money(p['materials_cost'])}  •  أقل سعر ${money(procMin(p, chair))}', '${p['minutes']} min  •  materials ${money(p['materials_cost'])}  •  min price ${money(procMin(p, chair))}'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                            ]),
+                          ),
+                          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                            mat.Text(amt(p['price']) <= 0 ? L('حدد السعر', 'Set price') : money(p['price']), style: TextStyle(fontWeight: FontWeight.w900, color: amt(p['price']) <= 0 ? kAmber : kPrimary)),
+                            if (amt(p['price']) > 0) mat.Text(L('ربح ', 'Profit ') + money(procProfit(p, chair)) + '  •  ' + money(procHourly(p)) + L('/ساعة', '/hr'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: procProfit(p, chair) >= 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626))),
+                          ]),
+                        ]),
+                      ),
+                    ),
+                ]);
+              },
+            ),
+          ),
+        ]),
+      );
+}
+
 class TeethPage extends StatefulWidget {
   final String clinicId;
   final Map patient;
@@ -2729,6 +3008,18 @@ class _TeethPageState extends State<TeethPage> {
         title: mat.Text(L('خطة علاج جديدة', 'New treatment plan')),
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
+            OutlinedButton.icon(
+              onPressed: () async {
+                final p = await pickProcedure(ctx, widget.clinicId);
+                if (p != null) {
+                  title.text = txt(p['name']);
+                  if (amt(p['price']) > 0) total.text = txt(p['price']);
+                }
+              },
+              icon: const Icon(Icons.price_change_outlined, size: 18),
+              label: mat.Text(L('اختار من قائمة الأسعار', 'Pick from price list')),
+            ),
+            const SizedBox(height: 10),
             TextField(controller: title, decoration: deco(L('اسم الخطة (مثلاً: علاج عصب، تقويم)', 'Plan (root canal, braces)'), Icons.medical_services_outlined)),
             const SizedBox(height: 10),
             TextField(controller: toothC, decoration: deco(L('رقم السن (اختياري)', 'Tooth no. (optional)'), Icons.healing_rounded)),
@@ -2886,6 +3177,8 @@ class _TeethPageState extends State<TeethPage> {
     }
   }
 
+  bool doneOf(String t) => surfOf(t)['_done'] == '1';
+
   Color crownColor(String? st) => (st == null || st == 'healthy') ? Colors.white : (kToothStatus[st]![2] as Color);
 
   // One tooth column: buccal view, occlusal (top) view with surfaces, lingual view (AveoDent style).
@@ -2910,12 +3203,16 @@ class _TeethPageState extends State<TeethPage> {
       height: occ,
       child: CustomPaint(painter: _SurfacePainter({for (final k in ['B', 'L', 'M', 'D', 'O']) k: zone(k)}, left, right, kind)),
     );
-    final num = mat.Text(t, style: TextStyle(fontSize: 12, color: isSel ? kPrimary : kInk, fontWeight: FontWeight.w900));
+    final isDone = doneOf(t);
+    final num = FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+      mat.Text(t, style: TextStyle(fontSize: 12, color: isSel ? kPrimary : kInk, fontWeight: FontWeight.w900)),
+      if (isDone) const Padding(padding: EdgeInsets.only(left: 2), child: Icon(Icons.check_circle_rounded, size: 22, color: Color(0xFF16A34A))),
+    ]));
     final views = upper ? [side('B'), const SizedBox(height: 3), occView, const SizedBox(height: 3), side('L')] : [side('L'), const SizedBox(height: 3), occView, const SizedBox(height: 3), side('B')];
     final dots = Row(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
       if (planned.contains(t)) Container(width: 8, height: 8, margin: const EdgeInsets.symmetric(horizontal: 1), decoration: const BoxDecoration(color: kCoral, shape: BoxShape.circle)),
-      if (surf.isNotEmpty || txt(recOf(t)['note']).isNotEmpty) Container(width: 8, height: 8, margin: const EdgeInsets.symmetric(horizontal: 1), decoration: const BoxDecoration(color: kPrimary, shape: BoxShape.circle)),
-      if (!planned.contains(t) && surf.isEmpty && txt(recOf(t)['note']).isEmpty) const SizedBox(height: 8),
+      if (surf.keys.any((k) => k != '_done') || txt(recOf(t)['note']).isNotEmpty) Container(width: 8, height: 8, margin: const EdgeInsets.symmetric(horizontal: 1), decoration: const BoxDecoration(color: kPrimary, shape: BoxShape.circle)),
+      if (!planned.contains(t) && !surf.keys.any((k) => k != '_done') && txt(recOf(t)['note']).isEmpty) const SizedBox(height: 8),
     ]);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -3101,6 +3398,16 @@ class _TeethPageState extends State<TeethPage> {
         const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 8, children: [
           FilledButton.tonalIcon(onPressed: () => saveTooth(t, status: brush), icon: const Icon(Icons.format_color_fill_rounded, size: 18), label: mat.Text(L('السن كله: ', 'Whole tooth: ') + L(kToothStatus[brush]![0] as String, kToothStatus[brush]![1] as String))),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: doneOf(t) ? const Color(0xFF16A34A) : Colors.grey.shade500),
+            onPressed: () {
+              final s3 = surfOf(t);
+              if (doneOf(t)) { s3.remove('_done'); } else { s3['_done'] = '1'; }
+              saveTooth(t, surfaces: s3);
+            },
+            icon: Icon(doneOf(t) ? Icons.check_circle_rounded : Icons.check_circle_outline_rounded, size: 18),
+            label: mat.Text(doneOf(t) ? L('تم العلاج ✓ (اضغط للإلغاء)', 'Treated ✓ (tap to undo)') : L('تم علاج السن ✓', 'Mark treated ✓')),
+          ),
           OutlinedButton.icon(onPressed: () => saveTooth(t, status: 'healthy', surfaces: <String, dynamic>{}), icon: const Icon(Icons.cleaning_services_rounded, size: 18), label: mat.Text(L('مسح الكل', 'Clear all'))),
           OutlinedButton.icon(onPressed: () => addPlan(tooth: t), icon: const Icon(Icons.checklist_rounded, size: 18), label: mat.Text(L('خطة علاج لهذا السن', 'Plan for this tooth'))),
         ]),
@@ -3310,6 +3617,7 @@ const kSideItems = <SideItem>[
   SideItem('patients', Icons.groups_rounded, 'المرضى', 'Patients'),
   SideItem('follow', Icons.update_rounded, 'متابعات', 'Follow-ups'),
   SideItem('accounts', Icons.account_balance_wallet_rounded, 'الحسابات', 'Accounts'),
+  SideItem('procs', Icons.price_change_rounded, 'قائمة الأسعار وساعة الكرسي', 'Price list & chair time'),
   SideItem('debts', Icons.request_quote_rounded, 'مديونيات المرضى', 'Patient debts'),
   SideItem('reports', Icons.bar_chart_rounded, 'التقارير وتصدير Excel', 'Reports & Excel'),
   SideItem('audit', Icons.history_rounded, 'سجل التعديلات', 'Audit log'),
@@ -3349,6 +3657,8 @@ class _DoctorShellState extends State<DoctorShell> {
         return DebtsPage(clinicId: cid);
       case 'reports':
         return ReportsPage(clinicId: cid);
+      case 'procs':
+        return ProceduresPage(clinic: widget.clinic);
       case 'audit':
         return AuditPage(clinicId: cid);
       case 'files':
@@ -3515,6 +3825,7 @@ const _auditTables = {
   'payments': ['مدفوعات السكرتارية', 'Secretary payments'],
   'appointments': ['المواعيد', 'Appointments'],
   'settlements': ['التسليم للدكتور', 'Hand-overs'],
+  'procedures': ['قائمة الأسعار', 'Price list'],
   'attachments': ['ملفات المرضى', 'Patient files'],
   'tooth_status': ['حالة الأسنان', 'Tooth status'],
   'treatment_plans': ['خطط العلاج', 'Treatment plans'],
@@ -4823,6 +5134,19 @@ class _PatientChargesState extends State<PatientCharges> {
                 for (final k in const ['procedure', 'dental', 'other'])
                   ChoiceChip(label: mat.Text(kindName(k)), selected: kind == k, onSelected: (_) => setD(() => kind = k)),
               ]),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final p = await pickProcedure(ctx, widget.clinicId);
+                  if (p != null) setD(() {
+                    title.text = txt(p['name']);
+                    amount.text = amt(p['price']) <= 0 ? '' : txt(p['price']);
+                    kind = 'procedure';
+                  });
+                },
+                icon: const Icon(Icons.price_change_outlined, size: 18),
+                label: const Text('اختار من قائمة الأسعار'),
+              ),
               const SizedBox(height: 10),
               TextField(controller: title, decoration: deco('البيان (مثلاً: حشو عصب، تركيب)', Icons.medical_services_outlined)),
               const SizedBox(height: 10),
