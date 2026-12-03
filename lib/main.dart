@@ -4782,6 +4782,29 @@ class _PatientDetailState extends State<PatientDetail> {
     if (mounted) setState(() {});
   }
 
+  Future<void> openAccounts() async {
+                        await showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: const Color(0xFFF5F8FF),
+                          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+                          builder: (ctx) => SizedBox(
+                            height: MediaQuery.of(ctx).size.height * 0.85,
+                            child: Column(children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+                                child: Row(children: [
+                                  Expanded(child: mat.Text(L('الحسابات: ', 'Accounts: ') + txt(p['full_name']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk))),
+                                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
+                                ]),
+                              ),
+                              Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [PatientCharges(clinicId: widget.clinicId, patientId: p['id'].toString())])),
+                            ]),
+                          ),
+                        );
+                        extras();
+  }
+
   Widget hdrIcon(IconData i, String tip, bool on, Color c, VoidCallback onTap) => Tooltip(
         message: tip,
         child: InkWell(
@@ -4898,10 +4921,7 @@ class _PatientDetailState extends State<PatientDetail> {
                       Flexible(child: Text(txt(p['full_name']), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: kInk))),
                       hdrIcon(Icons.sentiment_satisfied_alt_rounded, L('التقويم', 'Orthodontics'), hasOrtho, const Color(0xFF7C3AED), () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: p)))),
                       hdrIcon(Icons.healing_rounded, L('ماكيت الأسنان وخطط العلاج', 'Tooth chart & plans'), hasTeeth, kPrimary, () => Navigator.push(context, MaterialPageRoute(builder: (_) => TeethPage(clinicId: widget.clinicId, patient: p)))),
-                      hdrIcon(Icons.account_balance_wallet_rounded, L('الحسابات', 'Accounts'), hasDebt, kCoral, () {
-                        final c = chargesKey.currentContext;
-                        if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 300));
-                      }),
+                      hdrIcon(Icons.account_balance_wallet_rounded, L('الحسابات', 'Accounts'), hasDebt, kCoral, openAccounts),
                     ]),
                     Text(txt(p['phone']) + '  •  ' + L('$visitCount زيارة', '$visitCount visits'), style: const TextStyle(color: kMuted)),
                   ]),
@@ -4915,7 +4935,6 @@ class _PatientDetailState extends State<PatientDetail> {
               Text('أمراض مزمنة: ' + (txt(p['chronic_conditions']).isEmpty ? 'لا يوجد' : txt(p['chronic_conditions']))),
             ]),
           ),
-          KeyedSubtree(key: chargesKey, child: PatientCharges(key: ValueKey(f), clinicId: widget.clinicId, patientId: p['id'].toString())),
           DoctorRemindersList(key: ValueKey(f), patientId: p['id'].toString()),
           const SectionTitle('سجل الزيارات'),
           FutureBuilder<List<dynamic>>(
@@ -4928,14 +4947,32 @@ class _PatientDetailState extends State<PatientDetail> {
                 for (final v in s.data!)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: VisitCard(
-                      v: v,
-                      showPrivate: true,
-                      patientName: txt(p['full_name']),
-                      onPayAmount: (a) async {
-                        await sb.from('visits').update({'paid_amount': a, 'paid': a >= amt(v['fee'])}).eq('id', v['id']);
+                    child: Panel(
+                      onTap: () async {
+                        await Navigator.push(context, MaterialPageRoute(builder: (_) => VisitDetailPage(
+                              v: v as Map,
+                              patient: p,
+                              onPay: (a) async {
+                                await sb.from('visits').update({'paid_amount': a, 'paid': a >= amt(v['fee'])}).eq('id', v['id']);
+                              },
+                            )));
                         setState(() => f = load());
                       },
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      child: Row(children: [
+                        const Icon(Icons.event_note_rounded, color: kPrimary, size: 22),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(fmtDay(v['visit_date']), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                            if (txt(v['diagnosis']).isNotEmpty || txt(v['complaint']).isNotEmpty)
+                              Text(txt(v['diagnosis']).isNotEmpty ? txt(v['diagnosis']) : txt(v['complaint']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 13)),
+                          ]),
+                        ),
+                        if (amt(v['fee']) > 0) Text(vOwed(v) <= 0 ? '✓' : money(vOwed(v)), style: TextStyle(fontWeight: FontWeight.w800, color: vOwed(v) <= 0 ? const Color(0xFF16A34A) : kCoral)),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.chevron_left_rounded, color: kMuted),
+                      ]),
                     ),
                   ),
               ]);
@@ -7491,5 +7528,105 @@ class _OrthoPageState extends State<OrthoPage> {
             return FloatingActionButton.extended(onPressed: () => addVisit(d['case'] as Map<String, dynamic>, d['charge'] as Map<String, dynamic>?), icon: const Icon(Icons.add_rounded), label: mat.Text(L('زيارة جديدة', 'New visit')));
           },
         ),
+      );
+}
+
+// =================== NEW IN v30: visit day detail ===================
+class VisitDetailPage extends StatefulWidget {
+  final Map v;
+  final Map patient;
+  final Future<void> Function(double) onPay;
+  const VisitDetailPage({super.key, required this.v, required this.patient, required this.onPay});
+  @override
+  State<VisitDetailPage> createState() => _VisitDetailPageState();
+}
+
+class _VisitDetailPageState extends State<VisitDetailPage> {
+  late Map v;
+  late Future<Map<String, List<dynamic>>> f;
+  @override
+  void initState() {
+    super.initState();
+    v = widget.v;
+    f = load();
+  }
+
+  Future<Map<String, List<dynamic>>> load() async {
+    final pid = widget.patient['id'].toString();
+    final d = dt(v['visit_date']);
+    final s = DateTime(d.year, d.month, d.day);
+    final e = DateTime(d.year, d.month, d.day + 1);
+    String iso(DateTime x) => x.toUtc().toIso8601String();
+    var charges = <dynamic>[], sessions = <dynamic>[], ortho = <dynamic>[];
+    try {
+      charges = List<dynamic>.from(await sb.from('patient_charges').select().eq('patient_id', pid).gte('created_at', iso(s)).lt('created_at', iso(e)));
+    } catch (_) {}
+    try {
+      sessions = List<dynamic>.from(await sb.from('plan_sessions').select('title, amount, treatment_plans(title, tooth)').eq('patient_id', pid).eq('done', true).gte('done_at', iso(s)).lt('done_at', iso(e)));
+    } catch (_) {}
+    try {
+      ortho = List<dynamic>.from(await sb.from('ortho_visits').select().eq('patient_id', pid).eq('visit_date', DateFormat('yyyy-MM-dd').format(s)));
+    } catch (_) {}
+    return {'charges': charges, 'sessions': sessions, 'ortho': ortho};
+  }
+
+  Widget sec(String title, IconData i, List<Widget> kids) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Panel(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [Icon(i, size: 20, color: kPrimary), const SizedBox(width: 8), mat.Text(title, style: const TextStyle(fontWeight: FontWeight.w900, color: kInk))]),
+            const SizedBox(height: 8),
+            ...kids,
+          ]),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: mat.Text(txt(widget.patient['full_name']) + '  •  ' + fmtDay(v['visit_date']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0),
+        body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
+          VisitCard(
+            v: v,
+            showPrivate: true,
+            patientName: txt(widget.patient['full_name']),
+            onPayAmount: (a) async {
+              await widget.onPay(a);
+              if (mounted) setState(() => v = {...v, 'paid_amount': a, 'paid': a >= amt(v['fee'])});
+            },
+          ),
+          FutureBuilder<Map<String, List<dynamic>>>(
+            future: f,
+            builder: (c, s) {
+              if (!s.hasData) return const SizedBox.shrink();
+              final ch = s.data!['charges']!, se = s.data!['sessions']!, or = s.data!['ortho']!;
+              return Column(children: [
+                if (se.isNotEmpty)
+                  sec(L('جلسات علاج اتعملت', 'Treatment sessions done'), Icons.healing_rounded, [
+                    for (final x in se)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: mat.Text(txt(x['title']) + (x['treatment_plans'] is Map && txt((x['treatment_plans'] as Map)['tooth']).isNotEmpty ? '  •  ' + L('سن ', 'Tooth ') + txt((x['treatment_plans'] as Map)['tooth']) : '') + (amt(x['amount']) > 0 ? '  •  ' + money(x['amount']) : ''), style: const TextStyle(color: kInk)),
+                      ),
+                  ]),
+                if (or.isNotEmpty)
+                  sec(L('تقويم', 'Orthodontics'), Icons.sentiment_satisfied_alt_rounded, [
+                    for (final x in or)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: mat.Text([if (txt(x['step']).isNotEmpty) txt(x['step']), if (txt(x['note']).isNotEmpty) txt(x['note']), if (amt(x['paid']) > 0) L('دفع ', 'Paid ') + money(x['paid'])].join('  •  '), style: const TextStyle(color: kInk)),
+                      ),
+                  ]),
+                if (ch.isNotEmpty)
+                  sec(L('رسوم اتسجلت', 'Charges added'), Icons.payments_outlined, [
+                    for (final x in ch)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: mat.Text(txt(x['title']) + '  •  ' + money(x['amount']) + '  •  ' + L('مدفوع ', 'Paid ') + money(x['paid_amount']), style: const TextStyle(color: kInk)),
+                      ),
+                  ]),
+              ]);
+            },
+          ),
+        ]),
       );
 }
