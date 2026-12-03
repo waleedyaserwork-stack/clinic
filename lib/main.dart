@@ -3826,6 +3826,8 @@ const _auditTables = {
   'appointments': ['المواعيد', 'Appointments'],
   'settlements': ['التسليم للدكتور', 'Hand-overs'],
   'procedures': ['قائمة الأسعار', 'Price list'],
+  'ortho_cases': ['حالات التقويم', 'Ortho cases'],
+  'ortho_visits': ['زيارات التقويم', 'Ortho visits'],
   'attachments': ['ملفات المرضى', 'Patient files'],
   'tooth_status': ['حالة الأسنان', 'Tooth status'],
   'treatment_plans': ['خطط العلاج', 'Treatment plans'],
@@ -5048,6 +5050,18 @@ class _PatientDetailState extends State<PatientDetail> {
                 const Icon(Icons.healing_rounded, color: kPrimary),
                 const SizedBox(width: 12),
                 Expanded(child: Text(L('خريطة الأسنان وخطط العلاج', 'Tooth chart & treatment plans'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk))),
+                const Icon(Icons.chevron_left_rounded, color: kMuted),
+              ]),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Panel(
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: p))),
+              child: Row(children: [
+                const Icon(Icons.sentiment_satisfied_alt_rounded, color: kPrimary),
+                const SizedBox(width: 12),
+                Expanded(child: Text(L('التقويم', 'Orthodontics'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk))),
                 const Icon(Icons.chevron_left_rounded, color: kMuted),
               ]),
             ),
@@ -7301,3 +7315,283 @@ class _DoctorRemindersListState extends State<DoctorRemindersList> {
       );
 }
 
+
+// =================== NEW IN v26: orthodontics (level 1) ===================
+const kOrthoKinds = <String, List<String>>{
+  'metal': ['معدني', 'Metal'],
+  'clear': ['شفاف', 'Clear'],
+  'removable': ['متحرك', 'Removable'],
+};
+
+String _ymd(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
+String _dayShort(dynamic v) => v == null ? '' : DateFormat('d MMM yyyy', loc).format(DateTime.tryParse(txt(v)) ?? DateTime.now());
+
+class OrthoPage extends StatefulWidget {
+  final String clinicId;
+  final Map patient;
+  const OrthoPage({super.key, required this.clinicId, required this.patient});
+  @override
+  State<OrthoPage> createState() => _OrthoPageState();
+}
+
+class _OrthoPageState extends State<OrthoPage> {
+  late Future<Map<String, dynamic>?> f;
+  String get pid => widget.patient['id'].toString();
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<Map<String, dynamic>?> load() async {
+    final cs = List<dynamic>.from(await sb.from('ortho_cases').select().eq('patient_id', pid).order('created_at', ascending: false).limit(1));
+    if (cs.isEmpty) return null;
+    final c = Map<String, dynamic>.from(cs.first as Map);
+    final vs = List<dynamic>.from(await sb.from('ortho_visits').select().eq('case_id', c['id']).order('visit_date', ascending: false).order('created_at', ascending: false));
+    Map<String, dynamic>? ch;
+    if (c['charge_id'] != null) {
+      final r = await sb.from('patient_charges').select().eq('id', c['charge_id']).maybeSingle();
+      if (r != null) ch = Map<String, dynamic>.from(r as Map);
+    }
+    return {'case': c, 'visits': vs, 'charge': ch};
+  }
+
+  void reload() => setState(() => f = load());
+
+  Future<DateTime?> pick(DateTime? init, {bool future = false}) => showDatePicker(context: context, initialDate: init ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime(DateTime.now().year + 6), locale: Locale(gLang.value));
+
+  Future<void> startCase() async {
+    var kind = 'metal';
+    var start = DateTime.now();
+    final months = TextEditingController(text: '18');
+    final goal = TextEditingController();
+    final total = TextEditingController();
+    final down = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: mat.Text(L('بدء حالة تقويم', 'Start orthodontic case')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Wrap(spacing: 6, children: [for (final e in kOrthoKinds.entries) ChoiceChip(label: mat.Text(L(e.value[0], e.value[1])), selected: kind == e.key, onSelected: (_) => setD(() => kind = e.key))]),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(onPressed: () async {
+                final d = await pick(start);
+                if (d != null) setD(() => start = d);
+              }, icon: const Icon(Icons.event_rounded, size: 18), label: mat.Text(L('تاريخ البدء: ', 'Start: ') + _dayShort(_ymd(start)))),
+              const SizedBox(height: 10),
+              TextField(controller: months, keyboardType: TextInputType.number, decoration: deco(L('المدة المتوقعة (شهور)', 'Expected months'), Icons.timelapse_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: goal, decoration: deco(L('الهدف (اختياري)', 'Goal (optional)'), Icons.flag_outlined)),
+              const SizedBox(height: 10),
+              TextField(controller: total, keyboardType: TextInputType.number, decoration: deco(L('إجمالي سعر الحالة', 'Total price'), Icons.payments_outlined)),
+              const SizedBox(height: 10),
+              TextField(controller: down, keyboardType: TextInputType.number, decoration: deco(L('المقدم (اختياري)', 'Down payment (optional)'), Icons.savings_outlined)),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('ابدأ', 'Start'))),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final t = double.tryParse(total.text.trim().replaceAll(',', '.')) ?? 0;
+      var d = double.tryParse(down.text.trim().replaceAll(',', '.')) ?? 0;
+      if (d > t) d = t;
+      if (d < 0) d = 0;
+      String? chargeId;
+      if (t > 0) {
+        final r = await sb.from('patient_charges').insert({'clinic_id': widget.clinicId, 'patient_id': pid, 'kind': 'procedure', 'title': L('تقويم أسنان', 'Orthodontics'), 'amount': t, 'paid_amount': d}).select('id').single();
+        chargeId = txt(r['id']);
+      }
+      await sb.from('ortho_cases').insert({
+        'clinic_id': widget.clinicId,
+        'patient_id': pid,
+        'kind': kind,
+        'start_date': _ymd(start),
+        'months': int.tryParse(months.text.trim()) ?? 18,
+        'goal': goal.text.trim().isEmpty ? null : goal.text.trim(),
+        'charge_id': chargeId,
+      });
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أحفظ. شغّل ملف SQL بتاع النسخة دي.', 'Could not save. Run this version\'s SQL file.'));
+    }
+    reload();
+  }
+
+  Future<void> addVisit(Map<String, dynamic> c, Map<String, dynamic>? ch) async {
+    final step = TextEditingController();
+    final note = TextEditingController();
+    final paid = TextEditingController();
+    DateTime? next = DateTime.now().add(const Duration(days: 30));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: mat.Text(L('زيارة تقويم', 'Ortho visit')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: step, decoration: deco(L('اللي اتعمل (سلك / تغيير / تنضيف)', 'What was done (wire / change)'), Icons.build_circle_outlined)),
+              const SizedBox(height: 10),
+              TextField(controller: note, decoration: deco(L('ملاحظة (اختياري)', 'Note (optional)'), Icons.notes_rounded)),
+              if (ch != null) ...[
+                const SizedBox(height: 10),
+                TextField(controller: paid, keyboardType: TextInputType.number, decoration: deco(L('اللي دفعه النهارده', 'Paid today'), Icons.payments_outlined)),
+              ],
+              const SizedBox(height: 10),
+              OutlinedButton.icon(onPressed: () async {
+                final d = await pick(next);
+                if (d != null) setD(() => next = d);
+              }, icon: const Icon(Icons.event_available_rounded, size: 18), label: mat.Text(L('الزيارة الجاية: ', 'Next visit: ') + (next == null ? '-' : _dayShort(_ymd(next!))))),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('حفظ', 'Save'))),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      var p = double.tryParse(paid.text.trim().replaceAll(',', '.')) ?? 0;
+      if (p < 0) p = 0;
+      if (ch != null && p > 0) {
+        final room = amt(ch['amount']) - amt(ch['paid_amount']);
+        if (p > room) p = room < 0 ? 0 : room;
+        if (p > 0) await sb.from('patient_charges').update({'paid_amount': amt(ch['paid_amount']) + p}).eq('id', ch['id']);
+      }
+      await sb.from('ortho_visits').insert({
+        'case_id': c['id'],
+        'clinic_id': widget.clinicId,
+        'patient_id': pid,
+        'visit_date': _ymd(DateTime.now()),
+        'step': step.text.trim().isEmpty ? null : step.text.trim(),
+        'note': note.text.trim().isEmpty ? null : note.text.trim(),
+        'paid': p,
+        'next_date': next == null ? null : _ymd(next!),
+      });
+    } catch (e) {
+      if (mounted) toast(context, L('حصل خطأ، جرّب تاني.', 'Something went wrong, try again.'));
+    }
+    reload();
+  }
+
+  Future<void> finish(Map<String, dynamic> c) async {
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: mat.Text(L('إنهاء الحالة؟', 'Finish this case?')), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لأ', 'No'))), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('تم الانتهاء', 'Finish')))]));
+    if (ok != true) return;
+    try {
+      await sb.from('ortho_cases').update({'status': 'done'}).eq('id', c['id']);
+    } catch (_) {}
+    reload();
+  }
+
+  Widget stat(String label, String value, Color c) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+          decoration: BoxDecoration(color: c.withAlpha(24), borderRadius: BorderRadius.circular(14)),
+          child: Column(children: [mat.Text(value, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: c)), const SizedBox(height: 2), mat.Text(label, style: const TextStyle(color: kMuted, fontSize: 11.5))]),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: mat.Text(L('تقويم: ', 'Ortho: ') + txt(widget.patient['full_name']), style: const TextStyle(fontWeight: FontWeight.w800)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0),
+        body: FutureBuilder<Map<String, dynamic>?>(
+          future: f,
+          builder: (context, s) {
+            if (s.hasError) return Empty(Icons.error_outline, L('الشاشة مش جاهزة. شغّل ملف SQL بتاع النسخة دي الأول.', 'Not ready. Run this version\'s SQL file first.'));
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            final data = s.data;
+            if (data == null) {
+              return Center(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.sentiment_satisfied_alt_rounded, size: 56, color: kPrimary),
+                  const SizedBox(height: 12),
+                  mat.Text(L('مفيش حالة تقويم للمريض ده', 'No ortho case yet'), style: const TextStyle(color: kMuted)),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(onPressed: startCase, icon: const Icon(Icons.add_rounded), label: mat.Text(L('ابدأ حالة تقويم', 'Start case'))),
+                ]),
+              );
+            }
+            final c = data['case'] as Map<String, dynamic>;
+            final vs = data['visits'] as List;
+            final ch = data['charge'] as Map<String, dynamic>?;
+            final start = DateTime.tryParse(txt(c['start_date'])) ?? DateTime.now();
+            final months = (c['months'] is num) ? (c['months'] as num).toInt() : 18;
+            final elapsed = ((DateTime.now().difference(start).inDays) / 30.4).floor() + 1;
+            final shown = elapsed.clamp(1, months < 1 ? 1 : months);
+            final done = c['status'] == 'done';
+            String? nextDate;
+            for (final v in vs) {
+              if (v['next_date'] != null) {
+                nextDate = txt(v['next_date']);
+                break;
+              }
+            }
+            final k = kOrthoKinds[c['kind']] ?? kOrthoKinds['metal']!;
+            return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 110), children: [
+              Panel(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Expanded(child: mat.Text(L('تقويم ', 'Braces: ') + L(k[0], k[1]) + (done ? L('  (منتهية)', '  (finished)') : ''), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk))),
+                    if (!done) TextButton(onPressed: () => finish(c), child: mat.Text(L('إنهاء الحالة', 'Finish'))),
+                  ]),
+                  mat.Text(L('بدأت ', 'Started ') + _dayShort(c['start_date']) + (txt(c['goal']).isEmpty ? '' : '  •  ' + txt(c['goal'])), style: const TextStyle(color: kMuted, fontSize: 13)),
+                  const SizedBox(height: 12),
+                  ClipRRect(borderRadius: BorderRadius.circular(8), child: LinearProgressIndicator(minHeight: 10, value: done ? 1 : shown / (months < 1 ? 1 : months), backgroundColor: kLine, color: kPrimary)),
+                  const SizedBox(height: 6),
+                  mat.Text(done ? L('اتممت', 'Completed') : L('الشهر $shown من $months', 'Month $shown of $months'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                  if (ch != null) ...[
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      stat(L('الإجمالي', 'Total'), money(ch['amount']), kPrimary),
+                      const SizedBox(width: 8),
+                      stat(L('المدفوع', 'Paid'), money(ch['paid_amount']), const Color(0xFF16A34A)),
+                      const SizedBox(width: 8),
+                      stat(L('الباقي', 'Left'), money(amt(ch['amount']) - amt(ch['paid_amount'])), kCoral),
+                    ]),
+                  ],
+                  if (nextDate != null && !done) ...[
+                    const SizedBox(height: 12),
+                    Row(children: [const Icon(Icons.event_available_rounded, size: 18, color: kPrimary), const SizedBox(width: 6), mat.Text(L('الزيارة الجاية: ', 'Next visit: ') + _dayShort(nextDate), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk))]),
+                  ],
+                ]),
+              ),
+              const SizedBox(height: 16),
+              mat.Text(L('الزيارات', 'Visits'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: kInk)),
+              const SizedBox(height: 8),
+              if (vs.isEmpty) mat.Text(L('لسه مفيش زيارات. اضغط "زيارة جديدة".', 'No visits yet. Tap "New visit".'), style: const TextStyle(color: kMuted)),
+              for (final v in vs)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Panel(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Container(width: 10, height: 10, margin: const EdgeInsets.only(top: 6, left: 4, right: 4), decoration: const BoxDecoration(color: kPrimary, shape: BoxShape.circle)),
+                      const SizedBox(width: 8),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        mat.Text(_dayShort(v['visit_date']) + (txt(v['step']).isEmpty ? '' : '  •  ' + txt(v['step'])), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                        if (txt(v['note']).isNotEmpty) mat.Text(txt(v['note']), style: const TextStyle(color: kMuted, fontSize: 13)),
+                        if (amt(v['paid']) > 0) mat.Text(L('دفع ', 'Paid ') + money(v['paid']), style: const TextStyle(color: Color(0xFF16A34A), fontSize: 12.5, fontWeight: FontWeight.w700)),
+                      ])),
+                    ]),
+                  ),
+                ),
+            ]);
+          },
+        ),
+        floatingActionButton: FutureBuilder<Map<String, dynamic>?>(
+          future: f,
+          builder: (context, s) {
+            final d = s.data;
+            if (d == null || (d['case'] as Map)['status'] == 'done') return const SizedBox.shrink();
+            return FloatingActionButton.extended(onPressed: () => addVisit(d['case'] as Map<String, dynamic>, d['charge'] as Map<String, dynamic>?), icon: const Icon(Icons.add_rounded), label: mat.Text(L('زيارة جديدة', 'New visit')));
+          },
+        ),
+      );
+}
