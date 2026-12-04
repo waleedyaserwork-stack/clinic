@@ -1681,7 +1681,11 @@ class _AccountsPageState extends State<AccountsPage> {
     final chg = List<dynamic>.from(await sb.from('patient_charges').select('*, patients(full_name)').eq('clinic_id', cid).gte('created_at', s).lt('created_at', e).order('created_at', ascending: false));
     final closing = await sb.from('month_closings').select().eq('clinic_id', cid).eq('month', monthKey(month)).maybeSingle();
     final names = await peopleNames(cid);
-    return {'pays': pays, 'sets': sets, 'done': done, 'vis': vis, 'chg': chg, 'exps': exps, 'closing': closing, 'names': names};
+    var purch = <dynamic>[];
+    try {
+      purch = List<dynamic>.from(await sb.from('purchases').select('amount').eq('clinic_id', cid).gte('bought_on', isoDate(pStart)).lt('bought_on', isoDate(pEnd)));
+    } catch (_) {}
+    return {'pays': pays, 'sets': sets, 'done': done, 'vis': vis, 'chg': chg, 'exps': exps, 'closing': closing, 'names': names, 'purch': purch};
   }
 
   Future<void> pickPeriod() async {
@@ -1914,6 +1918,11 @@ class _AccountsPageState extends State<AccountsPage> {
             for (final x in exps) {
               expTotal += amt(x['amount']);
             }
+            var purchTotal = 0.0;
+            for (final x in (d['purch'] as List? ?? [])) {
+              purchTotal += amt(x['amount']);
+            }
+            expTotal += purchTotal;
             Widget review(String label, int n, Color col, VoidCallback onTap) => Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Panel(onTap: n == 0 ? null : onTap, child: Row(children: [
@@ -1975,7 +1984,7 @@ class _AccountsPageState extends State<AccountsPage> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     mat.Text(L('إجمالي اللي دخل العيادة', 'Total received by the clinic'), style: const TextStyle(color: Color(0xCCFFFFFF))),
                     mat.Text(money(income), style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800)),
-                    mat.Text(L('كشوفات ${money(paidVisits)}  •  عمليات ورسوم ${money(chgPaid)}  •  تحصيلات السكرتارية ${money(extraPays)}', 'Visits ${money(paidVisits)}  •  procedures & charges ${money(chgPaid)}  •  secretary payments ${money(extraPays)}'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
+                    mat.Text(L('كشوفات ${money(paidVisits + extraPays)}  •  عمليات ورسوم ${money(chgPaid)}', 'Visits ${money(paidVisits + extraPays)}  •  procedures & charges ${money(chgPaid)}'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
                     if (closed) Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('🔒 الشهر مقفل', '🔒 Month closed'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
                   ]),
                 ),
@@ -1989,9 +1998,9 @@ class _AccountsPageState extends State<AccountsPage> {
                     if (i >= 0 && i < nb) bv[i] += x.amount;
                   }
                   final bl = [for (int i = 0; i < nb; i++) mode == 'day' ? i.toString() : (mode == 'year' ? DateFormat('MMM', loc).format(DateTime(2000, i + 1, 1)) : (i + 1).toString())];
-                  const sc = [Color(0xFF8B7CF6), Color(0xFF93C5FD), Color(0xFFF5C98B)];
-                  final parts = [paidVisits, chgPaid, extraPays];
-                  final pn = [L('كشوفات', 'Visits'), L('عمليات ورسوم', 'Procedures'), L('السكرتارية', 'Secretary')];
+                  const sc = [Color(0xFF8B7CF6), Color(0xFF93C5FD)];
+                  final parts = [paidVisits + extraPays, chgPaid];
+                  final pn = [L('كشوفات', 'Visits'), L('عمليات ورسوم', 'Procedures')];
                   return Panel(
                     padding: const EdgeInsets.all(16),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2004,7 +2013,7 @@ class _AccountsPageState extends State<AccountsPage> {
                         const SizedBox(width: 16),
                         Expanded(
                           child: Column(children: [
-                            for (int i = 0; i < 3; i++)
+                            for (int i = 0; i < 2; i++)
                               Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 3),
                                 child: Row(children: [
@@ -2078,45 +2087,42 @@ class _AccountsPageState extends State<AccountsPage> {
                     mat.Text(money(income - wallets - expTotal), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 24, color: Color(0xFF16A34A))),
                   ]),
                 ),
-                SectionTitle(L('حسب السكرتيرة', 'By secretary')),
-                if (by.isEmpty) Empty(Icons.groups_outlined, L('مفيش تحصيلات في الشهر ده', 'No payments this month')),
-                for (final e in by.entries)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Panel(
-                      onTap: () async {
-                        await Navigator.push(context, MaterialPageRoute(builder: (_) => SecretaryAccountPage(clinicId: cid, userId: e.key, name: names[e.key] ?? '?', month: DateTime(month.year, month.month, 1), closed: closed)));
-                        reload();
-                      },
-                      child: Column(children: [
-                        Row(children: [
-                          Avatar(names[e.key] ?? '?'),
-                          const SizedBox(width: 12),
-                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [mat.Text(names[e.key] ?? '?', style: const TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 16)), mat.Text(L('${e.value['count']} تحصيل', '${e.value['count']} payments'), style: const TextStyle(color: kMuted, fontSize: 12.5))])),
-                          mat.Text(money(e.value['total']), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 17)),
-                          const Icon(Icons.chevron_left_rounded, color: kMuted),
-                        ]),
-                        const Divider(height: 18, color: kLine),
-                        Row(children: [
-                          stat(L('كاش', 'Cash'), money(e.value['cash']), kInk),
-                          stat(L('اتسلّم', 'Handed over'), money(e.value['settled']), const Color(0xFF16A34A)),
-                          stat(L('المتبقي', 'Remaining'), money(amt(e.value['cash']) - amt(e.value['settled'])), amt(e.value['cash']) - amt(e.value['settled']) > 0.5 ? const Color(0xFFDC2626) : const Color(0xFF16A34A)),
-                        ]),
-                      ]),
-                    ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: IntrinsicHeight(
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Expanded(
+                        child: Panel(
+                          onTap: () async {
+                            await Navigator.push(context, MaterialPageRoute(builder: (_) => StockPage(clinicId: cid)));
+                            reload();
+                          },
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            const Icon(Icons.inventory_2_rounded, color: kPrimary),
+                            const SizedBox(height: 8),
+                            mat.Text(L('المخزون', 'Inventory'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                            mat.Text(L('الأصناف والكميات', 'Items & quantities'), style: const TextStyle(color: kMuted, fontSize: 12)),
+                          ]),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Panel(
+                          onTap: () async {
+                            await Navigator.push(context, MaterialPageRoute(builder: (_) => StockPage(clinicId: cid, tab: 1)));
+                            reload();
+                          },
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            const Icon(Icons.shopping_bag_rounded, color: Color(0xFFB45309)),
+                            const SizedBox(height: 8),
+                            mat.Text(L('المشتريات', 'Purchases'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                            mat.Text(purchTotal > 0 ? L('${money(purchTotal)} في الفترة دي', '${money(purchTotal)} this period') : L('سجّل مشترياتك', 'Log what you buy'), style: const TextStyle(color: kMuted, fontSize: 12)),
+                          ]),
+                        ),
+                      ),
+                    ]),
                   ),
-                SectionTitle(L('يحتاج مراجعة', 'Needs review')),
-                review(L('كشف اتم من غير تحصيل', 'Completed visit with no payment'), noPay.length, const Color(0xFFDC2626), () => showList(L('كشوفات من غير تحصيل', 'Visits with no payment'), [for (final a in noPay) fmtDay(a['starts_at']) + '  •  ' + (a['patients'] is Map ? txt(a['patients']['full_name']) : '')])),
-                review(L('مبلغ أقل من سعر الكشف المسجل', 'Paid less than the recorded visit fee'), under.length, const Color(0xFFB45309), () => showList(L('مبالغ أقل من المسجل', 'Paid less than recorded'), [for (final p in under) (p['patients'] is Map ? txt(p['patients']['full_name']) : '') + '  •  ' + money(p['amount']) + L(' بدل ', ' instead of ') + money(fees[txt(p['appointment_id'])])])),
-                review(L('تحصيلات ملغية', 'Voided payments'), voided.length, const Color(0xFFDC2626), () => showList(L('التحصيلات الملغية', 'Voided payments'), [for (final p in voided) (names[txt(p['received_by'])] ?? '') + '  •  ' + money(p['amount']) + '  •  ' + txt(p['void_reason'])])),
-                const SizedBox(height: 14),
-                if (mode == 'month' && !closed && by.isNotEmpty)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: kPrimary, minimumSize: const Size.fromHeight(52)),
-                    onPressed: () => closeMonth(d, by),
-                    icon: const Icon(Icons.lock_rounded),
-                    label: Text(L('إقفال الحساب وطباعة الكشف', 'Close month and print statement'), style: const TextStyle(fontWeight: FontWeight.w700)),
-                  ),
+                ),
               ]),
             );
           },
@@ -3460,7 +3466,7 @@ const kSideItems = <SideItem>[
   SideItem('reports', Icons.bar_chart_rounded, 'التقارير وتصدير Excel', 'Reports & Excel'),
   SideItem('audit', Icons.history_rounded, 'سجل التعديلات', 'Audit log'),
   SideItem('teeth', Icons.healing_rounded, 'خريطة الأسنان وخطط العلاج', 'Tooth chart & plans'),
-  SideItem('stock', Icons.inventory_2_rounded, 'المخزون والمشتريات', 'Inventory', soon: true),
+  SideItem('stock', Icons.inventory_2_rounded, 'المخزون والمشتريات', 'Inventory'),
   SideItem('secretary', Icons.badge_rounded, 'حساب السكرتيرة', 'Secretary account', soon: true),
 ];
 
@@ -3498,6 +3504,8 @@ class _DoctorShellState extends State<DoctorShell> {
         return ProceduresPage(clinic: widget.clinic);
       case 'audit':
         return AuditPage(clinicId: cid);
+      case 'stock':
+        return StockPage(clinicId: cid);
       case 'teeth':
         return PatientPickerPage(clinicId: cid, title: L('خريطة الأسنان وخطط العلاج', 'Tooth chart & plans'));
       default:
@@ -8565,6 +8573,267 @@ class _InstallmentsOverviewPageState extends State<InstallmentsOverviewPage> {
                 row(e, const Color(0xFF16A34A), (e['plan'] as InstPlan).nextDue == null ? L('خلّص السداد', 'Paid off') : L('القسط الجاي ', 'Next installment ') + DateFormat('d MMMM', loc).format((e['plan'] as InstPlan).nextDue!) + L('  •  باقي ${(e['plan'] as InstPlan).n - (e['plan'] as InstPlan).covered} قسط', '  •  ${(e['plan'] as InstPlan).n - (e['plan'] as InstPlan).covered} left')),
             ]);
           },
+        ),
+      );
+}
+
+// =================== v38: inventory + purchases (inside Accounts) ===================
+class StockPage extends StatefulWidget {
+  final String clinicId;
+  final int tab;
+  const StockPage({super.key, required this.clinicId, this.tab = 0});
+  @override
+  State<StockPage> createState() => _StockPageState();
+}
+
+class _StockPageState extends State<StockPage> {
+  late Future<Map<String, List<dynamic>>> f;
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<Map<String, List<dynamic>>> load() async {
+    final items = List<dynamic>.from(await sb.from('stock_items').select().eq('clinic_id', widget.clinicId).order('name'));
+    final n = DateTime.now();
+    final from = isoDate(DateTime(n.year, n.month - 2, 1));
+    final purch = List<dynamic>.from(await sb.from('purchases').select().eq('clinic_id', widget.clinicId).gte('bought_on', from).order('bought_on', ascending: false).order('created_at', ascending: false));
+    return {'items': items, 'purch': purch};
+  }
+
+  void reload() => setState(() => f = load());
+
+  String num2(dynamic v) => amt(v) == amt(v).roundToDouble() ? amt(v).toStringAsFixed(0) : amt(v).toStringAsFixed(2);
+
+  void err(Object e) {
+    if (mounted) toast(context, L('حصل خطأ. اتأكد إنك شغّلت ملف SQL بتاع النسخة دي.', 'Error. Make sure you ran this version\'s SQL file.'));
+  }
+
+  Future<void> addItem() async {
+    final name = TextEditingController();
+    final unit = TextEditingController();
+    final qty = TextEditingController();
+    final min = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('صنف جديد', 'New item')),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: name, decoration: deco(L('اسم الصنف (مثلا: بنج، قفازات)', 'Item name'), Icons.inventory_2_outlined)),
+            const SizedBox(height: 10),
+            TextField(controller: unit, decoration: deco(L('الوحدة (علبة، قطعة...)', 'Unit'), Icons.straighten_rounded)),
+            const SizedBox(height: 10),
+            TextField(controller: qty, keyboardType: TextInputType.number, decoration: deco(L('الكمية الحالية', 'Current quantity'), Icons.numbers_rounded)),
+            const SizedBox(height: 10),
+            TextField(controller: min, keyboardType: TextInputType.number, decoration: deco(L('نبهني لو قلّ عن (اختياري)', 'Warn me below (optional)'), Icons.notifications_active_outlined)),
+          ]),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('حفظ', 'Save')))],
+      ),
+    );
+    if (ok != true || name.text.trim().isEmpty) return;
+    try {
+      await sb.from('stock_items').insert({'clinic_id': widget.clinicId, 'name': name.text.trim(), 'unit': unit.text.trim(), 'qty': double.tryParse(qty.text.trim().replaceAll(',', '.')) ?? 0, 'min_qty': double.tryParse(min.text.trim().replaceAll(',', '.')) ?? 0});
+    } catch (e) {
+      err(e);
+    }
+    reload();
+  }
+
+  Future<void> adjust(Map it, double delta) async {
+    final q = amt(it['qty']) + delta;
+    try {
+      await sb.from('stock_items').update({'qty': q < 0 ? 0 : q}).eq('id', it['id']);
+    } catch (e) {
+      err(e);
+    }
+    reload();
+  }
+
+  Future<void> deleteItem(Map it) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('حذف الصنف؟', 'Delete item?')),
+        content: mat.Text(txt(it['name'])),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لأ', 'No'))), FilledButton(style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)), onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('احذف', 'Delete')))],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await sb.from('stock_items').delete().eq('id', it['id']);
+    } catch (e) {
+      err(e);
+    }
+    reload();
+  }
+
+  Future<void> addPurchase(List<dynamic> items) async {
+    Map? item;
+    final title = TextEditingController();
+    final qty = TextEditingController(text: '1');
+    final amount = TextEditingController();
+    final supplier = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: mat.Text(L('عملية شراء', 'New purchase')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (items.isNotEmpty) ...[
+                mat.Text(L('من المخزون (اختياري، بيزوّد الكمية):', 'From stock (optional, adds to quantity):'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                const SizedBox(height: 6),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final it in items)
+                    ChoiceChip(
+                      label: mat.Text(txt(it['name'])),
+                      selected: item != null && item!['id'] == it['id'],
+                      onSelected: (v) => setD(() {
+                        item = v ? it as Map : null;
+                        if (v) title.text = txt(it['name']);
+                      }),
+                    ),
+                ]),
+                const SizedBox(height: 10),
+              ],
+              TextField(controller: title, decoration: deco(L('اسم المشتريات', 'What was bought'), Icons.shopping_bag_outlined)),
+              const SizedBox(height: 10),
+              TextField(controller: qty, keyboardType: TextInputType.number, decoration: deco(L('الكمية', 'Quantity'), Icons.numbers_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: amount, keyboardType: TextInputType.number, decoration: deco(L('إجمالي المبلغ المدفوع', 'Total paid'), Icons.payments_outlined)),
+              const SizedBox(height: 10),
+              TextField(controller: supplier, decoration: deco(L('المورّد (اختياري)', 'Supplier (optional)'), Icons.storefront_outlined)),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('حفظ', 'Save')))],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final a = double.tryParse(amount.text.trim().replaceAll(',', '.')) ?? 0;
+    final q = double.tryParse(qty.text.trim().replaceAll(',', '.')) ?? 0;
+    if (title.text.trim().isEmpty || a <= 0) {
+      if (mounted) toast(context, L('اكتب الاسم والمبلغ صح', 'Enter a name and a valid amount'));
+      return;
+    }
+    try {
+      await sb.from('purchases').insert({'clinic_id': widget.clinicId, 'item_id': item?['id'], 'title': title.text.trim(), 'qty': q, 'amount': a, 'supplier': supplier.text.trim().isEmpty ? null : supplier.text.trim(), 'bought_on': isoDate(DateTime.now())});
+      if (item != null && q > 0) await sb.from('stock_items').update({'qty': amt(item!['qty']) + q}).eq('id', item!['id']);
+    } catch (e) {
+      err(e);
+    }
+    reload();
+  }
+
+  Future<void> deletePurchase(Map p) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('حذف عملية الشراء؟', 'Delete purchase?')),
+        content: mat.Text(L('هتتشال من المصاريف. الكمية في المخزون مش هتتغير، عدّلها بإيدك لو عايز.', 'It leaves the expenses. Stock quantity is not changed.')),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لأ', 'No'))), FilledButton(style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)), onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('احذف', 'Delete')))],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await sb.from('purchases').delete().eq('id', p['id']);
+    } catch (e) {
+      err(e);
+    }
+    reload();
+  }
+
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+        length: 2,
+        initialIndex: widget.tab,
+        child: Scaffold(
+          appBar: AppBar(
+            title: mat.Text(L('المخزون والمشتريات', 'Inventory & purchases'), style: const TextStyle(fontWeight: FontWeight.w800)),
+            backgroundColor: Colors.transparent,
+            foregroundColor: kInk,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            bottom: TabBar(labelColor: kPrimary, indicatorColor: kPrimary, tabs: [Tab(text: L('المخزون', 'Inventory')), Tab(text: L('المشتريات', 'Purchases'))]),
+          ),
+          body: FutureBuilder<Map<String, List<dynamic>>>(
+            future: f,
+            builder: (c, s) {
+              if (s.hasError) return Empty(Icons.error_outline, L('الصفحة مش جاهزة. شغّل ملف SQL بتاع النسخة دي الأول.', 'Not ready. Run this version\'s SQL file first.'));
+              if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+              final items = s.data!['items']!;
+              final purch = s.data!['purch']!;
+              final n = DateTime.now();
+              final monthTotal = purch.where((p) {
+                final d = DateTime.tryParse(txt(p['bought_on']));
+                return d != null && d.year == n.year && d.month == n.month;
+              }).fold<double>(0, (a, p) => a + amt(p['amount']));
+              final low = items.where((i) => amt(i['min_qty']) > 0 && amt(i['qty']) <= amt(i['min_qty'])).length;
+              return TabBarView(children: [
+                ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 90), children: [
+                  if (low > 0)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(color: const Color(0xFFFFF1F0), borderRadius: BorderRadius.circular(14)),
+                      child: mat.Text(L('$low صنف قرّب يخلص', '$low items running low'), style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w800)),
+                    ),
+                  if (items.isEmpty) const Empty(Icons.inventory_2_outlined, 'المخزون فاضي. اضغط "صنف جديد".'),
+                  for (final it in items)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Panel(
+                        child: Row(children: [
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              mat.Text(txt(it['name']), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                              mat.Text(num2(it['qty']) + ' ' + txt(it['unit']) + (amt(it['min_qty']) > 0 ? L('  •  الحد الأدنى ${num2(it['min_qty'])}', '  •  min ${num2(it['min_qty'])}') : ''),
+                                  style: TextStyle(color: amt(it['min_qty']) > 0 && amt(it['qty']) <= amt(it['min_qty']) ? const Color(0xFFDC2626) : kMuted, fontWeight: FontWeight.w600, fontSize: 13)),
+                            ]),
+                          ),
+                          IconButton(onPressed: () => adjust(it as Map, -1), icon: const Icon(Icons.remove_circle_outline_rounded, color: kMuted)),
+                          IconButton(onPressed: () => adjust(it as Map, 1), icon: const Icon(Icons.add_circle_rounded, color: kPrimary)),
+                          IconButton(onPressed: () => deleteItem(it as Map), icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626), size: 20)),
+                        ]),
+                      ),
+                    ),
+                  OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)), onPressed: addItem, icon: const Icon(Icons.add_rounded), label: mat.Text(L('صنف جديد', 'New item'))),
+                ]),
+                ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 90), children: [
+                  Panel(
+                    child: Row(children: [
+                      const Icon(Icons.shopping_bag_rounded, color: kPrimary),
+                      const SizedBox(width: 10),
+                      Expanded(child: mat.Text(L('مشتريات الشهر ده', 'Purchases this month'), style: const TextStyle(color: kMuted))),
+                      mat.Text(money(monthTotal), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: kInk)),
+                    ]),
+                  ),
+                  const SizedBox(height: 10),
+                  if (purch.isEmpty) const Empty(Icons.shopping_bag_outlined, 'مفيش مشتريات متسجلة'),
+                  for (final p in purch)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Panel(
+                        child: Row(children: [
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              mat.Text(txt(p['title']) + (amt(p['qty']) > 0 ? '  ×' + num2(p['qty']) : ''), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                              mat.Text(fmtDay(p['bought_on']) + (txt(p['supplier']).isEmpty ? '' : '  •  ' + txt(p['supplier'])), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                            ]),
+                          ),
+                          mat.Text(money(p['amount']), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFB45309))),
+                          IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)), onPressed: () => deletePurchase(p as Map)),
+                        ]),
+                      ),
+                    ),
+                  OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)), onPressed: () => addPurchase(items), icon: const Icon(Icons.add_rounded), label: mat.Text(L('عملية شراء', 'New purchase'))),
+                ]),
+              ]);
+            },
+          ),
         ),
       );
 }
