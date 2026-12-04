@@ -4560,7 +4560,6 @@ class _DoctorTodayState extends State<DoctorToday> {
                   tile(L('تحصيل النهاردة', 'Collected today'), money(s.data!['collected']), Icons.account_balance_wallet_rounded, const Color(0xFF16A34A),
                       () => go(TodayApptsPage(clinic: widget.clinic, title: 'تم الكشف', status: 'completed'))),
                 ),
-                InstallmentsCard(clinicId: clinicId),
                 if (wide)
                   IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(flex: 3, child: rev), const SizedBox(width: 12), Expanded(flex: 2, child: svc)]))
                 else ...[rev, const SizedBox(height: 12), svc],
@@ -4570,6 +4569,7 @@ class _DoctorTodayState extends State<DoctorToday> {
                       () => go(MonthVisitsPage(clinic: widget.clinic, title: 'زيارات الشهر', mode: 'all'))),
                   tile(L('متابعات', 'Follow-ups'), L('عرض', 'View'), Icons.update_rounded, kCoral, () => go(const FollowUps())),
                 ),
+                InstallmentsCard(clinicId: clinicId),
                 SectionTitle(L('مواعيد النهاردة', "Today's appointments")),
                 if (live.isEmpty) const Empty(Icons.free_breakfast_outlined, 'مفيش حجوزات النهاردة'),
                 for (final a in live)
@@ -8395,7 +8395,10 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
             child: Panel(
               padding: const EdgeInsets.all(16),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InstallmentsOverviewPage(clinicId: widget.clinicId))).then((_) => setState(() => f = load())),
+                  child: Row(children: [
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(color: (late.isEmpty ? const Color(0xFF16A34A) : kCoral).withAlpha(30), borderRadius: BorderRadius.circular(12)),
@@ -8404,7 +8407,8 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
                   const SizedBox(width: 10),
                   Expanded(child: mat.Text(L('أقساط التقويم', 'Ortho installments'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
                   if (late.isNotEmpty) mat.Text(L('${late.length} مستحق', '${late.length} due'), style: const TextStyle(color: kCoral, fontWeight: FontWeight.w800)),
-                ]),
+                  const Icon(Icons.chevron_left_rounded, color: kMuted),
+                ])),
                 const SizedBox(height: 8),
                 if (late.isEmpty) mat.Text(L('كل المرضى دافعين أقساطهم ✓', 'Everyone is up to date ✓'), style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w700)),
                 for (final e in late)
@@ -8427,6 +8431,19 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
                             ]),
                           ),
                         ),
+                        if (pt is Map && txt(pt['phone']).trim().isNotEmpty)
+                          IconButton(
+                            tooltip: L('رسالة واتساب', 'WhatsApp message'),
+                            onPressed: () {
+                              final clinic = gClinicName.trim().isEmpty ? '' : gClinicName.trim();
+                              final msg = 'السلام عليكم يا $name، أتمنى تكون بخير 🌷\n'
+                                  'بنفكرك بلطف بقسط التقويم المستحق، وقيمته ${money(p.behind)}.\n'
+                                  'ممكن تحوّله في أقرب وقت يناسبك، ولو حوّلته فعلاً ابعتلنا صورة التحويل علشان نسجّله.\n'
+                                  'شكراً لتعاونك وثقتك فينا 🙏' + (clinic.isEmpty ? '' : '\n' + clinic);
+                              openUrl('https://wa.me/' + waPhone(txt(pt['phone'])) + '?text=' + Uri.encodeComponent(msg));
+                            },
+                            icon: const Icon(Icons.chat_rounded, color: Color(0xFF16A34A)),
+                          ),
                         FilledButton(onPressed: () => receive(e), style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: mat.Text(L('حوّل ✓', 'Paid ✓'))),
                       ]),
                     );
@@ -8437,5 +8454,117 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
             ),
           );
         },
+      );
+}
+
+Future<List<Map<String, dynamic>>> loadInstallments(String clinicId) async {
+  final out = <Map<String, dynamic>>[];
+  try {
+    final cs = List<dynamic>.from(await sb.from('ortho_cases').select('*, patients(*)').eq('clinic_id', clinicId).neq('status', 'done'));
+    for (final c in cs) {
+      if (amt(c['monthly_amount']) <= 0 || c['charge_id'] == null) continue;
+      final ch = await sb.from('patient_charges').select().eq('id', c['charge_id']).maybeSingle();
+      if (ch == null) continue;
+      double vp = 0;
+      if (c['down_amount'] == null) {
+        final vs = List<dynamic>.from(await sb.from('ortho_visits').select('paid').eq('case_id', c['id']));
+        vp = vs.fold<double>(0, (a, e) => a + amt(e['paid']));
+      }
+      final plan = buildInstPlan(c as Map, ch as Map, vp);
+      if (plan == null || plan.left <= 0) continue;
+      out.add({'case': c, 'charge': ch, 'plan': plan});
+    }
+  } catch (_) {}
+  return out;
+}
+
+class InstallmentsOverviewPage extends StatefulWidget {
+  final String clinicId;
+  const InstallmentsOverviewPage({super.key, required this.clinicId});
+  @override
+  State<InstallmentsOverviewPage> createState() => _InstallmentsOverviewPageState();
+}
+
+class _InstallmentsOverviewPageState extends State<InstallmentsOverviewPage> {
+  late Future<List<Map<String, dynamic>>> f;
+  @override
+  void initState() {
+    super.initState();
+    f = loadInstallments(widget.clinicId);
+  }
+
+  Widget row(Map<String, dynamic> e, Color col, String line) {
+    final p = e['plan'] as InstPlan;
+    final pt = (e['case'] as Map)['patients'];
+    final name = pt is Map ? txt(pt['full_name']) : '';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Panel(
+        onTap: pt is Map ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: pt))).then((_) => setState(() => f = loadInstallments(widget.clinicId))) : null,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: mat.Text(name, style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15))),
+            mat.Text(money(p.monthly) + L(' / شهر', ' / mo'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+          ]),
+          const SizedBox(height: 4),
+          mat.Text(line, style: TextStyle(color: col, fontWeight: FontWeight.w700, fontSize: 13)),
+          const SizedBox(height: 8),
+          ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(minHeight: 8, value: p.total <= 0 ? 0 : (p.paid / p.total).clamp(0.0, 1.0), backgroundColor: kLine, color: col)),
+          const SizedBox(height: 4),
+          mat.Text(L('مدفوع ${money(p.paid)} من ${money(p.total)}', 'Paid ${money(p.paid)} of ${money(p.total)}'), style: const TextStyle(color: kMuted, fontSize: 12)),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: pageBar(context, L('أقساط التقويم', 'Ortho installments')),
+        body: FutureBuilder<List<Map<String, dynamic>>>(
+          future: f,
+          builder: (c, s) {
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            final list = s.data ?? [];
+            if (list.isEmpty) return const Empty(Icons.event_repeat_rounded, 'مفيش أقساط تقويم شغالة دلوقتي');
+            final now = DateTime.now();
+            final late = list.where((e) => (e['plan'] as InstPlan).behind > 0).toList()..sort((a, b) => (b['plan'] as InstPlan).behind.compareTo((a['plan'] as InstPlan).behind));
+            final okList = list.where((e) => (e['plan'] as InstPlan).behind <= 0).toList()..sort((a, b) => ((a['plan'] as InstPlan).nextDue ?? DateTime(2100)).compareTo((b['plan'] as InstPlan).nextDue ?? DateTime(2100)));
+            // expected collections for this month and the next two
+            final months = [for (int k = 0; k < 3; k++) DateTime(now.year, now.month + k, 1)];
+            final sums = List<double>.filled(3, 0);
+            for (final e in list) {
+              final p = e['plan'] as InstPlan;
+              for (int k = p.covered + 1; k <= p.n; k++) {
+                final d = p.due(k);
+                for (int i = 0; i < 3; i++) {
+                  if (d.year == months[i].year && d.month == months[i].month) sums[i] += k == p.n ? (p.total - p.down - p.monthly * (p.n - 1)) : p.monthly;
+                }
+              }
+            }
+            return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+              Row(children: [
+                for (int i = 0; i < 3; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(color: kPrimary.withAlpha(i == 0 ? 36 : 18), borderRadius: BorderRadius.circular(14)),
+                      child: Column(children: [
+                        mat.Text(DateFormat('MMMM', loc).format(months[i]), style: const TextStyle(color: kMuted, fontSize: 12)),
+                        mat.Text(money(sums[i]), style: const TextStyle(fontWeight: FontWeight.w900, color: kPrimaryDark, fontSize: 14)),
+                        mat.Text(L('المتوقع', 'Expected'), style: const TextStyle(color: kMuted, fontSize: 10.5)),
+                      ]),
+                    ),
+                  ),
+                ],
+              ]),
+              if (late.isNotEmpty) SectionTitle(L('عليهم قسط مستحق', 'Due now')),
+              for (final e in late) row(e, kCoral, L('لسه ماحولش ${money((e['plan'] as InstPlan).behind)}', 'Not paid: ${money((e['plan'] as InstPlan).behind)}')),
+              if (okList.isNotEmpty) SectionTitle(L('دافعين ومنتظمين', 'Paid and up to date')),
+              for (final e in okList)
+                row(e, const Color(0xFF16A34A), (e['plan'] as InstPlan).nextDue == null ? L('خلّص السداد', 'Paid off') : L('القسط الجاي ', 'Next installment ') + DateFormat('d MMMM', loc).format((e['plan'] as InstPlan).nextDue!) + L('  •  باقي ${(e['plan'] as InstPlan).n - (e['plan'] as InstPlan).covered} قسط', '  •  ${(e['plan'] as InstPlan).n - (e['plan'] as InstPlan).covered} left')),
+            ]);
+          },
+        ),
       );
 }
