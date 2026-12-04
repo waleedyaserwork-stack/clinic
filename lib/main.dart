@@ -1671,21 +1671,20 @@ class _AccountsPageState extends State<AccountsPage> {
   String get cid => widget.clinic['id'].toString();
 
   Future<Map<String, dynamic>> load() async {
-    final s = pStart.toUtc().toIso8601String();
-    final e = pEnd.toUtc().toIso8601String();
-    final pays = List<dynamic>.from(await sb.from('payments').select('*, patients(full_name)').eq('clinic_id', cid).gte('created_at', s).lt('created_at', e).order('created_at', ascending: false));
-    final sets = List<dynamic>.from(await sb.from('settlements').select().eq('clinic_id', cid).gte('created_at', s).lt('created_at', e).order('created_at', ascending: false));
-    final done = List<dynamic>.from(await sb.from('appointments').select('id, starts_at, patients(full_name)').eq('clinic_id', cid).eq('status', 'completed').gte('starts_at', s).lt('starts_at', e).order('starts_at'));
-    final vis = List<dynamic>.from(await sb.from('visits').select('appointment_id, fee, paid, patients(full_name)').eq('clinic_id', cid).gte('visit_date', s).lt('visit_date', e));
-    final exps = List<dynamic>.from(await sb.from('clinic_expenses').select().eq('clinic_id', cid).gte('spent_on', isoDate(pStart)).lt('spent_on', isoDate(pEnd)).order('spent_on', ascending: false));
-    final chg = List<dynamic>.from(await sb.from('patient_charges').select('*, patients(full_name)').eq('clinic_id', cid).gte('created_at', s).lt('created_at', e).order('created_at', ascending: false));
-    final closing = await sb.from('month_closings').select().eq('clinic_id', cid).eq('month', monthKey(month)).maybeSingle();
-    final names = await peopleNames(cid);
-    var purch = <dynamic>[];
+    final p = AccPeriod(mode, month);
+    final pays = <dynamic>[];
+    final inc = await loadIncomeRange(cid, p.pstart, p.end, paysOut: pays);
+    final exps = await loadExpensesRange(cid, p.pstart, p.end);
+    final purch = await loadPurchasesRange(cid, p.pstart, p.end);
+    var items = <dynamic>[];
     try {
-      purch = List<dynamic>.from(await sb.from('purchases').select('amount').eq('clinic_id', cid).gte('bought_on', isoDate(pStart)).lt('bought_on', isoDate(pEnd)));
+      items = List<dynamic>.from(await sb.from('stock_items').select('qty, min_qty').eq('clinic_id', cid));
     } catch (_) {}
-    return {'pays': pays, 'sets': sets, 'done': done, 'vis': vis, 'chg': chg, 'exps': exps, 'closing': closing, 'names': names, 'purch': purch};
+    var usage = <dynamic>[];
+    try {
+      usage = List<dynamic>.from(await sb.from('stock_usage').select('qty, used_on').eq('clinic_id', cid).gte('used_on', isoDate(p.start)).lt('used_on', isoDate(p.end)));
+    } catch (_) {}
+    return {'inc': inc, 'exps': exps, 'purch': purch, 'items': items, 'pays': pays, 'usage': usage};
   }
 
   Future<void> pickPeriod() async {
@@ -1841,6 +1840,25 @@ class _AccountsPageState extends State<AccountsPage> {
         '<table><tr><th>السكرتيرة</th><th>عدد التحصيلات</th><th>الإجمالي</th><th>الكاش</th><th>اللي اتسلّم</th><th>المتبقي</th></tr>' + b.toString() + '</table></body></html>';
   }
 
+  Widget accCard(String title, String value, String sub, IconData icon, Color col, VoidCallback onTap) => Expanded(
+        child: Panel(
+          onTap: onTap,
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(padding: const EdgeInsets.all(7), decoration: BoxDecoration(color: col.withAlpha(28), borderRadius: BorderRadius.circular(11)), child: Icon(icon, color: col, size: 19)),
+            const SizedBox(height: 8),
+            mat.Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+            FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: mat.Text(value, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: kInk))),
+            mat.Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 11)),
+          ]),
+        ),
+      );
+
+  Future<void> openPage(Widget w) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => w));
+    reload();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: pageBar(context, 'الحسابات'),
@@ -1850,88 +1868,27 @@ class _AccountsPageState extends State<AccountsPage> {
             if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
             if (s.hasError) return Empty(Icons.error_outline, s.error.toString());
             final d = s.data!;
-            final names = d['names'] as Map<String, String>;
-            final pays = d['pays'] as List<dynamic>;
-            final sets = d['sets'] as List<dynamic>;
-            final closed = mode == 'month' && d['closing'] != null;
-            final live = pays.where((p) => p['voided'] != true).toList();
-            // ignore: unused_local_variable
-            var total = 0.0, cash = 0.0, wallets = 0.0;
-            final by = <String, Map<String, dynamic>>{};
-            for (final p in live) {
-              final a = amt(p['amount']);
-              total += a;
-              final isCash = txt(p['method']) == 'cash';
-              if (isCash) {
-                cash += a;
-              } else {
-                wallets += a;
-              }
-              final k = txt(p['received_by']);
-              final m = by.putIfAbsent(k, () => {'count': 0, 'total': 0.0, 'cash': 0.0, 'settled': 0.0});
-              m['count'] = (m['count'] as int) + 1;
-              m['total'] = amt(m['total']) + a;
-              if (isCash) m['cash'] = amt(m['cash']) + a;
+            final p = AccPeriod(mode, month);
+            final inc = d['inc'] as List<_Inc>;
+            final cur = p.buckets(inc, p.start, p.end);
+            final prev = p.buckets(inc, p.pstart, p.start);
+            final income = cur.fold<double>(0, (a, b) => a + b);
+            bool inP(dynamic v) {
+              final x = DateTime.tryParse(txt(v));
+              return x != null && !x.isBefore(p.start) && x.isBefore(p.end);
             }
-            for (final x in sets) {
-              final m = by.putIfAbsent(txt(x['secretary_id']), () => {'count': 0, 'total': 0.0, 'cash': 0.0, 'settled': 0.0});
-              m['settled'] = amt(m['settled']) + amt(x['amount']);
+            final expList = (d['exps'] as List).where((x) => inP(x['spent_on'])).toList();
+            final purList = (d['purch'] as List).where((x) => inP(x['bought_on'])).toList();
+            final expTotal = expList.fold<double>(0, (a, x) => a + amt(x['amount']));
+            final purTotal = purList.fold<double>(0, (a, x) => a + amt(x['amount']));
+            final items = d['items'] as List;
+            final low = items.where((i) => amt(i['min_qty']) > 0 && amt(i['qty']) <= amt(i['min_qty'])).length;
+            var wallets = 0.0;
+            for (final x in d['pays'] as List) {
+              final t0 = DateTime.tryParse(txt(x['created_at']));
+              if (x['voided'] != true && txt(x['method']) != 'cash' && t0 != null && !t0.toLocal().isBefore(p.start) && t0.toLocal().isBefore(p.end)) wallets += amt(x['amount']);
             }
-            // needs review
-            final paidAppt = {for (final p in live) txt(p['appointment_id'])};
-            final noPay = (d['done'] as List).where((a) => !paidAppt.contains(txt(a['id']))).toList();
-            final fees = {for (final v in d['vis'] as List) txt(v['appointment_id']): amt(v['fee'])};
-            final under = live.where((p) => p['appointment_id'] != null && (fees[txt(p['appointment_id'])] ?? 0) > amt(p['amount'])).toList();
-            final voided = pays.where((p) => p['voided'] == true).toList();
-            // One source of truth. Visits: what was actually paid (partial payments count only what was paid).
-            // A visit that has a secretary payment is counted through that payment, once. Charges: procedures / items.
-            final visList = d['vis'] as List<dynamic>;
-            final chgList = d['chg'] as List<dynamic>;
-            final payAppts = {for (final p in live) txt(p['appointment_id'])};
-            var paidVisits = 0.0, unpaidVisits = 0.0, extraPays = 0.0, chgPaid = 0.0, chgOwed = 0.0;
-            final unpaidList = <String>[];
-            for (final v in visList) {
-              if (payAppts.contains(txt(v['appointment_id']))) continue;
-              paidVisits += vPaid(v);
-              final ow = vOwed(v);
-              if (ow > 0) {
-                unpaidVisits += ow;
-                unpaidList.add((v['patients'] is Map ? txt(v['patients']['full_name']) : '') + '  •  ' + L('كشف: باقي ', 'Visit: owes ') + money(ow));
-              }
-            }
-            for (final p in live) {
-              extraPays += amt(p['amount']);
-            }
-            for (final c2 in chgList) {
-              final pdv = amt(c2['paid_amount']);
-              chgPaid += pdv;
-              final ow = amt(c2['amount']) - pdv;
-              if (ow > 0.001) {
-                chgOwed += ow;
-                unpaidList.add((c2['patients'] is Map ? txt(c2['patients']['full_name']) : '') + '  •  ' + txt(c2['title']) + L(': باقي ', ': owes ') + money(ow));
-              }
-            }
-            unpaidVisits += chgOwed;
-            final income = paidVisits + extraPays + chgPaid;
-            final exps = d['exps'] as List<dynamic>;
-            var expTotal = 0.0;
-            for (final x in exps) {
-              expTotal += amt(x['amount']);
-            }
-            var purchTotal = 0.0;
-            for (final x in (d['purch'] as List? ?? [])) {
-              purchTotal += amt(x['amount']);
-            }
-            expTotal += purchTotal;
-            Widget review(String label, int n, Color col, VoidCallback onTap) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Panel(onTap: n == 0 ? null : onTap, child: Row(children: [
-                    Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3), decoration: BoxDecoration(color: col.withAlpha(30), borderRadius: BorderRadius.circular(12)), child: mat.Text(label, style: TextStyle(color: col, fontWeight: FontWeight.w700, fontSize: 12.5))),
-                    const Spacer(),
-                    mat.Text(n.toString(), style: TextStyle(fontWeight: FontWeight.w800, color: n == 0 ? kMuted : kInk, fontSize: 16)),
-                    if (n > 0) const Icon(Icons.chevron_left_rounded, color: kMuted),
-                  ])),
-                );
+            final net = income - expTotal - purTotal;
             return RefreshIndicator(
               onRefresh: () async => reload(),
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
@@ -1982,97 +1939,38 @@ class _AccountsPageState extends State<AccountsPage> {
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(borderRadius: BorderRadius.circular(26), gradient: const LinearGradient(colors: [kPrimary, kPrimaryDark], begin: Alignment.topRight, end: Alignment.bottomLeft), boxShadow: const [BoxShadow(color: Color(0x336C5CE7), blurRadius: 18, offset: Offset(0, 8))]),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    mat.Text(L('إجمالي اللي دخل العيادة', 'Total received by the clinic'), style: const TextStyle(color: Color(0xCCFFFFFF))),
+                    mat.Text(L('إجمالي الإيرادات', 'Total revenue'), style: const TextStyle(color: Color(0xCCFFFFFF))),
                     mat.Text(money(income), style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800)),
-                    mat.Text(L('كشوفات ${money(paidVisits + extraPays)}  •  عمليات ورسوم ${money(chgPaid)}', 'Visits ${money(paidVisits + extraPays)}  •  procedures & charges ${money(chgPaid)}'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
-                    if (closed) Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('🔒 الشهر مقفل', '🔒 Month closed'), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))),
+                    const SizedBox(height: 4),
+                    mat.Text(L('الصافي ${money(net)}  •  مصاريف ومشتريات ${money(expTotal + purTotal)}', 'Net ${money(net)}  •  expenses & purchases ${money(expTotal + purTotal)}'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 13)),
                   ]),
                 ),
-                const SizedBox(height: 10),
-                Builder(builder: (_) {
-                  final inc = collectIncome(visList, live, chgList);
-                  final nb = mode == 'day' ? 24 : (mode == 'year' ? 12 : DateTime(month.year, month.month + 1, 0).day);
-                  final bv = List<double>.filled(nb, 0);
-                  for (final x in inc) {
-                    final i = mode == 'day' ? x.at.hour : (mode == 'year' ? x.at.month - 1 : x.at.day - 1);
-                    if (i >= 0 && i < nb) bv[i] += x.amount;
-                  }
-                  final bl = [for (int i = 0; i < nb; i++) mode == 'day' ? i.toString() : (mode == 'year' ? DateFormat('MMM', loc).format(DateTime(2000, i + 1, 1)) : (i + 1).toString())];
-                  const sc = [Color(0xFF8B7CF6), Color(0xFF93C5FD)];
-                  final parts = [paidVisits + extraPays, chgPaid];
-                  final pn = [L('كشوفات', 'Visits'), L('عمليات ورسوم', 'Procedures')];
-                  return Panel(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      mat.Text(mode == 'day' ? L('الإيراد بالساعة', 'Revenue by hour') : (mode == 'year' ? L('الإيراد بالشهور', 'Revenue by month') : L('الإيراد بالأيام', 'Revenue by day')), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
-                      const SizedBox(height: 10),
-                      TapBars(key: ValueKey(mode + pLabel + income.toString()), values: bv, labels: bl),
-                      const SizedBox(height: 16),
-                      Row(children: [
-                        SizedBox(width: 96, height: 96, child: CustomPaint(painter: _DonutPainter(parts, sc))),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(children: [
-                            for (int i = 0; i < 2; i++)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 3),
-                                child: Row(children: [
-                                  Container(width: 9, height: 9, decoration: BoxDecoration(color: sc[i], shape: BoxShape.circle)),
-                                  const SizedBox(width: 8),
-                                  Expanded(child: mat.Text(pn[i], style: const TextStyle(color: kMuted, fontSize: 13))),
-                                  mat.Text(money(parts[i]), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                                ]),
-                              ),
-                          ]),
-                        ),
-                      ]),
-                    ]),
-                  );
-                }),
-                const SizedBox(height: 10),
-                Panel(
-                  child: Row(children: [
-                    stat(L('محصّل', 'Collected'), money(income), const Color(0xFF16A34A)),
-                    stat(L('لم يُحصّل', 'Unpaid'), money(unpaidVisits), const Color(0xFFDC2626)),
-                    stat(L('المصاريف', 'Expenses'), money(expTotal), const Color(0xFFB45309)),
-                    stat(L('الصافي', 'Net'), money(income - expTotal), kPrimaryDark),
+                const SizedBox(height: 12),
+                IntrinsicHeight(
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    accCard(L('الإيرادات', 'Revenue'), money(income), L('تفاصيل', 'Details'), Icons.trending_up_rounded, const Color(0xFF16A34A), () => openPage(AccIncomePage(clinicId: cid, mode: mode, month: month))),
+                    const SizedBox(width: 8),
+                    accCard(L('المصاريف', 'Expenses'), money(expTotal), L('${expList.length} بند', '${expList.length} items'), Icons.receipt_long_rounded, const Color(0xFFB45309), () => openPage(AccExpensesPage(clinicId: cid, mode: mode, month: month))),
                   ]),
                 ),
                 const SizedBox(height: 8),
-                review(L('لم يُحصّل (كشوفات وعمليات)', 'Not collected (visits & charges)'), unpaidList.length, const Color(0xFFDC2626), () => showList(L('لم يُحصّل', 'Not collected'), unpaidList)),
-                SectionTitle(L('المصاريف', 'Expenses')),
-                if (exps.isEmpty) Empty(Icons.receipt_long_outlined, L('مفيش مصاريف في الفترة دي', 'No expenses in this period')),
-                for (final x in exps.take(10))
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Panel(
-                      child: Row(children: [
-                        Expanded(
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            mat.Text(txt(x['title']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-                            mat.Text(fmtDay(x['spent_on']) + (txt(x['note']).isEmpty ? '' : '  •  ' + txt(x['note'])), style: const TextStyle(color: kMuted, fontSize: 12.5)),
-                          ]),
-                        ),
-                        mat.Text(money(x['amount']), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFB45309))),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
-                          onPressed: () async {
-                            await sb.from('clinic_expenses').delete().eq('id', x['id']);
-                            reload();
-                          },
-                        ),
-                      ]),
-                    ),
-                  ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
-                  onPressed: addExpense,
-                  icon: const Icon(Icons.add_rounded),
-                  label: Text(L('إضافة مصروف', 'Add expense')),
+                IntrinsicHeight(
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    accCard(L('المشتريات', 'Purchases'), money(purTotal), L('${purList.length} عملية', '${purList.length} orders'), Icons.shopping_bag_rounded, kPrimary, () => openPage(StockPage(clinicId: cid, tab: 1))),
+                    const SizedBox(width: 8),
+                    accCard(L('المخزون', 'Inventory'), L('${items.length} صنف', '${items.length} items'), low > 0 ? L('$low قرّب يخلص', '$low running low') : L('كله تمام', 'All good'), Icons.inventory_2_rounded, low > 0 ? const Color(0xFFDC2626) : const Color(0xFF0F766E), () => openPage(StockPage(clinicId: cid))),
+                  ]),
                 ),
+                const SizedBox(height: 8),
+                IntrinsicHeight(
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    accCard(L('الاستهلاك', 'Usage'), L('${(d['usage'] as List).length} تسجيل', '${(d['usage'] as List).length} records'), low > 0 ? L('⚠ $low صنف قرّب يخلص', '⚠ $low items low') : L('بيخصم من المخزون', 'Deducts from stock'), Icons.science_rounded, const Color(0xFF7C3AED), () => openPage(StockPage(clinicId: cid, tab: 2))),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                CmpChart(cur: cur, prev: prev, p: p, what: L('الإيراد', 'Revenue')),
+                const SizedBox(height: 12),
                 Container(
-                  margin: const EdgeInsets.only(top: 10),
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(color: const Color(0xFFECFDF3), borderRadius: BorderRadius.circular(20), border: Border.all(color: const Color(0xFF86EFAC))),
                   child: Row(children: [
@@ -2080,48 +1978,12 @@ class _AccountsPageState extends State<AccountsPage> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        mat.Text(L('في الدرج (كاش)', 'In the drawer (cash)'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
-                        mat.Text(L('اللي دخل ناقص المحافظ والمصاريف', 'Income minus wallets and expenses'), style: const TextStyle(color: kMuted, fontSize: 12)),
+                        mat.Text(L('الدرج فيه (كاش)', 'In the drawer (cash)'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                        mat.Text(L('الإيراد ناقص المحافظ والمصاريف والمشتريات، للفترة المختارة', 'Revenue minus wallets, expenses and purchases, for the selected period'), style: const TextStyle(color: kMuted, fontSize: 12)),
                       ]),
                     ),
-                    mat.Text(money(income - wallets - expTotal), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 24, color: Color(0xFF16A34A))),
+                    mat.Text(money(income - wallets - expTotal - purTotal), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 24, color: Color(0xFF16A34A))),
                   ]),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: IntrinsicHeight(
-                    child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Expanded(
-                        child: Panel(
-                          onTap: () async {
-                            await Navigator.push(context, MaterialPageRoute(builder: (_) => StockPage(clinicId: cid)));
-                            reload();
-                          },
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            const Icon(Icons.inventory_2_rounded, color: kPrimary),
-                            const SizedBox(height: 8),
-                            mat.Text(L('المخزون', 'Inventory'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
-                            mat.Text(L('الأصناف والكميات', 'Items & quantities'), style: const TextStyle(color: kMuted, fontSize: 12)),
-                          ]),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Panel(
-                          onTap: () async {
-                            await Navigator.push(context, MaterialPageRoute(builder: (_) => StockPage(clinicId: cid, tab: 1)));
-                            reload();
-                          },
-                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            const Icon(Icons.shopping_bag_rounded, color: Color(0xFFB45309)),
-                            const SizedBox(height: 8),
-                            mat.Text(L('المشتريات', 'Purchases'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
-                            mat.Text(purchTotal > 0 ? L('${money(purchTotal)} في الفترة دي', '${money(purchTotal)} this period') : L('سجّل مشترياتك', 'Log what you buy'), style: const TextStyle(color: kMuted, fontSize: 12)),
-                          ]),
-                        ),
-                      ),
-                    ]),
-                  ),
                 ),
               ]),
             );
@@ -7984,7 +7846,8 @@ class _TapBarsState extends State<TapBars> {
 class _Inc {
   final DateTime at;
   final double amount;
-  _Inc(this.at, this.amount);
+  final String kind;
+  _Inc(this.at, this.amount, [this.kind = 'v']);
 }
 
 // Same money rule as the reports page: paid part of visits (not counted twice if a secretary payment exists) + payments + paid charges.
@@ -7998,7 +7861,7 @@ List<_Inc> collectIncome(List vis, List pays, List chg) {
     if (p['voided'] != true && p['created_at'] != null) out.add(_Inc(dt(p['created_at']).toLocal(), amt(p['amount'])));
   }
   for (final c in chg) {
-    if (c['created_at'] != null) out.add(_Inc(dt(c['created_at']).toLocal(), amt(c['paid_amount'])));
+    if (c['created_at'] != null) out.add(_Inc(dt(c['created_at']).toLocal(), amt(c['paid_amount']), 'c'));
   }
   return out;
 }
@@ -8597,9 +8460,13 @@ class _StockPageState extends State<StockPage> {
   Future<Map<String, List<dynamic>>> load() async {
     final items = List<dynamic>.from(await sb.from('stock_items').select().eq('clinic_id', widget.clinicId).order('name'));
     final n = DateTime.now();
-    final from = isoDate(DateTime(n.year, n.month - 2, 1));
+    final from = isoDate(DateTime(n.year, n.month - 5, 1));
     final purch = List<dynamic>.from(await sb.from('purchases').select().eq('clinic_id', widget.clinicId).gte('bought_on', from).order('bought_on', ascending: false).order('created_at', ascending: false));
-    return {'items': items, 'purch': purch};
+    var usage = <dynamic>[];
+    try {
+      usage = List<dynamic>.from(await sb.from('stock_usage').select().eq('clinic_id', widget.clinicId).gte('used_on', isoDate(DateTime(n.year, n.month, n.day - 30))).order('used_on', ascending: false).order('created_at', ascending: false));
+    } catch (_) {}
+    return {'items': items, 'purch': purch, 'usage': usage};
   }
 
   void reload() => setState(() => f = load());
@@ -8746,9 +8613,89 @@ class _StockPageState extends State<StockPage> {
     reload();
   }
 
+  Future<void> addUsage(List<dynamic> items) async {
+    Map? item;
+    final qty = TextEditingController(text: '1');
+    final note = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: mat.Text(L('سجّل استهلاك', 'Record usage')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              mat.Text(L('استخدمت إيه؟', 'What did you use?'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+              const SizedBox(height: 6),
+              if (items.isEmpty) mat.Text(L('ضيف أصناف في المخزون الأول.', 'Add items to the inventory first.'), style: const TextStyle(color: kCoral)),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final it in items)
+                  ChoiceChip(
+                    label: mat.Text(txt(it['name']) + ' (' + num2(it['qty']) + ')'),
+                    selected: item != null && item!['id'] == it['id'],
+                    onSelected: (v) => setD(() => item = v ? it as Map : null),
+                  ),
+              ]),
+              const SizedBox(height: 10),
+              TextField(controller: qty, keyboardType: TextInputType.number, decoration: deco(L('الكمية المستخدمة', 'Quantity used'), Icons.numbers_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: note, decoration: deco(L('ملاحظة (اختياري)', 'Note (optional)'), Icons.notes_rounded)),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))), FilledButton(onPressed: item == null ? null : () => Navigator.pop(ctx, true), child: mat.Text(L('تسجيل', 'Record')))],
+        ),
+      ),
+    );
+    if (ok != true || item == null) return;
+    final q = double.tryParse(qty.text.trim().replaceAll(',', '.')) ?? 0;
+    if (q <= 0) {
+      if (mounted) toast(context, L('اكتب كمية صح', 'Enter a valid quantity'));
+      return;
+    }
+    final have = amt(item!['qty']);
+    final left = have - q < 0 ? 0.0 : have - q;
+    try {
+      await sb.from('stock_usage').insert({'clinic_id': widget.clinicId, 'item_id': item!['id'], 'qty': q, 'note': note.text.trim().isEmpty ? null : note.text.trim(), 'used_on': isoDate(DateTime.now())});
+      await sb.from('stock_items').update({'qty': left}).eq('id', item!['id']);
+      if (mounted) {
+        final mn = amt(item!['min_qty']);
+        if (have - q < 0) {
+          toast(context, L('⚠ المخزون كان أقل من الكمية دي. اتصفّر.', '⚠ Stock was lower than this. Set to zero.'));
+        } else if (mn > 0 && left <= mn) {
+          toast(context, L('⚠ ${txt(item!['name'])} قرّب يخلص: فاضل ${num2(left)}', '⚠ ${txt(item!['name'])} running low: ${num2(left)} left'));
+        } else {
+          toast(context, L('اتسجل وخصمناه من المخزون ✅', 'Recorded and deducted ✅'));
+        }
+      }
+    } catch (e) {
+      err(e);
+    }
+    reload();
+  }
+
+  Future<void> deleteUsage(Map u, List<dynamic> items) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('حذف التسجيل؟', 'Delete this record?')),
+        content: mat.Text(L('الكمية هترجع للمخزون.', 'The quantity goes back to stock.')),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لأ', 'No'))), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('احذف', 'Delete')))],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await sb.from('stock_usage').delete().eq('id', u['id']);
+      for (final it in items) {
+        if (it['id'] == u['item_id']) await sb.from('stock_items').update({'qty': amt(it['qty']) + amt(u['qty'])}).eq('id', it['id']);
+      }
+    } catch (e) {
+      err(e);
+    }
+    reload();
+  }
+
   @override
   Widget build(BuildContext context) => DefaultTabController(
-        length: 2,
+        length: 3,
         initialIndex: widget.tab,
         child: Scaffold(
           appBar: AppBar(
@@ -8757,7 +8704,7 @@ class _StockPageState extends State<StockPage> {
             foregroundColor: kInk,
             elevation: 0,
             scrolledUnderElevation: 0,
-            bottom: TabBar(labelColor: kPrimary, indicatorColor: kPrimary, tabs: [Tab(text: L('المخزون', 'Inventory')), Tab(text: L('المشتريات', 'Purchases'))]),
+            bottom: TabBar(labelColor: kPrimary, indicatorColor: kPrimary, tabs: [Tab(text: L('المخزون', 'Inventory')), Tab(text: L('المشتريات', 'Purchases')), Tab(text: L('الاستهلاك', 'Usage'))]),
           ),
           body: FutureBuilder<Map<String, List<dynamic>>>(
             future: f,
@@ -8782,6 +8729,32 @@ class _StockPageState extends State<StockPage> {
                       child: mat.Text(L('$low صنف قرّب يخلص', '$low items running low'), style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w800)),
                     ),
                   if (items.isEmpty) const Empty(Icons.inventory_2_outlined, 'المخزون فاضي. اضغط "صنف جديد".'),
+                  if (items.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Panel(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          mat.Text(L('مستوى المخزون', 'Stock levels'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+                          const SizedBox(height: 10),
+                          for (final it in items)
+                            Builder(builder: (_) {
+                              final q = amt(it['qty']), mn = amt(it['min_qty']);
+                              final mx = items.fold<double>(1, (a, e) => amt(e['qty']) > a ? amt(e['qty']) : a);
+                              final isLow = mn > 0 && q <= mn;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Row(children: [
+                                  SizedBox(width: 90, child: mat.Text(txt(it['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: kMuted))),
+                                  Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(minHeight: 10, value: (q / mx).clamp(0.0, 1.0), backgroundColor: kLine, color: isLow ? const Color(0xFFDC2626) : kPrimary))),
+                                  const SizedBox(width: 8),
+                                  mat.Text(num2(q), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: isLow ? const Color(0xFFDC2626) : kInk)),
+                                ]),
+                              );
+                            }),
+                        ]),
+                      ),
+                    ),
                   for (final it in items)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
@@ -8812,6 +8785,26 @@ class _StockPageState extends State<StockPage> {
                     ]),
                   ),
                   const SizedBox(height: 10),
+                  Panel(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      mat.Text(L('المشتريات بالشهور (آخر 6)', 'Purchases by month (last 6)'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+                      const SizedBox(height: 10),
+                      TapBars(
+                        key: ValueKey('pm' + purch.length.toString()),
+                        values: [
+                          for (int k = 0; k < 6; k++)
+                            purch.where((p) {
+                              final d = DateTime.tryParse(txt(p['bought_on']));
+                              final m0 = DateTime(n.year, n.month - 5 + k, 1);
+                              return d != null && d.year == m0.year && d.month == m0.month;
+                            }).fold<double>(0, (a, p) => a + amt(p['amount']))
+                        ],
+                        labels: [for (int k = 0; k < 6; k++) DateFormat('MMM', loc).format(DateTime(n.year, n.month - 5 + k, 1))],
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 10),
                   if (purch.isEmpty) const Empty(Icons.shopping_bag_outlined, 'مفيش مشتريات متسجلة'),
                   for (final p in purch)
                     Padding(
@@ -8831,9 +8824,459 @@ class _StockPageState extends State<StockPage> {
                     ),
                   OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)), onPressed: () => addPurchase(items), icon: const Icon(Icons.add_rounded), label: mat.Text(L('عملية شراء', 'New purchase'))),
                 ]),
+                Builder(builder: (_) {
+                  final usage = s.data!['usage'] ?? [];
+                  final today = DateTime(n.year, n.month, n.day);
+                  final week = List<double>.filled(7, 0);
+                  final perItem = <String, double>{};
+                  for (final u in usage) {
+                    final d = DateTime.tryParse(txt(u['used_on']));
+                    if (d == null) continue;
+                    final i = DateTime(d.year, d.month, d.day).difference(DateTime(today.year, today.month, today.day - 6)).inDays;
+                    if (i >= 0 && i < 7) week[i] += amt(u['qty']);
+                    final nm = items.where((x) => x['id'] == u['item_id']).map((x) => txt(x['name'])).firstOrNull ?? '-';
+                    perItem[nm] = (perItem[nm] ?? 0) + amt(u['qty']);
+                  }
+                  final top = perItem.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+                  final lowItems = items.where((i) => amt(i['min_qty']) > 0 && amt(i['qty']) <= amt(i['min_qty'])).toList();
+                  return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 90), children: [
+                    if (lowItems.isNotEmpty)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(color: const Color(0xFFFFF1F0), borderRadius: BorderRadius.circular(14)),
+                        child: mat.Text(L('قرّب يخلص: ', 'Running low: ') + lowItems.map((i) => txt(i['name']) + ' (' + num2(i['qty']) + ')').join('، '), style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w800)),
+                      ),
+                    Panel(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        mat.Text(L('الاستهلاك آخر 7 أيام (عدد الوحدات)', 'Usage, last 7 days (units)'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+                        const SizedBox(height: 10),
+                        TapBars(key: ValueKey('uw' + usage.length.toString()), values: week, labels: [for (int k = 0; k < 7; k++) DateFormat('d/M', loc).format(DateTime(today.year, today.month, today.day - 6 + k))]),
+                      ]),
+                    ),
+                    if (top.isNotEmpty) ...[
+                      SectionTitle(L('الأكتر استهلاكا (آخر 30 يوم)', 'Most used (last 30 days)')),
+                      for (final e in top.take(5))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(children: [
+                            SizedBox(width: 90, child: mat.Text(e.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: kMuted))),
+                            Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(minHeight: 10, value: (e.value / top.first.value).clamp(0.0, 1.0), backgroundColor: kLine, color: const Color(0xFF8B7CF6)))),
+                            const SizedBox(width: 8),
+                            mat.Text(num2(e.value), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                          ]),
+                        ),
+                    ],
+                    SectionTitle(L('السجل', 'Log')),
+                    if (usage.isEmpty) const Empty(Icons.science_outlined, 'مفيش استهلاك متسجل. اضغط "سجّل استهلاك".'),
+                    for (final u in usage)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Panel(
+                          child: Row(children: [
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                mat.Text((items.where((x) => x['id'] == u['item_id']).map((x) => txt(x['name'])).firstOrNull ?? '-') + '  ×' + num2(u['qty']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                                mat.Text(fmtDay(u['used_on']) + (txt(u['note']).isEmpty ? '' : '  •  ' + txt(u['note'])), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                              ]),
+                            ),
+                            IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)), onPressed: () => deleteUsage(u as Map, items)),
+                          ]),
+                        ),
+                      ),
+                    FilledButton.icon(style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48), backgroundColor: kPrimary), onPressed: () => addUsage(items), icon: const Icon(Icons.remove_circle_outline_rounded), label: mat.Text(L('سجّل استهلاك', 'Record usage'))),
+                  ]);
+                }),
               ]);
             },
           ),
+        ),
+      );
+}
+
+// =================== v39: Accounts redesign ===================
+class AccPeriod {
+  final String mode;
+  final DateTime a;
+  AccPeriod(this.mode, this.a);
+  DateTime get start => mode == 'day' ? DateTime(a.year, a.month, a.day) : mode == 'year' ? DateTime(a.year, 1, 1) : DateTime(a.year, a.month, 1);
+  DateTime get end => mode == 'day' ? DateTime(a.year, a.month, a.day + 1) : mode == 'year' ? DateTime(a.year + 1, 1, 1) : DateTime(a.year, a.month + 1, 1);
+  DateTime get pstart => mode == 'day' ? DateTime(a.year, a.month, a.day - 1) : mode == 'year' ? DateTime(a.year - 1, 1, 1) : DateTime(a.year, a.month - 1, 1);
+  int get n => mode == 'day' ? 24 : mode == 'year' ? 12 : (DateTime(a.year, a.month + 1, 0).day > DateTime(a.year, a.month, 0).day ? DateTime(a.year, a.month + 1, 0).day : DateTime(a.year, a.month, 0).day);
+  int idx(DateTime x) => mode == 'day' ? x.hour : mode == 'year' ? x.month - 1 : x.day - 1;
+  List<String> get labels => [for (int i = 0; i < n; i++) mode == 'day' ? i.toString() : mode == 'year' ? DateFormat('MMM', loc).format(DateTime(2000, i + 1, 1)) : (i + 1).toString()];
+  bool get isCurrent {
+    final now = DateTime.now();
+    return !now.isBefore(start) && now.isBefore(end);
+  }
+  int get nowIdx => idx(DateTime.now());
+  String get curName => mode == 'day' ? L('اليوم ده', 'This day') : mode == 'year' ? L('السنة دي', 'This year') : L('الشهر ده', 'This month');
+  String get prevName => mode == 'day' ? L('اليوم اللي قبله', 'The day before') : mode == 'year' ? L('السنة اللي فاتت', 'Last year') : L('الشهر اللي فات', 'Last month');
+  List<double> buckets(List<_Inc> inc, DateTime s, DateTime e) {
+    final v = List<double>.filled(n, 0);
+    for (final x in inc) {
+      if (!x.at.isBefore(s) && x.at.isBefore(e)) {
+        final i = idx(x.at);
+        if (i >= 0 && i < n) v[i] += x.amount;
+      }
+    }
+    return v;
+  }
+}
+
+Future<List<_Inc>> loadIncomeRange(String cid, DateTime s, DateTime e, {List<dynamic>? paysOut}) async {
+  final a = s.toUtc().toIso8601String(), b = e.toUtc().toIso8601String();
+  final vis = List<dynamic>.from(await sb.from('visits').select('visit_date, appointment_id, fee, paid, paid_amount').eq('clinic_id', cid).gte('visit_date', a).lt('visit_date', b));
+  final pays = List<dynamic>.from(await sb.from('payments').select('created_at, amount, method, voided, appointment_id').eq('clinic_id', cid).gte('created_at', a).lt('created_at', b));
+  final chg = List<dynamic>.from(await sb.from('patient_charges').select('created_at, amount, paid_amount').eq('clinic_id', cid).gte('created_at', a).lt('created_at', b));
+  paysOut?.addAll(pays);
+  return collectIncome(vis, pays, chg);
+}
+
+Future<List<dynamic>> loadExpensesRange(String cid, DateTime s, DateTime e) async => List<dynamic>.from(await sb.from('clinic_expenses').select().eq('clinic_id', cid).gte('spent_on', isoDate(s)).lt('spent_on', isoDate(e)).order('spent_on', ascending: false));
+
+Future<List<dynamic>> loadPurchasesRange(String cid, DateTime s, DateTime e) async {
+  try {
+    return List<dynamic>.from(await sb.from('purchases').select('amount, bought_on').eq('clinic_id', cid).gte('bought_on', isoDate(s)).lt('bought_on', isoDate(e)));
+  } catch (_) {
+    return [];
+  }
+}
+
+class _CmpPainter extends CustomPainter {
+  final List<double> cur, prev;
+  final int cut;
+  _CmpPainter(this.cur, this.prev, this.cut);
+  Path smooth(List<Offset> pts) {
+    final p = Path()..moveTo(pts[0].dx, pts[0].dy);
+    for (int i = 1; i < pts.length; i++) {
+      final cx = (pts[i - 1].dx + pts[i].dx) / 2;
+      p.cubicTo(cx, pts[i - 1].dy, cx, pts[i].dy, pts[i].dx, pts[i].dy);
+    }
+    return p;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = cur.length;
+    double mx = 0;
+    for (int i = 0; i < n; i++) {
+      if (prev[i] > mx) mx = prev[i];
+      if (i <= cut && cur[i] > mx) mx = cur[i];
+    }
+    final top = mx <= 0 ? 1.0 : mx * 1.12;
+    Offset pt(int i, double v) => Offset(n == 1 ? size.width / 2 : size.width * i / (n - 1), size.height - (v / top) * (size.height - 8) - 4);
+    canvas.drawPath(smooth([for (int i = 0; i < n; i++) pt(i, prev[i])]), Paint()..style = PaintingStyle.stroke..strokeWidth = 2.5..strokeCap = StrokeCap.round..color = const Color(0xFFC3C8DD));
+    final c = [for (int i = 0; i <= cut && i < n; i++) pt(i, cur[i])];
+    if (c.length < 2) {
+      if (c.isNotEmpty) canvas.drawCircle(c[0], 4.5, Paint()..color = kPrimary);
+      return;
+    }
+    final line = smooth(c);
+    final area = Path.from(line)..lineTo(c.last.dx, size.height)..lineTo(c.first.dx, size.height)..close();
+    canvas.drawPath(area, Paint()..shader = const LinearGradient(colors: [Color(0x446C5CE7), Color(0x006C5CE7)], begin: Alignment.topCenter, end: Alignment.bottomCenter).createShader(Offset.zero & size));
+    canvas.drawPath(line, Paint()..style = PaintingStyle.stroke..strokeWidth = 3..strokeCap = StrokeCap.round..color = const Color(0xFF8B7CF6));
+    canvas.drawCircle(c.last, 5, Paint()..color = kPrimary);
+    canvas.drawCircle(c.last, 2.2, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(covariant _CmpPainter o) => true;
+}
+
+// "This period vs the one before" with the running total of each, plus the up/down amount.
+class CmpChart extends StatelessWidget {
+  final List<double> cur, prev;
+  final AccPeriod p;
+  final String what;
+  const CmpChart({super.key, required this.cur, required this.prev, required this.p, required this.what});
+  List<double> cum(List<double> v) {
+    double s = 0;
+    return [for (final x in v) s += x];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cc = cum(cur), pc = cum(prev);
+    final cut = p.isCurrent ? p.nowIdx.clamp(0, cc.length - 1) : cc.length - 1;
+    final curT = cc[cut];
+    final prevT = p.isCurrent ? pc[cut] : pc.last;
+    final diff = curT - prevT;
+    final pct = prevT > 0 ? (diff / prevT * 100).round() : null;
+    final up = diff >= 0;
+    final col = diff == 0 ? kMuted : (up ? const Color(0xFF16A34A) : const Color(0xFFDC2626));
+    final lab = p.labels;
+    return Panel(
+      padding: const EdgeInsets.all(18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(diff == 0 ? Icons.remove_rounded : (up ? Icons.trending_up_rounded : Icons.trending_down_rounded), color: col),
+          const SizedBox(width: 8),
+          Expanded(
+            child: mat.Text(
+              diff == 0 ? L('نفس $what ${p.prevName}', 'Same $what as ${p.prevName}') : (up ? L('$what أعلى بـ ${money(diff)}', '$what up by ${money(diff)}') : L('$what أقل بـ ${money(-diff)}', '$what down by ${money(-diff)}')) + (pct == null ? '' : '  (${pct >= 0 ? '+' : ''}$pct%)'),
+              style: TextStyle(color: col, fontWeight: FontWeight.w900, fontSize: 15),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 4),
+        mat.Text('${p.curName}: ${money(curT)}   •   ${p.prevName}${p.isCurrent ? L(' (لحد نفس الوقت)', ' (same point)') : ''}: ${money(prevT)}', style: const TextStyle(color: kMuted, fontSize: 12.5)),
+        const SizedBox(height: 12),
+        SizedBox(height: 130, width: double.infinity, child: Directionality(textDirection: TextDirection.ltr, child: CustomPaint(painter: _CmpPainter(cc, pc, cut)))),
+        const SizedBox(height: 6),
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [for (final i in {0, lab.length ~/ 2, lab.length - 1}) mat.Text(lab[i], style: const TextStyle(color: kMuted, fontSize: 11))]),
+        ),
+        const SizedBox(height: 8),
+        Row(children: [
+          Container(width: 14, height: 4, decoration: BoxDecoration(color: const Color(0xFF8B7CF6), borderRadius: BorderRadius.circular(2))),
+          const SizedBox(width: 6),
+          mat.Text(p.curName, style: const TextStyle(color: kMuted, fontSize: 12)),
+          const SizedBox(width: 16),
+          Container(width: 14, height: 4, decoration: BoxDecoration(color: const Color(0xFFC3C8DD), borderRadius: BorderRadius.circular(2))),
+          const SizedBox(width: 6),
+          mat.Text(p.prevName, style: const TextStyle(color: kMuted, fontSize: 12)),
+        ]),
+      ]),
+    );
+  }
+}
+
+class AccIncomePage extends StatefulWidget {
+  final String clinicId;
+  final String mode;
+  final DateTime month;
+  const AccIncomePage({super.key, required this.clinicId, required this.mode, required this.month});
+  @override
+  State<AccIncomePage> createState() => _AccIncomePageState();
+}
+
+class _AccIncomePageState extends State<AccIncomePage> {
+  late Future<Map<String, dynamic>> f;
+  late AccPeriod p;
+  @override
+  void initState() {
+    super.initState();
+    p = AccPeriod(widget.mode, widget.month);
+    f = load();
+  }
+
+  Future<Map<String, dynamic>> load() async {
+    final inc = await loadIncomeRange(widget.clinicId, p.pstart, p.end);
+    final a = p.start.toUtc().toIso8601String(), b = p.end.toUtc().toIso8601String();
+    final vis = List<dynamic>.from(await sb.from('visits').select('appointment_id, fee, paid, paid_amount, patient_id, patients(full_name)').eq('clinic_id', widget.clinicId).gte('visit_date', a).lt('visit_date', b));
+    final pays = List<dynamic>.from(await sb.from('payments').select('appointment_id, voided').eq('clinic_id', widget.clinicId).gte('created_at', a).lt('created_at', b));
+    final chg = List<dynamic>.from(await sb.from('patient_charges').select('title, amount, paid_amount, patient_id, patients(full_name)').eq('clinic_id', widget.clinicId).gte('created_at', a).lt('created_at', b));
+    return {'inc': inc, 'vis': vis, 'pays': pays, 'chg': chg};
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: pageBar(context, L('الإيرادات', 'Revenue')),
+        body: FutureBuilder<Map<String, dynamic>>(
+          future: f,
+          builder: (c, s) {
+            if (s.hasError) return Empty(Icons.error_outline, s.error.toString());
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            final inc = s.data!['inc'] as List<_Inc>;
+            final cur = p.buckets(inc, p.start, p.end);
+            final prev = p.buckets(inc, p.pstart, p.start);
+            final total = cur.fold<double>(0, (a, b) => a + b);
+            final fromVisits = inc.where((x) => x.kind == 'v' && !x.at.isBefore(p.start) && x.at.isBefore(p.end)).fold<double>(0, (a, x) => a + x.amount);
+            final fromChg = inc.where((x) => x.kind == 'c' && !x.at.isBefore(p.start) && x.at.isBefore(p.end)).fold<double>(0, (a, x) => a + x.amount);
+            final payAppts = {for (final x in s.data!['pays'] as List) if (x['voided'] != true && x['appointment_id'] != null) txt(x['appointment_id'])};
+            final unpaid = <Map<String, dynamic>>[];
+            for (final v in s.data!['vis'] as List) {
+              if (payAppts.contains(txt(v['appointment_id']))) continue;
+              final ow = vOwed(v);
+              if (ow > 0) unpaid.add({'name': v['patients'] is Map ? txt(v['patients']['full_name']) : '', 'what': L('كشف', 'Visit'), 'owed': ow, 'pid': v['patient_id']});
+            }
+            for (final x in s.data!['chg'] as List) {
+              final ow = amt(x['amount']) - amt(x['paid_amount']);
+              if (ow > 0.001) unpaid.add({'name': x['patients'] is Map ? txt(x['patients']['full_name']) : '', 'what': txt(x['title']), 'owed': ow, 'pid': x['patient_id']});
+            }
+            final unpaidTotal = unpaid.fold<double>(0, (a, x) => a + amt(x['owed']));
+            return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+              mat.Text(pLabelOf(p), style: const TextStyle(color: kMuted)),
+              mat.Text(money(total), style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: kInk)),
+              const SizedBox(height: 10),
+              CmpChart(cur: cur, prev: prev, p: p, what: L('الإيراد', 'Revenue')),
+              const SizedBox(height: 12),
+              Panel(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  mat.Text(p.mode == 'day' ? L('الإيراد بالساعة', 'By hour') : p.mode == 'year' ? L('الإيراد بالشهور', 'By month') : L('الإيراد بالأيام', 'By day'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+                  const SizedBox(height: 10),
+                  TapBars(key: ValueKey(p.mode + total.toString()), values: cur, labels: p.labels),
+                ]),
+              ),
+              const SizedBox(height: 12),
+              Panel(
+                child: Row(children: [
+                  SizedBox(width: 90, height: 90, child: CustomPaint(painter: _DonutPainter([fromVisits, fromChg], const [Color(0xFF8B7CF6), Color(0xFF93C5FD)]))),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(children: [
+                      for (final e in [[L('كشوفات', 'Visits'), fromVisits, const Color(0xFF8B7CF6)], [L('عمليات ورسوم', 'Procedures'), fromChg, const Color(0xFF93C5FD)]])
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(children: [
+                            Container(width: 9, height: 9, decoration: BoxDecoration(color: e[2] as Color, shape: BoxShape.circle)),
+                            const SizedBox(width: 8),
+                            Expanded(child: mat.Text(e[0] as String, style: const TextStyle(color: kMuted, fontSize: 13))),
+                            mat.Text(money(e[1]), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                          ]),
+                        ),
+                    ]),
+                  ),
+                ]),
+              ),
+              SectionTitle(L('لم يُحصّل: ${money(unpaidTotal)}', 'Not collected: ${money(unpaidTotal)}')),
+              if (unpaid.isEmpty) Empty(Icons.check_circle_outline_rounded, L('كله اتحصّل ✓', 'Everything collected ✓')),
+              for (final x in unpaid)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Panel(
+                    onTap: x['pid'] == null ? null : () => openPatient(context, widget.clinicId, x['pid']),
+                    child: Row(children: [
+                      Avatar(txt(x['name'])),
+                      const SizedBox(width: 10),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [mat.Text(txt(x['name']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)), mat.Text(txt(x['what']), style: const TextStyle(color: kMuted, fontSize: 12.5))])),
+                      mat.Text(money(x['owed']), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFDC2626))),
+                    ]),
+                  ),
+                ),
+            ]);
+          },
+        ),
+      );
+}
+
+String pLabelOf(AccPeriod p) => p.mode == 'day' ? DateFormat('EEEE d MMMM yyyy', loc).format(p.a) : p.mode == 'year' ? DateFormat('yyyy', loc).format(p.a) : DateFormat('MMMM yyyy', loc).format(p.a);
+
+class AccExpensesPage extends StatefulWidget {
+  final String clinicId;
+  final String mode;
+  final DateTime month;
+  const AccExpensesPage({super.key, required this.clinicId, required this.mode, required this.month});
+  @override
+  State<AccExpensesPage> createState() => _AccExpensesPageState();
+}
+
+class _AccExpensesPageState extends State<AccExpensesPage> {
+  late Future<List<dynamic>> f;
+  late AccPeriod p;
+  @override
+  void initState() {
+    super.initState();
+    p = AccPeriod(widget.mode, widget.month);
+    f = loadExpensesRange(widget.clinicId, p.pstart, p.end);
+  }
+
+  void reload() => setState(() => f = loadExpensesRange(widget.clinicId, p.pstart, p.end));
+
+  Future<void> add() async {
+    final title = TextEditingController();
+    final amount = TextEditingController();
+    final note = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('مصروف جديد', 'New expense')),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: title, decoration: deco(L('البيان (مثلاً: إيجار، مستهلكات)', 'What (rent, supplies)'), Icons.receipt_long_outlined)),
+          const SizedBox(height: 10),
+          TextField(controller: amount, keyboardType: TextInputType.number, decoration: deco(L('المبلغ', 'Amount'), Icons.payments_outlined)),
+          const SizedBox(height: 10),
+          TextField(controller: note, decoration: deco(L('ملاحظة (اختياري)', 'Note (optional)'), Icons.notes_rounded)),
+        ]),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('حفظ', 'Save')))],
+      ),
+    );
+    if (ok != true) return;
+    final a = double.tryParse(amount.text.trim().replaceAll(',', '.')) ?? 0;
+    if (title.text.trim().isEmpty || a <= 0) {
+      if (mounted) toast(context, L('اكتب البيان والمبلغ صح', 'Enter a title and a valid amount'));
+      return;
+    }
+    try {
+      await sb.from('clinic_expenses').insert({'clinic_id': widget.clinicId, 'title': title.text.trim(), 'amount': a, 'note': note.text.trim().isEmpty ? null : note.text.trim()});
+    } catch (e) {
+      if (mounted) toast(context, L('حصل خطأ: ', 'Error: ') + e.toString());
+    }
+    reload();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: pageBar(context, L('المصاريف', 'Expenses')),
+        body: FutureBuilder<List<dynamic>>(
+          future: f,
+          builder: (c, s) {
+            if (s.hasError) return Empty(Icons.error_outline, s.error.toString());
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            final all = s.data!;
+            final inc = [for (final x in all) _Inc(DateTime.tryParse(txt(x['spent_on'])) ?? DateTime.now(), amt(x['amount']))];
+            // expenses are dated by day: in day mode the chart shows the last 7 days instead of hours
+            final cur = p.buckets(inc, p.start, p.end);
+            final prev = p.buckets(inc, p.pstart, p.start);
+            final list = all.where((x) {
+              final d = DateTime.tryParse(txt(x['spent_on']));
+              return d != null && !d.isBefore(p.start) && d.isBefore(p.end);
+            }).toList();
+            final total = list.fold<double>(0, (a, x) => a + amt(x['amount']));
+            final dayMode = p.mode == 'day';
+            final week = List<double>.filled(7, 0);
+            if (dayMode) {
+              for (final x in inc) {
+                final i = DateTime(x.at.year, x.at.month, x.at.day).difference(DateTime(p.a.year, p.a.month, p.a.day - 6)).inDays;
+                if (i >= 0 && i < 7) week[i] += x.amount;
+              }
+            }
+            return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+              mat.Text(pLabelOf(p), style: const TextStyle(color: kMuted)),
+              mat.Text(money(total), style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: Color(0xFFB45309))),
+              const SizedBox(height: 10),
+              if (!dayMode) CmpChart(cur: cur, prev: prev, p: p, what: L('المصاريف', 'Expenses')),
+              if (dayMode)
+                Panel(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    mat.Text(L('مصاريف آخر 7 أيام', 'Expenses, last 7 days'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+                    const SizedBox(height: 10),
+                    TapBars(values: week, labels: [for (int i = 0; i < 7; i++) DateFormat('d/M', loc).format(DateTime(p.a.year, p.a.month, p.a.day - 6 + i))]),
+                  ]),
+                ),
+              SectionTitle(L('البنود', 'Items')),
+              if (list.isEmpty) Empty(Icons.receipt_long_outlined, L('مفيش مصاريف في الفترة دي', 'No expenses in this period')),
+              for (final x in list)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Panel(
+                    child: Row(children: [
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          mat.Text(txt(x['title']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                          mat.Text(fmtDay(x['spent_on']) + (txt(x['note']).isEmpty ? '' : '  •  ' + txt(x['note'])), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                        ]),
+                      ),
+                      mat.Text(money(x['amount']), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFB45309))),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
+                        onPressed: () async {
+                          await sb.from('clinic_expenses').delete().eq('id', x['id']);
+                          reload();
+                        },
+                      ),
+                    ]),
+                  ),
+                ),
+              OutlinedButton.icon(style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)), onPressed: add, icon: const Icon(Icons.add_rounded), label: mat.Text(L('إضافة مصروف', 'Add expense'))),
+            ]);
+          },
         ),
       );
 }
