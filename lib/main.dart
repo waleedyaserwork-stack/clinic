@@ -4560,6 +4560,7 @@ class _DoctorTodayState extends State<DoctorToday> {
                   tile(L('تحصيل النهاردة', 'Collected today'), money(s.data!['collected']), Icons.account_balance_wallet_rounded, const Color(0xFF16A34A),
                       () => go(TodayApptsPage(clinic: widget.clinic, title: 'تم الكشف', status: 'completed'))),
                 ),
+                InstallmentsCard(clinicId: clinicId),
                 if (wide)
                   IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(flex: 3, child: rev), const SizedBox(width: 12), Expanded(flex: 2, child: svc)]))
                 else ...[rev, const SizedBox(height: 12), svc],
@@ -7475,6 +7476,7 @@ class _OrthoPageState extends State<OrthoPage> {
     final total = TextEditingController();
     final down = TextEditingController();
     final monthly = TextEditingController();
+    final count = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -7498,6 +7500,8 @@ class _OrthoPageState extends State<OrthoPage> {
               TextField(controller: down, keyboardType: TextInputType.number, decoration: deco(L('المقدم (اختياري)', 'Down payment (optional)'), Icons.savings_outlined)),
               const SizedBox(height: 10),
               TextField(controller: monthly, keyboardType: TextInputType.number, decoration: deco(L('القسط الشهري (اختياري)', 'Monthly installment (optional)'), Icons.event_repeat_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: count, keyboardType: TextInputType.number, decoration: deco(L('أو عدد الأقساط (بيحسب القسط لوحده)', 'Or number of installments (auto)'), Icons.calculate_outlined)),
             ]),
           ),
           actions: [
@@ -7526,7 +7530,8 @@ class _OrthoPageState extends State<OrthoPage> {
         'months': int.tryParse(months.text.trim()) ?? 18,
         'goal': goal.text.trim().isEmpty ? null : goal.text.trim(),
         'charge_id': chargeId,
-        'monthly_amount': (double.tryParse(monthly.text.trim().replaceAll(',', '.')) ?? 0) > 0 ? double.tryParse(monthly.text.trim().replaceAll(',', '.')) : null,
+        'down_amount': d,
+        'monthly_amount': (double.tryParse(monthly.text.trim().replaceAll(',', '.')) ?? 0) > 0 ? double.tryParse(monthly.text.trim().replaceAll(',', '.')) : ((int.tryParse(count.text.trim()) ?? 0) > 0 && t > d ? ((t - d) / int.parse(count.text.trim())).ceilToDouble() : null),
       });
     } catch (e) {
       if (mounted) toast(context, L('مقدرتش أحفظ. شغّل ملف SQL بتاع النسخة دي.', 'Could not save. Run this version\'s SQL file.'));
@@ -7730,6 +7735,39 @@ class _OrthoPageState extends State<OrthoPage> {
                   ],
                 ]),
               ),
+              Builder(builder: (_) {
+                final plan = buildInstPlan(c, ch, vs.fold<double>(0, (a, e) => a + amt(e['paid'])));
+                if (plan == null) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Panel(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      mat.Text(L('جدول الأقساط', 'Installment schedule'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: kInk)),
+                      const SizedBox(height: 4),
+                      mat.Text(plan.behind > 0 ? L('متأخر: ${money(plan.behind)}', 'Behind: ${money(plan.behind)}') : L('منتظم في الدفع ✓', 'Up to date ✓'), style: TextStyle(color: plan.behind > 0 ? kCoral : const Color(0xFF16A34A), fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 8),
+                      Wrap(spacing: 8, runSpacing: 8, children: [
+                        for (int k = 1; k <= plan.n; k++)
+                          Builder(builder: (_) {
+                            final paidK = k <= plan.covered;
+                            final overdue = !paidK && !plan.due(k).isAfter(DateTime.now());
+                            final col = paidK ? const Color(0xFF16A34A) : (overdue ? kCoral : kMuted);
+                            return Container(
+                              width: 78,
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              decoration: BoxDecoration(color: col.withAlpha(24), borderRadius: BorderRadius.circular(10), border: Border.all(color: col.withAlpha(90))),
+                              child: Column(children: [
+                                mat.Text(paidK ? '✓' : (overdue ? '!' : '•'), style: TextStyle(color: col, fontWeight: FontWeight.w900)),
+                                mat.Text(DateFormat('d MMM', loc).format(plan.due(k)), style: TextStyle(color: col, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                mat.Text(money(plan.monthly), style: const TextStyle(color: kMuted, fontSize: 10.5)),
+                              ]),
+                            );
+                          }),
+                      ]),
+                    ]),
+                  ),
+                );
+              }),
               const SizedBox(height: 16),
               mat.Text(L('الزيارات', 'Visits'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: kInk)),
               const SizedBox(height: 8),
@@ -8225,4 +8263,179 @@ Future<bool> deleteVisitDialog(BuildContext context, Map v) async {
     if (context.mounted) toast(context, L('مقدرتش أحذف الزيارة. شغّل ملف SQL بتاع النسخة دي.', 'Could not delete. Run this version\'s SQL file.'));
     return false;
   }
+}
+
+// =================== v36: installment schedule + monthly alert ===================
+class InstPlan {
+  final double total, paid, down, monthly;
+  final DateTime start;
+  final int n;
+  InstPlan(this.total, this.paid, this.down, this.monthly, this.start, this.n);
+  DateTime due(int k) => DateTime(start.year, start.month + k, start.day > 28 ? 28 : start.day);
+  int get dueCount {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    int c = 0;
+    for (int k = 1; k <= n; k++) {
+      if (!due(k).isAfter(today)) c++;
+    }
+    return c;
+  }
+  double get expected {
+    final e = down + monthly * dueCount;
+    return e > total ? total : e;
+  }
+  double get behind => (expected - paid) > 0.5 ? expected - paid : 0;
+  int get behindCount => monthly <= 0 ? 0 : (behind / monthly).ceil();
+  double get left => total - paid > 0 ? total - paid : 0;
+  // How many installments are fully covered by what was paid beyond the down payment.
+  int get covered => monthly <= 0 ? 0 : ((paid - down) / monthly + 0.0001).floor().clamp(0, n);
+  DateTime? get nextDue {
+    for (int k = covered + 1; k <= n; k++) {
+      return due(k);
+    }
+    return null;
+  }
+  int get overdueDays {
+    if (behind <= 0) return 0;
+    final k = covered + 1;
+    final d = due(k <= n ? k : n);
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day).difference(d).inDays;
+  }
+}
+
+InstPlan? buildInstPlan(Map c, Map? ch, double visitsPaid) {
+  if (ch == null) return null;
+  final m = amt(c['monthly_amount']);
+  if (m <= 0) return null;
+  final total = amt(ch['amount']);
+  final paid = amt(ch['paid_amount']);
+  var down = c['down_amount'] != null ? amt(c['down_amount']) : (paid - visitsPaid);
+  if (down < 0) down = 0;
+  if (down > total) down = total;
+  final n = ((total - down) / m).ceil();
+  final start = DateTime.tryParse(txt(c['start_date'])) ?? DateTime.now();
+  return InstPlan(total, paid, down, m, start, n < 1 ? 1 : n);
+}
+
+class InstallmentsCard extends StatefulWidget {
+  final String clinicId;
+  const InstallmentsCard({super.key, required this.clinicId});
+  @override
+  State<InstallmentsCard> createState() => _InstallmentsCardState();
+}
+
+class _InstallmentsCardState extends State<InstallmentsCard> {
+  late Future<List<Map<String, dynamic>>> f;
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<List<Map<String, dynamic>>> load() async {
+    final out = <Map<String, dynamic>>[];
+    try {
+      final cs = List<dynamic>.from(await sb.from('ortho_cases').select('*, patients(*)').eq('clinic_id', widget.clinicId).neq('status', 'done'));
+      for (final c in cs) {
+        if (amt(c['monthly_amount']) <= 0 || c['charge_id'] == null) continue;
+        final ch = await sb.from('patient_charges').select().eq('id', c['charge_id']).maybeSingle();
+        if (ch == null) continue;
+        double vp = 0;
+        if (c['down_amount'] == null) {
+          final vs = List<dynamic>.from(await sb.from('ortho_visits').select('paid').eq('case_id', c['id']));
+          vp = vs.fold<double>(0, (a, e) => a + amt(e['paid']));
+        }
+        final plan = buildInstPlan(c as Map, ch as Map, vp);
+        if (plan == null || plan.left <= 0) continue;
+        out.add({'case': c, 'charge': ch, 'plan': plan});
+      }
+    } catch (_) {}
+    out.sort((a, b) => (b['plan'] as InstPlan).behind.compareTo((a['plan'] as InstPlan).behind));
+    return out;
+  }
+
+  Future<void> receive(Map<String, dynamic> e) async {
+    final plan = e['plan'] as InstPlan;
+    final c = e['case'] as Map;
+    final ch = e['charge'] as Map;
+    final a = plan.monthly > plan.left ? plan.left : plan.monthly;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('تأكيد استلام قسط', 'Confirm installment received')),
+        content: mat.Text(L('${txt(c['patients']['full_name'])} حوّل ${money(a)}؟', 'Did ${txt(c['patients']['full_name'])} pay ${money(a)}?')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لأ', 'No'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('أيوه، استلمت', 'Yes, received'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await sb.from('patient_charges').update({'paid_amount': amt(ch['paid_amount']) + a}).eq('id', ch['id']);
+      await sb.from('ortho_visits').insert({'case_id': c['id'], 'clinic_id': widget.clinicId, 'patient_id': c['patient_id'], 'visit_date': _ymd(DateTime.now()), 'step': L('تحصيل قسط', 'Installment'), 'paid': a});
+    } catch (_) {
+      if (mounted) toast(context, L('حصل خطأ، جرّب تاني.', 'Something went wrong, try again.'));
+    }
+    if (mounted) setState(() => f = load());
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<Map<String, dynamic>>>(
+        future: f,
+        builder: (c, s) {
+          final list = s.data ?? [];
+          if (list.isEmpty) return const SizedBox.shrink();
+          final late = list.where((e) => (e['plan'] as InstPlan).behind > 0).toList();
+          final ok = list.length - late.length;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Panel(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(color: (late.isEmpty ? const Color(0xFF16A34A) : kCoral).withAlpha(30), borderRadius: BorderRadius.circular(12)),
+                    child: Icon(Icons.event_repeat_rounded, color: late.isEmpty ? const Color(0xFF16A34A) : kCoral, size: 20),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: mat.Text(L('أقساط التقويم', 'Ortho installments'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+                  if (late.isNotEmpty) mat.Text(L('${late.length} مستحق', '${late.length} due'), style: const TextStyle(color: kCoral, fontWeight: FontWeight.w800)),
+                ]),
+                const SizedBox(height: 8),
+                if (late.isEmpty) mat.Text(L('كل المرضى دافعين أقساطهم ✓', 'Everyone is up to date ✓'), style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w700)),
+                for (final e in late)
+                  Builder(builder: (_) {
+                    final p = e['plan'] as InstPlan;
+                    final pt = (e['case'] as Map)['patients'];
+                    final name = pt is Map ? txt(pt['full_name']) : '';
+                    final days = p.overdueDays;
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(children: [
+                        Expanded(
+                          child: InkWell(
+                            onTap: pt is Map ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: pt))).then((_) => setState(() => f = load())) : null,
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              mat.Text(name, style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                              mat.Text(
+                                  L('لسه ماحولش ${money(p.behind)}', 'Not paid yet: ${money(p.behind)}') + (days > 0 ? L('  •  من $days يوم', '  •  $days days ago') : L('  •  مستحق النهاردة', '  •  due today')),
+                                  style: const TextStyle(color: kCoral, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                            ]),
+                          ),
+                        ),
+                        FilledButton(onPressed: () => receive(e), style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: mat.Text(L('حوّل ✓', 'Paid ✓'))),
+                      ]),
+                    );
+                  }),
+                if (late.isNotEmpty && ok > 0)
+                  Padding(padding: const EdgeInsets.only(top: 10), child: mat.Text(L('$ok مريض تانيين منتظمين ✓', '$ok others are up to date ✓'), style: const TextStyle(color: kMuted, fontSize: 12.5))),
+              ]),
+            ),
+          );
+        },
+      );
 }
