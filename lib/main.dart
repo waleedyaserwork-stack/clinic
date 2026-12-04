@@ -13,10 +13,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 const supabaseUrl = 'https://jlskqdygbzigqomwctwl.supabase.co';
 const supabaseAnonKey = 'sb_publishable_Uop1Pwr-pUIrbIzDQEDI1g_fkgPvoVQ';
 
-const kPrimary = Color(0xFF1E40AF);
-const kPrimaryDark = Color(0xFF172A73);
+const kPrimary = Color(0xFF6C5CE7);
+const kPrimaryDark = Color(0xFF4B3FC4);
 const kCoral = Color(0xFFFF6B57);
-const kBg = Color(0xFFF2F5FB);
+const kBg = Color(0xFFF6F7FA);
 const kInk = Color(0xFF0F172A);
 const kMuted = Color(0xFF64748B);
 const kLine = Color(0xFFE2E8F0);
@@ -24,8 +24,28 @@ const kAmber = Color(0xFFB45309);
 
 final sb = Supabase.instance.client;
 
+@JS('eval')
+external JSAny? _jsEvalViewport(String code);
+
+// Phones must lay the page out at their real width, not the 980px desktop width.
+bool gPhoneScreen = false;
+@JS('eval')
+external JSNumber? _jsEvalNum(String code);
+
+void ensureMobileViewport() {
+  try {
+    final n = _jsEvalNum('Math.min(screen.width, screen.height)');
+    final v = n?.toDartDouble ?? 9999;
+    gPhoneScreen = v > 0 && v < 700;
+  } catch (_) {}
+  try {
+    _jsEvalViewport("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}m.content='width=device-width, initial-scale=1.0';})()");
+  } catch (_) {}
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  ensureMobileViewport();
   // If any screen crashes, show the error text instead of a blank page.
   ErrorWidget.builder = (details) => Material(
         color: Colors.white,
@@ -265,7 +285,7 @@ class LangToggle extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(22),
-          boxShadow: const [BoxShadow(color: Color(0x1A1E40AF), blurRadius: 12, offset: Offset(0, 4))],
+          boxShadow: const [BoxShadow(color: Color(0x1A6C5CE7), blurRadius: 12, offset: Offset(0, 4))],
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [seg('ar', 'ع'), seg('en', 'EN')]),
       );
@@ -284,7 +304,7 @@ class RoundBtn extends StatelessWidget {
           child: Container(
             width: 44,
             height: 44,
-            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Color(0x1A1E40AF), blurRadius: 12, offset: Offset(0, 4))]),
+            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Color(0x1A6C5CE7), blurRadius: 12, offset: Offset(0, 4))]),
             child: Icon(icon, color: kInk, size: 22),
           ),
         ),
@@ -358,7 +378,7 @@ class NotchNav extends StatelessWidget {
                   shape: BoxShape.circle,
                   gradient: const LinearGradient(colors: [Color(0xFF2F5BD8), kPrimary], begin: Alignment.topRight, end: Alignment.bottomLeft),
                   border: Border.all(color: Colors.white, width: 5),
-                  boxShadow: const [BoxShadow(color: Color(0x661E40AF), blurRadius: 18, offset: Offset(0, 8))],
+                  boxShadow: const [BoxShadow(color: Color(0x666C5CE7), blurRadius: 18, offset: Offset(0, 8))],
                 ),
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 250),
@@ -405,7 +425,7 @@ class _NotchPainter extends CustomPainter {
       ..cubicTo(x + 38, 44, x + 32, -4, x + 54, -4)
       ..close();
     final p = Path.combine(PathOperation.difference, bar, notch);
-    canvas.drawShadow(p, const Color(0x661E40AF), 14, false);
+    canvas.drawShadow(p, const Color(0x666C5CE7), 14, false);
     canvas.drawPath(p, Paint()..color = Colors.white);
   }
 
@@ -568,7 +588,7 @@ class ClinicApp extends StatelessWidget {
         builder: (context, child) {
           final mq = MediaQuery.of(context);
           final inner = Container(
-            decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFFF7FAFF), Color(0xFFE9F0FD), Color(0xFFF4F7FD)], begin: Alignment.topCenter, end: Alignment.bottomCenter)),
+            decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFFF8F9FC), Color(0xFFF3F4F9), Color(0xFFF6F7FA)], begin: Alignment.topCenter, end: Alignment.bottomCenter)),
             child: KeyedSubtree(key: ValueKey(lang), child: child ?? const SizedBox.shrink()),
           );
           // Full window on every screen size (computer included).
@@ -619,7 +639,7 @@ class Panel extends StatelessWidget {
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(22);
     return Container(
-      decoration: BoxDecoration(borderRadius: r, boxShadow: const [BoxShadow(color: Color(0x141E40AF), blurRadius: 16, offset: Offset(0, 6))]),
+      decoration: BoxDecoration(borderRadius: r, boxShadow: const [BoxShadow(color: Color(0x146C5CE7), blurRadius: 16, offset: Offset(0, 6))]),
       child: Material(
         color: color ?? Colors.white,
         shape: RoundedRectangleBorder(borderRadius: r),
@@ -1028,7 +1048,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                     decoration: const BoxDecoration(
                       shape: BoxShape.circle,
                       color: Colors.white,
-                      boxShadow: [BoxShadow(color: Color(0x261E40AF), blurRadius: 30, offset: Offset(0, 12))],
+                      boxShadow: [BoxShadow(color: Color(0x266C5CE7), blurRadius: 30, offset: Offset(0, 12))],
                     ),
                   ),
                   Opacity(
@@ -1069,7 +1089,7 @@ class _RingPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeWidth = 6
       ..shader = const SweepGradient(
-        colors: [Color(0xFF1E40AF), Color(0xFF2DD4BF), Color(0xFF1E40AF)],
+        colors: [Color(0xFF6C5CE7), Color(0xFF2DD4BF), Color(0xFF6C5CE7)],
         transform: GradientRotation(-1.5707963),
       ).createShader(rect);
     if (t >= 0.999) {
@@ -1951,7 +1971,7 @@ class _AccountsPageState extends State<AccountsPage> {
                 ]),
                 Container(
                   padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(26), gradient: const LinearGradient(colors: [kPrimary, kPrimaryDark], begin: Alignment.topRight, end: Alignment.bottomLeft), boxShadow: const [BoxShadow(color: Color(0x331E40AF), blurRadius: 18, offset: Offset(0, 8))]),
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(26), gradient: const LinearGradient(colors: [kPrimary, kPrimaryDark], begin: Alignment.topRight, end: Alignment.bottomLeft), boxShadow: const [BoxShadow(color: Color(0x336C5CE7), blurRadius: 18, offset: Offset(0, 8))]),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     mat.Text(L('إجمالي اللي دخل العيادة', 'Total received by the clinic'), style: const TextStyle(color: Color(0xCCFFFFFF))),
                     mat.Text(money(income), style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800)),
@@ -3010,7 +3030,7 @@ class _TeethPageState extends State<TeethPage> {
 
   Widget quadrant(int q, Set<String> planned, double bw, {bool kids = false}) {
     const names = {1: ['فوق يمين', 'Upper right'], 2: ['فوق شمال', 'Upper left'], 3: ['تحت شمال', 'Lower left'], 4: ['تحت يمين', 'Lower right']};
-    const colors = {1: Color(0xFF1E40AF), 2: Color(0xFF0F766E), 3: Color(0xFFB45309), 4: Color(0xFF7C3AED)};
+    const colors = {1: Color(0xFF6C5CE7), 2: Color(0xFF0F766E), 3: Color(0xFFB45309), 4: Color(0xFF7C3AED)};
     final teeth = kids
         ? (q == 1 ? ['55', '54', '53', '52', '51'] : q == 2 ? ['61', '62', '63', '64', '65'] : q == 3 ? ['71', '72', '73', '74', '75'] : ['85', '84', '83', '82', '81'])
         : (q == 1 ? ['18', '17', '16', '15', '14', '13', '12', '11'] : q == 2 ? ['21', '22', '23', '24', '25', '26', '27', '28'] : q == 3 ? ['31', '32', '33', '34', '35', '36', '37', '38'] : ['48', '47', '46', '45', '44', '43', '42', '41']);
@@ -3019,7 +3039,7 @@ class _TeethPageState extends State<TeethPage> {
     final cw = ((bw - 24) / (kids ? 6 : 8)).floorToDouble().clamp(30.0, 64.0);
     return Container(
       width: bw,
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: c.withAlpha(90), width: 2), boxShadow: const [BoxShadow(color: Color(0x141E40AF), blurRadius: 12, offset: Offset(0, 4))]),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: c.withAlpha(90), width: 2), boxShadow: const [BoxShadow(color: Color(0x146C5CE7), blurRadius: 12, offset: Offset(0, 4))]),
       child: Column(children: [
         Container(
           width: double.infinity,
@@ -3075,7 +3095,7 @@ class _TeethPageState extends State<TeethPage> {
   }
 
   Widget chartSet(Set<String> planned, double avail, bool kids) {
-    final two = avail >= 760;
+    final two = avail >= 760 && !gPhoneScreen;
     final bw = two ? (avail - 14) / 2 : avail;
     if (two) {
       return Directionality(textDirection: TextDirection.ltr, child: Column(children: [
@@ -3246,7 +3266,7 @@ class _TeethPageState extends State<TeethPage> {
                   for (final p in plans) planCard(p as Map),
                 ]);
             return LayoutBuilder(builder: (context, c) {
-              final wide = c.maxWidth >= 1100;
+              final wide = c.maxWidth >= 1100 && !gPhoneScreen;
               if (wide) {
                 final left = c.maxWidth - 32 - 400 - 16;
                 return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -3520,7 +3540,7 @@ class _DoctorShellState extends State<DoctorShell> {
   Widget build(BuildContext context) {
     final dir = Directionality.of(context);
     return LayoutBuilder(builder: (context, c) {
-      final wide = c.maxWidth >= 900;
+      final wide = c.maxWidth >= 900 && !gPhoneScreen;
       final content = KeyedSubtree(key: ValueKey(cur), child: page(cur));
       if (wide) {
         return Scaffold(
@@ -4245,6 +4265,60 @@ class DoctorToday extends StatefulWidget {
   State<DoctorToday> createState() => _DoctorTodayState();
 }
 
+class _AreaPainter extends CustomPainter {
+  final List<double> v;
+  _AreaPainter(this.v);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final mx = v.fold<double>(0, (a, b) => b > a ? b : a);
+    final top = mx <= 0 ? 1.0 : mx * 1.15;
+    final n = v.length;
+    final pts = <Offset>[
+      for (int i = 0; i < n; i++) Offset(n == 1 ? size.width / 2 : size.width * i / (n - 1), size.height - (v[i] / top) * (size.height - 6) - 3)
+    ];
+    final line = Path()..moveTo(pts[0].dx, pts[0].dy);
+    for (int i = 1; i < n; i++) {
+      final cx = (pts[i - 1].dx + pts[i].dx) / 2;
+      line.cubicTo(cx, pts[i - 1].dy, cx, pts[i].dy, pts[i].dx, pts[i].dy);
+    }
+    final area = Path.from(line)..lineTo(size.width, size.height)..lineTo(0, size.height)..close();
+    canvas.drawPath(area, Paint()..shader = const LinearGradient(colors: [Color(0x446C5CE7), Color(0x006C5CE7)], begin: Alignment.topCenter, end: Alignment.bottomCenter).createShader(Offset.zero & size));
+    canvas.drawPath(line, Paint()..style = PaintingStyle.stroke..strokeWidth = 3..strokeCap = StrokeCap.round..color = const Color(0xFF8B7CF6));
+    final dot = Paint()..color = kPrimary;
+    for (final p in pts) {
+      canvas.drawCircle(p, 3.5, dot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _AreaPainter o) => o.v != v;
+}
+
+class _DonutPainter extends CustomPainter {
+  final List<double> v;
+  final List<Color> c;
+  _DonutPainter(this.v, this.c);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final tot = v.fold<double>(0, (a, b) => a + b);
+    final rect = Rect.fromCircle(center: size.center(Offset.zero), radius: size.shortestSide / 2 - 10);
+    final p = Paint()..style = PaintingStyle.stroke..strokeWidth = 20;
+    if (tot <= 0) {
+      canvas.drawArc(rect, 0, 6.2832, false, p..color = kLine);
+      return;
+    }
+    double a0 = -1.5708;
+    for (int i = 0; i < v.length; i++) {
+      final sw = v[i] / tot * 6.2832;
+      canvas.drawArc(rect, a0, sw > 0.04 ? sw - 0.03 : sw, false, p..color = c[i % c.length]);
+      a0 += sw;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DonutPainter o) => true;
+}
+
 class _DoctorTodayState extends State<DoctorToday> {
   late Future<Map<String, dynamic>> f;
   @override
@@ -4256,13 +4330,51 @@ class _DoctorTodayState extends State<DoctorToday> {
   Future<Map<String, dynamic>> load() async {
     final n = DateTime.now();
     final appts = await loadTodayAppts();
+    final cid = widget.clinic['id'].toString();
     final pats = await sb.from('patients').select('id');
     final monthStart = DateTime(n.year, n.month, 1);
     final vis = await sb.from('visits').select('id').gte('visit_date', monthStart.toUtc().toIso8601String());
+    // last 7 days money + last 30 days services
+    final w0 = DateTime(n.year, n.month, n.day - 6).toUtc().toIso8601String();
+    final s0 = DateTime(n.year, n.month, n.day - 29).toUtc().toIso8601String();
+    List<dynamic> wv = [], wp = [], wc = [];
+    try {
+      wv = List<dynamic>.from(await sb.from('visits').select('visit_date, appointment_id, fee, paid, paid_amount').eq('clinic_id', cid).gte('visit_date', s0));
+      wp = List<dynamic>.from(await sb.from('payments').select('created_at, amount, voided, appointment_id').eq('clinic_id', cid).gte('created_at', s0));
+      wc = List<dynamic>.from(await sb.from('patient_charges').select('created_at, title, amount, paid_amount').eq('clinic_id', cid).gte('created_at', s0));
+    } catch (_) {}
+    final payAppts = {for (final p in wp) if (p['voided'] != true && p['appointment_id'] != null) txt(p['appointment_id'])};
+    final days = List<double>.filled(7, 0);
+    final start = DateTime(n.year, n.month, n.day - 6);
+    void add(dynamic ts, double a) {
+      if (ts == null) return;
+      final d = dt(ts).toLocal();
+      final idx = DateTime(d.year, d.month, d.day).difference(start).inDays;
+      if (idx >= 0 && idx < 7) days[idx] += a;
+    }
+    final svc = <String, double>{};
+    double visFees = 0;
+    for (final v in wv) {
+      if (!payAppts.contains(txt(v['appointment_id']))) add(v['visit_date'], vPaid(v));
+      visFees += amt(v['fee']);
+    }
+    for (final p in wp) {
+      if (p['voided'] != true) add(p['created_at'], amt(p['amount']));
+    }
+    for (final c in wc) {
+      add(c['created_at'], amt(c['paid_amount']));
+      final t = txt(c['title']).split(' - ').first.trim();
+      if (t.isNotEmpty) svc[t] = (svc[t] ?? 0) + amt(c['amount']);
+    }
+    if (visFees > 0) svc['كشف'] = (svc['كشف'] ?? 0) + visFees;
+    final top = svc.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
     return {
       'appts': appts,
       'patients': (pats as List).length,
       'monthVisits': (vis as List).length,
+      'days': days,
+      'collected': days.last,
+      'services': top.take(4).toList(),
     };
   }
 
@@ -4277,20 +4389,20 @@ class _DoctorTodayState extends State<DoctorToday> {
         child: Panel(
           onTap: onTap,
           padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(color: color.withAlpha(28), borderRadius: BorderRadius.circular(12)),
-                child: Icon(icon, color: color, size: 22),
-              ),
-              const Spacer(),
-              const Icon(Icons.chevron_left_rounded, color: kMuted, size: 22),
-            ]),
-            const SizedBox(height: 12),
-            FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: Text(value, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: color))),
-            const SizedBox(height: 2),
-            Text(label, style: const TextStyle(color: kMuted, fontSize: 13, fontWeight: FontWeight.w600)),
+          child: Row(children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: color.withAlpha(30), borderRadius: BorderRadius.circular(14)),
+              child: Icon(icon, color: color, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk))),
+              ]),
+            ),
           ]),
         ),
       );
@@ -4300,51 +4412,71 @@ class _DoctorTodayState extends State<DoctorToday> {
         child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [a, const SizedBox(width: 10), b])),
       );
 
-  Widget headerCard(List<dynamic> live, int waiting, int done) {
-    Map? next;
-    for (final a in live) {
-      if (a['status'] == 'booked') {
-        next = a;
-        break;
-      }
-    }
-    final clinicId = widget.clinic['id'].toString();
-    return Container(
+  Widget revenueCard(List<double> days) {
+    final total = days.fold<double>(0, (a, b) => a + b);
+    final n = DateTime.now();
+    final labels = [for (int i = 0; i < 7; i++) DateFormat('d/M', loc).format(DateTime(n.year, n.month, n.day - 6 + i))];
+    return Panel(
       padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: const LinearGradient(colors: [kPrimary, kPrimaryDark], begin: Alignment.topRight, end: Alignment.bottomLeft),
-        boxShadow: const [BoxShadow(color: Color(0x331E40AF), blurRadius: 18, offset: Offset(0, 8))],
-      ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(DateFormat('EEEE d MMMM', loc).format(DateTime.now()), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 14)),
-        const SizedBox(height: 6),
-        Text(live.isEmpty ? 'مفيش حجوزات النهاردة' : L('عندك ${live.length} حجز النهاردة', 'You have ${live.length} appointments today'), style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900)),
-        const SizedBox(height: 4),
-        Text(L('مستني $waiting  •  تم $done', 'Waiting $waiting  •  Done $done'), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 14)),
-        if (next != null) ...[
-          const SizedBox(height: 14),
-          Material(
-            color: Colors.white.withAlpha(36),
-            borderRadius: BorderRadius.circular(14),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => openPatient(context, clinicId, next!['patients']['id']),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(children: [
-                  const Icon(Icons.schedule_rounded, color: kCoral),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text('الجاي: ' + fmtTime(next['starts_at']) + '  •  ' + txt(next['patients']['full_name']),
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                  ),
-                  const Icon(Icons.chevron_left_rounded, color: Colors.white),
-                ]),
-              ),
-            ),
+        Row(children: [
+          Expanded(child: Text(L('الإيراد', 'Revenue'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(color: kPrimary.withAlpha(24), borderRadius: BorderRadius.circular(10)),
+            child: Text(L('آخر 7 أيام', 'Last 7 days'), style: const TextStyle(color: kPrimary, fontSize: 12, fontWeight: FontWeight.w700)),
           ),
-        ],
+        ]),
+        const SizedBox(height: 8),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text(money(total), style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, color: kInk)),
+          const SizedBox(width: 6),
+          Padding(padding: const EdgeInsets.only(bottom: 5), child: Text(L('جنيه', 'EGP'), style: const TextStyle(color: kMuted, fontSize: 13))),
+        ]),
+        const SizedBox(height: 14),
+        SizedBox(height: 120, width: double.infinity, child: Directionality(textDirection: TextDirection.ltr, child: CustomPaint(painter: _AreaPainter(days)))),
+        const SizedBox(height: 8),
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [for (final l in labels) Text(l, style: const TextStyle(color: kMuted, fontSize: 11))]),
+        ),
+      ]),
+    );
+  }
+
+  Widget servicesCard(List<MapEntry<String, double>> top) {
+    const cols = [Color(0xFF8B7CF6), Color(0xFF93C5FD), Color(0xFFF5C98B), Color(0xFF86D9B5)];
+    return Panel(
+      padding: const EdgeInsets.all(18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(L('أكتر الخدمات', 'Top services'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+          Text(L('آخر 30 يوم', 'Last 30 days'), style: const TextStyle(color: kMuted, fontSize: 12)),
+        ]),
+        const SizedBox(height: 12),
+        Center(
+          child: SizedBox(
+            width: 150,
+            height: 150,
+            child: Stack(alignment: Alignment.center, children: [
+              CustomPaint(size: const Size(150, 150), painter: _DonutPainter([for (final e in top) e.value], cols)),
+              Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(top.length.toString(), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: kInk)),
+                Text(L('خدمات', 'services'), style: const TextStyle(color: kMuted, fontSize: 12)),
+              ]),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (top.isEmpty) Center(child: Text(L('لسه مفيش بيانات', 'No data yet'), style: const TextStyle(color: kMuted, fontSize: 13))),
+        Wrap(spacing: 14, runSpacing: 6, children: [
+          for (int i = 0; i < top.length; i++)
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Container(width: 9, height: 9, decoration: BoxDecoration(color: cols[i], shape: BoxShape.circle)),
+              const SizedBox(width: 6),
+              ConstrainedBox(constraints: const BoxConstraints(maxWidth: 140), child: Text(top[i].key, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: kMuted))),
+            ]),
+        ]),
       ]),
     );
   }
@@ -4361,34 +4493,40 @@ class _DoctorTodayState extends State<DoctorToday> {
             final all = s.data!['appts'] as List<dynamic>;
             final live = all.where((a) => a['status'] != 'cancelled').toList();
             final waiting = live.where((a) => a['status'] == 'booked').length;
-            final done = live.where((a) => a['status'] == 'completed').length;
             final clinicId = widget.clinic['id'].toString();
+            final days = List<double>.from(s.data!['days'] as List);
+            final top = List<MapEntry<String, double>>.from(s.data!['services'] as List);
+            final wide = MediaQuery.of(context).size.width >= 900 && !gPhoneScreen;
+            final rev = revenueCard(days);
+            final svc = servicesCard(top);
             return RefreshIndicator(
               onRefresh: () async => reload(),
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
                 mat.Text(L('أهلاً يا دكتور 👋', 'Hello, Doctor 👋'), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: kInk)),
-                const SizedBox(height: 12),
-                headerCard(live, waiting, done),
-                const SectionTitle('النهاردة'),
+                mat.Text(DateFormat('EEEE d MMMM', loc).format(DateTime.now()), style: const TextStyle(color: kMuted, fontSize: 13.5)),
+                const SizedBox(height: 14),
                 pair(
-                  tile('حجوزات النهاردة', live.length.toString(), Icons.event_available_rounded, kPrimary,
+                  tile(L('حجوزات النهاردة', 'Appointments today'), live.length.toString(), Icons.event_available_rounded, const Color(0xFF3B82F6),
                       () => go(TodayApptsPage(clinic: widget.clinic, title: 'حجوزات النهاردة'))),
-                  tile('مستني', waiting.toString(), Icons.hourglass_bottom_rounded, const Color(0xFF2563EB),
+                  tile(L('مستني', 'Waiting'), waiting.toString(), Icons.hourglass_bottom_rounded, const Color(0xFFD97706),
                       () => go(TodayApptsPage(clinic: widget.clinic, title: 'مستني الكشف', status: 'booked'))),
                 ),
                 pair(
-                  tile('تم الكشف', done.toString(), Icons.check_circle_rounded, const Color(0xFF16A34A),
-                      () => go(TodayApptsPage(clinic: widget.clinic, title: 'تم الكشف', status: 'completed'))),
-                  tile('كل المرضى', s.data!['patients'].toString(), Icons.groups_rounded, kAmber,
+                  tile(L('كل المرضى', 'Total patients'), s.data!['patients'].toString(), Icons.groups_rounded, kPrimary,
                       () => go(Scaffold(body: PatientsTab(clinicId: clinicId)))),
+                  tile(L('تحصيل النهاردة', 'Collected today'), money(s.data!['collected']), Icons.account_balance_wallet_rounded, const Color(0xFF16A34A),
+                      () => go(TodayApptsPage(clinic: widget.clinic, title: 'تم الكشف', status: 'completed'))),
                 ),
-                const SectionTitle('الشهر ده'),
+                if (wide)
+                  IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(flex: 3, child: rev), const SizedBox(width: 12), Expanded(flex: 2, child: svc)]))
+                else ...[rev, const SizedBox(height: 12), svc],
+                const SizedBox(height: 10),
                 pair(
-                  tile('زيارات', s.data!['monthVisits'].toString(), Icons.medical_services_outlined, kPrimary,
+                  tile(L('زيارات الشهر', 'Visits this month'), s.data!['monthVisits'].toString(), Icons.medical_services_outlined, kPrimary,
                       () => go(MonthVisitsPage(clinic: widget.clinic, title: 'زيارات الشهر', mode: 'all'))),
-                  tile('متابعات', 'عرض', Icons.update_rounded, kCoral, () => go(const FollowUps())),
+                  tile(L('متابعات', 'Follow-ups'), L('عرض', 'View'), Icons.update_rounded, kCoral, () => go(const FollowUps())),
                 ),
-                const SectionTitle('مواعيد النهاردة'),
+                SectionTitle(L('مواعيد النهاردة', "Today's appointments")),
                 if (live.isEmpty) const Empty(Icons.free_breakfast_outlined, 'مفيش حجوزات النهاردة'),
                 for (final a in live)
                   Padding(
@@ -5716,7 +5854,7 @@ class _PatientHomeState extends State<PatientHome> {
             decoration: BoxDecoration(
               color: primary ? kPrimary : Colors.white,
               borderRadius: BorderRadius.circular(22),
-              boxShadow: const [BoxShadow(color: Color(0x141E40AF), blurRadius: 14, offset: Offset(0, 5))],
+              boxShadow: const [BoxShadow(color: Color(0x146C5CE7), blurRadius: 14, offset: Offset(0, 5))],
             ),
             child: Column(children: [
               Icon(icon, color: primary ? Colors.white : kPrimary, size: 24),
@@ -5784,7 +5922,7 @@ class _PatientHomeState extends State<PatientHome> {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(26),
                         gradient: const LinearGradient(colors: [kPrimary, kPrimaryDark], begin: Alignment.topRight, end: Alignment.bottomLeft),
-                        boxShadow: const [BoxShadow(color: Color(0x331E40AF), blurRadius: 18, offset: Offset(0, 8))],
+                        boxShadow: const [BoxShadow(color: Color(0x336C5CE7), blurRadius: 18, offset: Offset(0, 8))],
                       ),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         mat.Text(fmtDay(next.first['starts_at']), style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 14)),
@@ -6260,7 +6398,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
           decoration: const BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(34)),
-            boxShadow: [BoxShadow(color: Color(0x141E40AF), blurRadius: 30, offset: Offset(0, -10))],
+            boxShadow: [BoxShadow(color: Color(0x146C5CE7), blurRadius: 30, offset: Offset(0, -10))],
           ),
           child: FutureBuilder<List<dynamic>>(
             future: sched,
