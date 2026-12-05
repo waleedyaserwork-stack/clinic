@@ -802,6 +802,14 @@ class ApptTile extends StatelessWidget {
             ),
           StatusBadge(txt(a['status'])),
         ]),
+        if (a['_alerts'] is List && (a['_alerts'] as List).isNotEmpty)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(color: const Color(0xFFFEECEC), border: Border.all(color: const Color(0xFFDC2626)), borderRadius: BorderRadius.circular(10)),
+            child: mat.Text('⚠ ' + (a['_alerts'] as List).join('، '), style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w800, fontSize: 12.5)),
+          ),
         if (actions != null) Padding(padding: const EdgeInsets.only(top: 12), child: actions!),
       ]),
     );
@@ -4030,7 +4038,7 @@ Future<List<dynamic>> loadTodayAppts() async {
       .order('starts_at');
   final list = List<dynamic>.from(r);
   list.sort((x, y) => dt(x['starts_at']).compareTo(dt(y['starts_at'])));
-  return list;
+  return attachAlerts(list);
 }
 
 // Details page for a dashboard card: today's appointments, optionally filtered by status.
@@ -4483,7 +4491,9 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
     return DateTime(n.year, n.month, n.day + plus);
   }
 
-  Future<List<dynamic>> load() async {
+  Future<List<dynamic>> load() async => attachAlerts(await loadRaw());
+
+  Future<List<dynamic>> loadRaw() async {
     final now = DateTime.now().toUtc().toIso8601String();
     var q = sb.from('appointments').select('*, patients(id, full_name, phone)');
     String iso(DateTime d) => d.toUtc().toIso8601String();
@@ -4987,6 +4997,7 @@ class _PatientDetailState extends State<PatientDetail> {
               Text('أمراض مزمنة: ' + (txt(p['chronic_conditions']).isEmpty ? 'لا يوجد' : txt(p['chronic_conditions']))),
             ]),
           ),
+          IntakeCard(key: ValueKey('ic' + p['id'].toString()), clinicId: widget.clinicId, patientId: p['id'].toString()),
           DoctorRemindersList(key: ValueKey(f), patientId: p['id'].toString()),
           const SectionTitle('سجل الزيارات'),
           FutureBuilder<List<dynamic>>(
@@ -5982,6 +5993,24 @@ class _BookPageState extends State<BookPage> {
       if (widget.rescheduleId != null) {
         await sb.rpc(widget.asDoctor ? 'doctor_reschedule_appointment' : 'reschedule_my_appointment', params: {'p_appt': widget.rescheduleId, 'p_start': slot});
       } else {
+        if (!widget.asDoctor) {
+          Map? me;
+          bool has = true;
+          try {
+            me = await sb.from('patients').select('id').eq('clinic_id', widget.clinicId).limit(1).maybeSingle();
+            if (me != null) has = (await sb.from('patient_intake').select('id').eq('patient_id', me['id']).limit(1) as List).isNotEmpty;
+          } catch (_) {
+            has = true;
+          }
+          if (!has && me != null) {
+            if (!mounted) return;
+            final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => IntakeFormPage(clinicId: widget.clinicId, patientId: me!['id'].toString())));
+            if (ok != true) {
+              if (mounted) setState(() => busy = false);
+              return;
+            }
+          }
+        }
         await sb.rpc('book_appointment', params: {
           'p_clinic': widget.clinicId,
           'p_doctor': widget.doctorId,
@@ -9278,5 +9307,314 @@ class _AccExpensesPageState extends State<AccExpensesPage> {
             ]);
           },
         ),
+      );
+}
+
+// ===== v40: first-booking medical history (intake) =====
+const List<List<String>> kIntakeQs = [
+  ['diabetes', 'عندك سكر؟', 'Do you have diabetes?', '', 'سكر'],
+  ['pressure', 'عندك ضغط؟', 'Do you have high blood pressure?', '', 'ضغط'],
+  ['heart', 'عندك مرض في القلب أو صمامات؟', 'Heart disease or valve problems?', '', 'قلب/صمامات'],
+  ['kidney_liver', 'عندك مشاكل في الكلى أو الكبد؟', 'Kidney or liver problems?', '', 'كلى/كبد'],
+  ['bleeding', 'بتعاني من نزيف طويل أو بتاخد سيولة في الدم؟', 'Long bleeding or blood thinners?', '', 'نزيف/سيولة دم'],
+  ['drug_allergy', 'عندك حساسية من دوا؟', 'Allergic to any medicine?', 'اكتب اسم الدوا (مثلا: بنسلين)', 'حساسية دوا'],
+  ['anesth_allergy', 'عندك حساسية من مخدر الأسنان أو اللاتكس؟', 'Allergic to dental anesthetic or latex?', '', 'حساسية مخدر/لاتكس'],
+  ['meds', 'بتاخد أدوية حالياً؟', 'Taking any medicine now?', 'اكتب أسماء الأدوية', 'أدوية'],
+  ['surgery', 'عملت عملية جراحية قبل كده؟', 'Any previous surgery?', 'اكتب إيه العملية', 'عملية جراحية'],
+  ['pregnant', 'حامل أو بترضّعي؟', 'Pregnant or breastfeeding?', '', 'حامل/رضاعة'],
+  ['smoker', 'مدخن؟', 'Do you smoke?', '', 'مدخن'],
+];
+const Set<String> kIntakeNoAlert = {'surgery', 'smoker'};
+
+List<String> intakeAlerts(Map? row) {
+  if (row == null) return [];
+  final ans = row['answers'] is Map ? row['answers'] as Map : {};
+  final det = row['details'] is Map ? row['details'] as Map : {};
+  final out = <String>[];
+  for (final q in kIntakeQs) {
+    if (kIntakeNoAlert.contains(q[0])) continue;
+    if (ans[q[0]] == true) {
+      final d = txt(det[q[0]]);
+      out.add(q[4] + (d.isEmpty ? '' : ': ' + d));
+    }
+  }
+  return out;
+}
+
+Future<List<dynamic>> attachAlerts(List<dynamic> appts) async {
+  try {
+    final ids = <String>{
+      for (final a in appts)
+        if (a['patients'] is Map && a['patients']['id'] != null) a['patients']['id'].toString()
+    }.toList();
+    if (ids.isEmpty) return appts;
+    final rows = List<dynamic>.from(await sb.from('patient_intake').select('patient_id, answers, details').inFilter('patient_id', ids));
+    final byP = {for (final r in rows) txt(r['patient_id']): r};
+    for (final a in appts) {
+      if (a is Map && a['patients'] is Map) {
+        final al = intakeAlerts(byP[txt(a['patients']['id'])] as Map?);
+        if (al.isNotEmpty) a['_alerts'] = al;
+      }
+    }
+  } catch (_) {}
+  return appts;
+}
+
+class IntakeFormPage extends StatefulWidget {
+  final String clinicId, patientId;
+  final Map? existing;
+  const IntakeFormPage({super.key, required this.clinicId, required this.patientId, this.existing});
+  @override
+  State<IntakeFormPage> createState() => _IntakeFormPageState();
+}
+
+class _IntakeFormPageState extends State<IntakeFormPage> {
+  final ans = <String, bool>{};
+  final det = <String, TextEditingController>{};
+  final complaint = TextEditingController();
+  String? sex;
+  final age = TextEditingController();
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final q in kIntakeQs) {
+      ans[q[0]] = false;
+      det[q[0]] = TextEditingController();
+    }
+    final e = widget.existing;
+    if (e != null) {
+      final a = e['answers'] is Map ? e['answers'] as Map : {};
+      final d = e['details'] is Map ? e['details'] as Map : {};
+      for (final q in kIntakeQs) {
+        ans[q[0]] = a[q[0]] == true;
+        det[q[0]]!.text = txt(d[q[0]]);
+      }
+      complaint.text = txt(e['complaint']);
+      age.text = txt(e['age']);
+      final s = txt(e['sex']);
+      sex = s.isEmpty ? null : s;
+    }
+  }
+
+  Future<void> save() async {
+    if (sex == null) {
+      toast(context, L('اختار ذكر أو أنثى الأول', 'Please choose male or female first'));
+      return;
+    }
+    final ag = int.tryParse(age.text.trim());
+    if (ag == null || ag < 0 || ag > 120) {
+      toast(context, L('اكتب العمر بالأرقام', 'Enter the age as a number'));
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      await sb.from('patient_intake').upsert({
+        'age': ag,
+        'clinic_id': widget.clinicId,
+        'patient_id': widget.patientId,
+        'sex': sex,
+        'answers': {for (final q in kIntakeQs) q[0]: (q[0] == 'pregnant' && sex != 'female') ? false : ans[q[0]]},
+        'details': {for (final q in kIntakeQs) if (ans[q[0]] == true && det[q[0]]!.text.trim().isNotEmpty) q[0]: det[q[0]]!.text.trim()},
+        'complaint': complaint.text.trim().isEmpty ? null : complaint.text.trim(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }, onConflict: 'patient_id');
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() => busy = false);
+        toast(context, L('حصل خطأ. اتأكد إنك شغّلت ملف SQL بتاع النسخة دي.', 'Error. Make sure you ran this version\'s SQL file.'));
+      }
+    }
+  }
+
+  Widget yn(String key) {
+    final yes = ans[key] == true;
+    Widget b(String t, bool v, Color c) {
+      final sel = yes == v;
+      return Expanded(
+        child: GestureDetector(
+          onTap: () => setState(() => ans[key] = v),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            decoration: BoxDecoration(color: sel ? c : const Color(0xFFF0F1F6), borderRadius: BorderRadius.circular(12)),
+            alignment: Alignment.center,
+            child: mat.Text(t, style: TextStyle(color: sel ? Colors.white : kMuted, fontWeight: sel ? FontWeight.w800 : FontWeight.w500)),
+          ),
+        ),
+      );
+    }
+
+    return Row(children: [b(L('نعم', 'Yes'), true, const Color(0xFF16A34A)), const SizedBox(width: 8), b(L('لا', 'No'), false, const Color(0xFFDC2626))]);
+  }
+
+  Widget sexBtn(String v, String t) {
+    final sel = sex == v;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => sex = v),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          decoration: BoxDecoration(color: sel ? kPrimary : const Color(0xFFF0F1F6), borderRadius: BorderRadius.circular(12)),
+          alignment: Alignment.center,
+          child: mat.Text(t, style: TextStyle(color: sel ? Colors.white : kMuted, fontWeight: sel ? FontWeight.w800 : FontWeight.w500)),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final edit = widget.existing != null;
+    var n = 0;
+    return Scaffold(
+      appBar: pageBar(context, L('أسئلة قبل أول كشف', 'Before your first visit')),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 30), children: [
+        mat.Text(L('بتتسأل مرة واحدة بس. دي لسلامتك.', 'Asked once only. This is for your safety.'), style: const TextStyle(color: kMuted)),
+        const SizedBox(height: 10),
+        Panel(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            mat.Text(L('النوع والعمر', 'Sex and age'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+            const SizedBox(height: 8),
+            Row(children: [sexBtn('male', L('ذكر', 'Male')), const SizedBox(width: 8), sexBtn('female', L('أنثى', 'Female'))]),
+            const SizedBox(height: 12),
+            TextField(controller: age, keyboardType: TextInputType.number, decoration: deco(L('العمر', 'Age'), Icons.cake_outlined)),
+          ]),
+        ),
+        for (final q in kIntakeQs)
+          if (q[0] != 'pregnant' || sex == 'female')
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Panel(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  mat.Text('${++n}. ' + L(q[1], q[2]), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk, height: 1.4)),
+                  const SizedBox(height: 10),
+                  yn(q[0]),
+                  if (ans[q[0]] == true && q[3].isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    TextField(controller: det[q[0]], decoration: deco(q[3], Icons.edit_note_rounded)),
+                  ],
+                ]),
+              ),
+            ),
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Panel(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              mat.Text('${++n}. ' + L('إيه شكواك النهاردة؟', 'What brings you in today?'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+              const SizedBox(height: 10),
+              TextField(controller: complaint, minLines: 2, maxLines: 4, decoration: deco(L('اكتب هنا...', 'Type here...'), Icons.edit_outlined)),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 16),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54), backgroundColor: kPrimary),
+          onPressed: busy ? null : save,
+          child: mat.Text(busy ? L('جاري الحفظ...', 'Saving...') : (edit ? L('حفظ', 'Save') : L('كمّل الحجز', 'Continue booking')), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        ),
+      ]),
+    );
+  }
+}
+
+// Doctor: the patient's medical history card (red alerts for important yes answers).
+class IntakeCard extends StatefulWidget {
+  final String clinicId, patientId;
+  const IntakeCard({super.key, required this.clinicId, required this.patientId});
+  @override
+  State<IntakeCard> createState() => _IntakeCardState();
+}
+
+class _IntakeCardState extends State<IntakeCard> {
+  late Future<Map?> f;
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<Map?> load() async {
+    try {
+      return await sb.from('patient_intake').select().eq('patient_id', widget.patientId).maybeSingle();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map?>(
+        future: f,
+        builder: (c, s) {
+          if (s.connectionState != ConnectionState.done) return const SizedBox.shrink();
+          final row = s.data;
+          if (row == null) {
+            return Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Panel(
+                child: Row(children: [
+                  const Icon(Icons.assignment_outlined, color: kMuted),
+                  const SizedBox(width: 10),
+                  Expanded(child: mat.Text(L('التاريخ المرضي: المريض لسه ما جاوبش', 'Medical history: not filled yet'), style: const TextStyle(color: kMuted))),
+                  TextButton(
+                    onPressed: () async {
+                      final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => IntakeFormPage(clinicId: widget.clinicId, patientId: widget.patientId)));
+                      if (ok == true) setState(() => f = load());
+                    },
+                    child: mat.Text(L('املأه', 'Fill in')),
+                  ),
+                ]),
+              ),
+            );
+          }
+          final ans = row['answers'] is Map ? row['answers'] as Map : {};
+          final det = row['details'] is Map ? row['details'] as Map : {};
+          final alerts = intakeAlerts(row);
+          final neutralYes = [for (final q in kIntakeQs) if (kIntakeNoAlert.contains(q[0]) && ans[q[0]] == true) q[4] + (txt(det[q[0]]).isEmpty ? '' : ': ' + txt(det[q[0]]))];
+          final noList = [for (final q in kIntakeQs) if (ans[q[0]] != true && !(q[0] == 'pregnant' && txt(row['sex']) != 'female')) q[4]];
+          return Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Panel(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  const Icon(Icons.assignment_rounded, color: kPrimary),
+                  const SizedBox(width: 8),
+                  Expanded(child: mat.Text(L('التاريخ المرضي', 'Medical history'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: () async {
+                      final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => IntakeFormPage(clinicId: widget.clinicId, patientId: widget.patientId, existing: row)));
+                      if (ok == true) setState(() => f = load());
+                    },
+                  ),
+                ]),
+                if (txt(row['age']).isNotEmpty || txt(row['sex']).isNotEmpty) mat.Text(L('العمر: ', 'Age: ') + (txt(row['age']).isEmpty ? '-' : txt(row['age'])) + '  •  ' + (txt(row['sex']) == 'female' ? L('أنثى', 'Female') : L('ذكر', 'Male')), style: const TextStyle(color: kMuted)),
+                const SizedBox(height: 6),
+                for (final a in alerts)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: const Color(0xFFFEECEC), border: Border.all(color: const Color(0xFFDC2626)), borderRadius: BorderRadius.circular(12)),
+                    child: mat.Text('⚠ ' + a, style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w800, fontSize: 13.5)),
+                  ),
+                if (alerts.isEmpty) mat.Text(L('مفيش تنبيهات طبية.', 'No medical alerts.'), style: const TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.w700)),
+                if (neutralYes.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: mat.Text(neutralYes.join('، '), style: const TextStyle(color: kInk))),
+                if (noList.isNotEmpty)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: const Color(0xFFEAF7EF), borderRadius: BorderRadius.circular(12)),
+                    child: mat.Text(L('لا: ', 'No: ') + noList.join('، '), style: const TextStyle(color: Color(0xFF15803D), fontSize: 12.5)),
+                  ),
+                if (txt(row['complaint']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('الشكوى: ', 'Complaint: ') + txt(row['complaint']), style: const TextStyle(color: kInk))),
+                Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('اتملّت في أول حجز • ', 'Filled at first booking • ') + fmtDay(row['created_at']), style: const TextStyle(color: kMuted, fontSize: 12))),
+              ]),
+            ),
+          );
+        },
       );
 }
