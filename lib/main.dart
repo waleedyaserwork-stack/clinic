@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 
@@ -31,6 +32,30 @@ external JSAny? _jsEvalViewport(String code);
 bool gPhoneScreen = false;
 @JS('eval')
 external JSNumber? _jsEvalNum(String code);
+@JS('eval')
+external JSString? _jsEvalStr(String code);
+
+// Visit drafts: kept in memory and in this browser's local storage until the visit is saved.
+final Map<String, String> gVisitDrafts = {};
+String? lsGet(String k) {
+  try {
+    return _jsEvalStr('localStorage.getItem(' + jsonEncode(k) + ')')?.toDart;
+  } catch (_) {
+    return null;
+  }
+}
+
+void lsSet(String k, String v) {
+  try {
+    _jsEvalViewport('localStorage.setItem(' + jsonEncode(k) + ',' + jsonEncode(v) + ')');
+  } catch (_) {}
+}
+
+void lsDel(String k) {
+  try {
+    _jsEvalViewport('localStorage.removeItem(' + jsonEncode(k) + ')');
+  } catch (_) {}
+}
 
 void ensureMobileViewport() {
   try {
@@ -5250,6 +5275,101 @@ class _AddVisitState extends State<AddVisit> {
   bool busy = false;
   final paidNow = TextEditingController();
   final extras = <_Ex>[];
+  Timer? draftTimer;
+  bool saved = false;
+  bool restored = false;
+
+  String get dkey => 'visit_draft|' + widget.patientId + '|' + (widget.appointmentId ?? '');
+
+  String snap() => jsonEncode({
+        'c': complaint.text,
+        'd': diagnosis.text,
+        'n': notes.text,
+        'p': priv.text,
+        'f': fee.text,
+        'pn': paidNow.text,
+        'fs': followUpSlot,
+        'm': [for (final m in meds) {'a': m.medicine.text, 'b': m.dose.text, 'c': m.freq.text, 'd': m.duration.text, 'e': m.note.text, 't': m.times}],
+        'x': [for (final x in extras) {'a': x.title.text, 'b': x.amount.text}],
+      });
+
+  bool hasContent() {
+    if ([complaint, diagnosis, notes, priv, paidNow].any((c) => c.text.trim().isNotEmpty)) return true;
+    if (meds.any((m) => m.medicine.text.trim().isNotEmpty || m.dose.text.trim().isNotEmpty || m.freq.text.trim().isNotEmpty || m.duration.text.trim().isNotEmpty)) return true;
+    if (extras.any((x) => x.title.text.trim().isNotEmpty || x.amount.text.trim().isNotEmpty)) return true;
+    return followUpSlot != null;
+  }
+
+  void saveDraft() {
+    if (saved) return;
+    if (!hasContent()) {
+      gVisitDrafts.remove(dkey);
+      lsDel(dkey);
+      return;
+    }
+    final s = snap();
+    if (gVisitDrafts[dkey] == s) return;
+    gVisitDrafts[dkey] = s;
+    lsSet(dkey, s);
+  }
+
+  void restoreDraft() {
+    final s = gVisitDrafts[dkey] ?? lsGet(dkey);
+    if (s == null || s.isEmpty) return;
+    try {
+      final m = jsonDecode(s) as Map;
+      complaint.text = txt(m['c']);
+      diagnosis.text = txt(m['d']);
+      notes.text = txt(m['n']);
+      priv.text = txt(m['p']);
+      if (txt(m['f']).isNotEmpty) fee.text = txt(m['f']);
+      paidNow.text = txt(m['pn']);
+      if (m['fs'] != null) {
+        followUpSlot = txt(m['fs']);
+        followUp = DateTime.tryParse(followUpSlot!);
+      }
+      final ml = (m['m'] as List?) ?? [];
+      if (ml.isNotEmpty) {
+        meds.clear();
+        for (final e in ml) {
+          final md = _Med();
+          md.medicine.text = txt(e['a']);
+          md.dose.text = txt(e['b']);
+          md.freq.text = txt(e['c']);
+          md.duration.text = txt(e['d']);
+          md.note.text = txt(e['e']);
+          md.times = [for (final x in (e['t'] as List? ?? [])) x.toString()];
+          meds.add(md);
+        }
+      }
+      for (final e in (m['x'] as List? ?? [])) {
+        final ex = _Ex();
+        ex.title.text = txt(e['a']);
+        ex.amount.text = txt(e['b']);
+        extras.add(ex);
+      }
+      restored = hasContent();
+    } catch (_) {}
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    restoreDraft();
+    draftTimer = Timer.periodic(const Duration(seconds: 2), (_) => saveDraft());
+    if (restored) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) toast(context, L('رجّعنا اللي كنت كاتبه ✍️', 'Restored what you had typed ✍️'));
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    draftTimer?.cancel();
+    saveDraft();
+    super.dispose();
+  }
 
   Future<void> save() async {
     setState(() => busy = true);
@@ -5338,6 +5458,9 @@ class _AddVisitState extends State<AddVisit> {
       if (widget.appointmentId != null) {
         await sb.from('appointments').update({'status': 'completed'}).eq('id', widget.appointmentId!);
       }
+      saved = true;
+      gVisitDrafts.remove(dkey);
+      lsDel(dkey);
       if (mounted) {
         toast(context, 'تم حفظ الكشف ✅');
         Navigator.pop(context);
@@ -5375,6 +5498,7 @@ class _AddVisitState extends State<AddVisit> {
           ),
         ),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+          IntakeCard(key: ValueKey('vic' + widget.patientId), clinicId: widget.clinicId, patientId: widget.patientId),
           const SectionTitle('التفاصيل'),
           Panel(
             child: Column(children: [
