@@ -5006,9 +5006,6 @@ class _PatientDetailState extends State<PatientDetail> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
                       Flexible(child: Text(txt(p['full_name']), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: kInk))),
-                      hdrIcon(Icons.sentiment_satisfied_alt_rounded, L('التقويم', 'Orthodontics'), hasOrtho, const Color(0xFF7C3AED), () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: p)))),
-                      hdrIcon(Icons.healing_rounded, L('ماكيت الأسنان وخطط العلاج', 'Tooth chart & plans'), hasTeeth, kPrimary, () => Navigator.push(context, MaterialPageRoute(builder: (_) => TeethPage(clinicId: widget.clinicId, patient: p)))),
-                      hdrIcon(Icons.account_balance_wallet_rounded, L('الحسابات', 'Accounts'), hasDebt, kCoral, openAccounts),
                     ]),
                     Text(txt(p['phone']) + '  •  ' + L('$visitCount زيارة', '$visitCount visits'), style: const TextStyle(color: kMuted)),
                   ]),
@@ -5022,6 +5019,7 @@ class _PatientDetailState extends State<PatientDetail> {
               Text('أمراض مزمنة: ' + (txt(p['chronic_conditions']).isEmpty ? 'لا يوجد' : txt(p['chronic_conditions']))),
             ]),
           ),
+          PatientQuickRow(key: ValueKey('qr' + p['id'].toString()), clinicId: widget.clinicId, patientId: p['id'].toString(), patient: p),
           IntakeCard(key: ValueKey('ic' + p['id'].toString()), clinicId: widget.clinicId, patientId: p['id'].toString()),
           DoctorRemindersList(key: ValueKey(f), patientId: p['id'].toString()),
           const SectionTitle('سجل الزيارات'),
@@ -5498,6 +5496,7 @@ class _AddVisitState extends State<AddVisit> {
           ),
         ),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+          PatientQuickRow(key: ValueKey('vqr' + widget.patientId), clinicId: widget.clinicId, patientId: widget.patientId),
           IntakeCard(key: ValueKey('vic' + widget.patientId), clinicId: widget.clinicId, patientId: widget.patientId),
           const SectionTitle('التفاصيل'),
           Panel(
@@ -7879,6 +7878,11 @@ class _VisitDetailPageState extends State<VisitDetailPage> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: mat.Text(txt(widget.patient['full_name']) + '  •  ' + fmtDay(v['visit_date']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
+          if (txt(widget.patient['id']).isNotEmpty && (txt(widget.patient['clinic_id']).isNotEmpty || txt(v['clinic_id']).isNotEmpty)) ...[
+            PatientQuickRow(key: ValueKey('dqr' + txt(widget.patient['id'])), clinicId: txt(widget.patient['clinic_id']).isNotEmpty ? txt(widget.patient['clinic_id']) : txt(v['clinic_id']), patientId: txt(widget.patient['id']), patient: widget.patient),
+            IntakeCard(key: ValueKey('dic' + txt(widget.patient['id'])), clinicId: txt(widget.patient['clinic_id']).isNotEmpty ? txt(widget.patient['clinic_id']) : txt(v['clinic_id']), patientId: txt(widget.patient['id'])),
+            const SizedBox(height: 10),
+          ],
           VisitCard(
             v: v,
             showPrivate: true,
@@ -9745,4 +9749,146 @@ class _IntakeCardState extends State<IntakeCard> {
           );
         },
       );
+}
+
+// ===== v43: one icon row (orthodontics, teeth, accounts) used on every patient page =====
+class PatientQuickRow extends StatefulWidget {
+  final String clinicId, patientId;
+  final Map? patient;
+  const PatientQuickRow({super.key, required this.clinicId, required this.patientId, this.patient});
+  @override
+  State<PatientQuickRow> createState() => _PatientQuickRowState();
+}
+
+class _PatientQuickRowState extends State<PatientQuickRow> {
+  bool hasOrtho = false, hasTeeth = false, hasDebt = false;
+  Map? p;
+  @override
+  void initState() {
+    super.initState();
+    p = widget.patient;
+    flags();
+  }
+
+  Future<Map?> patientMap() async {
+    if (p != null) return p;
+    try {
+      p = await sb.from('patients').select().eq('id', widget.patientId).maybeSingle();
+    } catch (_) {}
+    return p;
+  }
+
+  Future<void> flags() async {
+    final pid = widget.patientId;
+    try {
+      hasOrtho = (await sb.from('ortho_cases').select('id').eq('patient_id', pid).limit(1) as List).isNotEmpty;
+    } catch (_) {}
+    try {
+      hasTeeth = (await sb.from('tooth_status').select('tooth').eq('patient_id', pid).limit(1) as List).isNotEmpty;
+    } catch (_) {}
+    try {
+      final ch = await sb.from('patient_charges').select('amount, paid_amount').eq('patient_id', pid) as List;
+      hasDebt = ch.fold<double>(0, (a, x) => a + amt(x['amount']) - amt(x['paid_amount'])) > 0.5;
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  Future<void> go(int which) async {
+    final pm = await patientMap();
+    if (pm == null || !mounted) return;
+    if (which == 0) {
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: pm)));
+    } else if (which == 1) {
+      await Navigator.push(context, MaterialPageRoute(builder: (_) => TeethPage(clinicId: widget.clinicId, patient: pm)));
+    } else {
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: const Color(0xFFF5F8FF),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        builder: (ctx) => SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.85,
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+              child: Row(children: [
+                Expanded(child: mat.Text(L('الحسابات: ', 'Accounts: ') + txt(pm['full_name']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk))),
+                IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
+              ]),
+            ),
+            Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [PatientCharges(clinicId: widget.clinicId, patientId: widget.patientId)])),
+          ]),
+        ),
+      );
+    }
+    flags();
+  }
+
+  Widget item(IconData? i, String label, Color c, bool dot, int which) => Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => go(which),
+          child: Column(children: [
+            Stack(clipBehavior: Clip.none, children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(color: c.withAlpha(34), borderRadius: BorderRadius.circular(16)),
+                child: i == null ? Padding(padding: const EdgeInsets.all(11), child: CustomPaint(painter: BracesPainter(c))) : Icon(i, color: c, size: 26),
+              ),
+              if (dot) Positioned(top: 5, left: 5, child: Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFFDC2626), shape: BoxShape.circle))),
+            ]),
+            const SizedBox(height: 4),
+            mat.Text(label, style: const TextStyle(fontSize: 12, color: kMuted)),
+          ]),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Panel(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+          child: Row(children: [
+            item(null, L('تقويم الأسنان', 'Braces'), const Color(0xFF7C3AED), hasOrtho, 0),
+            item(Icons.healing_rounded, L('الأسنان', 'Teeth'), kPrimary, hasTeeth, 1),
+            item(Icons.account_balance_wallet_rounded, L('الحسابات', 'Accounts'), kCoral, hasDebt, 2),
+          ]),
+        ),
+      );
+}
+
+// Braces (orthodontics) icon: a row of teeth with brackets and a wire.
+class BracesPainter extends CustomPainter {
+  final Color color;
+  BracesPainter(this.color);
+  @override
+  void paint(Canvas canvas, Size s) {
+    final w = s.width, h = s.height;
+    final tooth = Paint()..color = color.withAlpha(60);
+    final line = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * 0.07
+      ..strokeCap = StrokeCap.round;
+    final n = 4;
+    final gap = w * 0.05;
+    final tw = (w - gap * (n - 1)) / n;
+    for (int i = 0; i < n; i++) {
+      final x = i * (tw + gap);
+      final r = RRect.fromRectAndCorners(Rect.fromLTWH(x, h * 0.18, tw, h * 0.64), topLeft: Radius.circular(tw * 0.5), topRight: Radius.circular(tw * 0.5), bottomLeft: Radius.circular(tw * 0.8), bottomRight: Radius.circular(tw * 0.8));
+      canvas.drawRRect(r, tooth);
+      canvas.drawRRect(r, line..strokeWidth = w * 0.045);
+    }
+    line.strokeWidth = w * 0.07;
+    canvas.drawLine(Offset(0, h * 0.5), Offset(w, h * 0.5), line);
+    final br = Paint()..color = color;
+    for (int i = 0; i < n; i++) {
+      final cx = i * (tw + gap) + tw / 2;
+      canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(cx, h * 0.5), width: tw * 0.55, height: tw * 0.55), Radius.circular(tw * 0.12)), br);
+    }
+  }
+
+  @override
+  bool shouldRepaint(BracesPainter o) => o.color != color;
 }
