@@ -9369,7 +9369,7 @@ class IntakeFormPage extends StatefulWidget {
 }
 
 class _IntakeFormPageState extends State<IntakeFormPage> {
-  final ans = <String, bool>{};
+  final ans = <String, bool?>{};
   final det = <String, TextEditingController>{};
   final complaint = TextEditingController();
   String? sex;
@@ -9380,7 +9380,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
   void initState() {
     super.initState();
     for (final q in kIntakeQs) {
-      ans[q[0]] = false;
+      ans[q[0]] = null;
       det[q[0]] = TextEditingController();
     }
     final e = widget.existing;
@@ -9388,7 +9388,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
       final a = e['answers'] is Map ? e['answers'] as Map : {};
       final d = e['details'] is Map ? e['details'] as Map : {};
       for (final q in kIntakeQs) {
-        ans[q[0]] = a[q[0]] == true;
+        ans[q[0]] = a.containsKey(q[0]) ? a[q[0]] == true : null;
         det[q[0]]!.text = txt(d[q[0]]);
       }
       complaint.text = txt(e['complaint']);
@@ -9408,6 +9408,11 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
       toast(context, L('اكتب العمر بالأرقام', 'Enter the age as a number'));
       return;
     }
+    final missing = [for (final q in kIntakeQs) if (!(q[0] == 'pregnant' && sex != 'female') && ans[q[0]] == null) q[0]];
+    if (missing.isNotEmpty) {
+      toast(context, L('لسه ${missing.length} سؤال ما اتجاوبش. اختار نعم أو لا لكل سؤال.', '${missing.length} question(s) still unanswered. Choose Yes or No for each.'));
+      return;
+    }
     setState(() => busy = true);
     try {
       await sb.from('patient_intake').upsert({
@@ -9415,7 +9420,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
         'clinic_id': widget.clinicId,
         'patient_id': widget.patientId,
         'sex': sex,
-        'answers': {for (final q in kIntakeQs) q[0]: (q[0] == 'pregnant' && sex != 'female') ? false : ans[q[0]]},
+        'answers': {for (final q in kIntakeQs) q[0]: (q[0] == 'pregnant' && sex != 'female') ? false : (ans[q[0]] == true)},
         'details': {for (final q in kIntakeQs) if (ans[q[0]] == true && det[q[0]]!.text.trim().isNotEmpty) q[0]: det[q[0]]!.text.trim()},
         'complaint': complaint.text.trim().isEmpty ? null : complaint.text.trim(),
         'updated_at': DateTime.now().toUtc().toIso8601String(),
@@ -9430,9 +9435,8 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
   }
 
   Widget yn(String key) {
-    final yes = ans[key] == true;
     Widget b(String t, bool v, Color c) {
-      final sel = yes == v;
+      final sel = ans[key] == v;
       return Expanded(
         child: GestureDetector(
           onTap: () => setState(() => ans[key] = v),
