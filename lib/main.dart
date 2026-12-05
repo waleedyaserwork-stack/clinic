@@ -6003,6 +6003,7 @@ class _PatientHomeState extends State<PatientHome> {
                     const SizedBox(width: 10),
                     chip(Icons.alarm_rounded, 'تذكيراتي', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RemindersPage()))),
                   ]),
+                  PatientIntakeTile(clinicId: widget.clinic['id'].toString()),
                   const SectionTitle('ميعادك الجاي'),
                   if (next.isEmpty)
                     Panel(child: Text('مفيش ميعاد محجوز. اضغط احجز ميعاد.', style: const TextStyle(color: kMuted)))
@@ -9502,6 +9503,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
   final complaint = TextEditingController();
   String? sex;
   final age = TextEditingController();
+  bool legacy = false;
   bool busy = false;
 
   @override
@@ -9516,9 +9518,10 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
       final a = e['answers'] is Map ? e['answers'] as Map : {};
       final d = e['details'] is Map ? e['details'] as Map : {};
       for (final q in kIntakeQs) {
-        ans[q[0]] = a.containsKey(q[0]) ? a[q[0]] == true : null;
+        ans[q[0]] = (txt(d['_v']) == '2' && a.containsKey(q[0])) ? a[q[0]] == true : null;
         det[q[0]]!.text = txt(d[q[0]]);
       }
+      legacy = txt(d['_v']) != '2';
       complaint.text = txt(e['complaint']);
       age.text = txt(e['age']);
       final s = txt(e['sex']);
@@ -9549,7 +9552,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
         'patient_id': widget.patientId,
         'sex': sex,
         'answers': {for (final q in kIntakeQs) q[0]: (q[0] == 'pregnant' && sex != 'female') ? false : (ans[q[0]] == true)},
-        'details': {for (final q in kIntakeQs) if (ans[q[0]] == true && det[q[0]]!.text.trim().isNotEmpty) q[0]: det[q[0]]!.text.trim()},
+        'details': {for (final q in kIntakeQs) if (ans[q[0]] == true && det[q[0]]!.text.trim().isNotEmpty) q[0]: det[q[0]]!.text.trim(), '_v': '2'},
         'complaint': complaint.text.trim().isEmpty ? null : complaint.text.trim(),
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }, onConflict: 'patient_id');
@@ -9604,6 +9607,13 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
       appBar: pageBar(context, L('أسئلة قبل أول كشف', 'Before your first visit')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 30), children: [
         mat.Text(L('بتتسأل مرة واحدة بس. دي لسلامتك.', 'Asked once only. This is for your safety.'), style: const TextStyle(color: kMuted)),
+        if (legacy)
+          Container(
+            margin: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: const Color(0xFFFFF7E6), borderRadius: BorderRadius.circular(12)),
+            child: mat.Text(L('راجع كل إجابة واختار نعم أو لا لكل سؤال. مفيش حاجة بتتحفظ من غير ما تختارها.', 'Please review and choose Yes or No for every question. Nothing is saved unless you choose it.'), style: const TextStyle(color: Color(0xFF92400E), fontSize: 13)),
+          ),
         const SizedBox(height: 10),
         Panel(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -9704,7 +9714,8 @@ class _IntakeCardState extends State<IntakeCard> {
           final det = row['details'] is Map ? row['details'] as Map : {};
           final alerts = intakeAlerts(row);
           final neutralYes = [for (final q in kIntakeQs) if (kIntakeNoAlert.contains(q[0]) && ans[q[0]] == true) q[4] + (txt(det[q[0]]).isEmpty ? '' : ': ' + txt(det[q[0]]))];
-          final noList = [for (final q in kIntakeQs) if (ans[q[0]] != true && !(q[0] == 'pregnant' && txt(row['sex']) != 'female')) q[4]];
+          final legacyRow = txt(det['_v']) != '2';
+          final noList = legacyRow ? <String>[] : [for (final q in kIntakeQs) if (ans[q[0]] != true && !(q[0] == 'pregnant' && txt(row['sex']) != 'female')) q[4]];
           return Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Panel(
@@ -9734,6 +9745,14 @@ class _IntakeCardState extends State<IntakeCard> {
                   ),
                 if (alerts.isEmpty) mat.Text(L('مفيش تنبيهات طبية.', 'No medical alerts.'), style: const TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.w700)),
                 if (neutralYes.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: mat.Text(neutralYes.join('، '), style: const TextStyle(color: kInk))),
+                if (legacyRow)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: const Color(0xFFFFF7E6), borderRadius: BorderRadius.circular(12)),
+                    child: mat.Text(L('إجابات "لا" لسه ما اتأكدتش. اطلب من المريض يراجع الشارت أو عدّله بنفسك من القلم.', 'The "No" answers are not confirmed yet. Ask the patient to review the chart or edit it with the pencil.'), style: const TextStyle(color: Color(0xFF92400E), fontSize: 12.5)),
+                  ),
                 if (noList.isNotEmpty)
                   Container(
                     width: double.infinity,
@@ -9834,7 +9853,7 @@ class _PatientQuickRowState extends State<PatientQuickRow> {
                 width: 52,
                 height: 52,
                 decoration: BoxDecoration(color: c.withAlpha(34), borderRadius: BorderRadius.circular(16)),
-                child: i == null ? Padding(padding: const EdgeInsets.all(11), child: CustomPaint(painter: BracesPainter(c))) : Icon(i, color: c, size: 26),
+                child: i == null ? Padding(padding: const EdgeInsets.all(11), child: CustomPaint(painter: which == 1 ? ToothPainter(c) : BracesPainter(c))) : Icon(i, color: c, size: 26),
               ),
               if (dot) Positioned(top: 5, left: 5, child: Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFFDC2626), shape: BoxShape.circle))),
             ]),
@@ -9851,7 +9870,7 @@ class _PatientQuickRowState extends State<PatientQuickRow> {
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
           child: Row(children: [
             item(null, L('تقويم الأسنان', 'Braces'), const Color(0xFF7C3AED), hasOrtho, 0),
-            item(Icons.healing_rounded, L('الأسنان', 'Teeth'), kPrimary, hasTeeth, 1),
+            item(null, L('الأسنان', 'Teeth'), kPrimary, hasTeeth, 1),
             item(Icons.account_balance_wallet_rounded, L('الحسابات', 'Accounts'), kCoral, hasDebt, 2),
           ]),
         ),
@@ -9891,4 +9910,76 @@ class BracesPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(BracesPainter o) => o.color != color;
+}
+
+class ToothPainter extends CustomPainter {
+  final Color color;
+  ToothPainter(this.color);
+  @override
+  void paint(Canvas canvas, Size s) {
+    final w = s.width, h = s.height;
+    Offset o(double x, double y) => Offset(x * w, y * h);
+    final p = Path()..moveTo(.5 * w, .2 * h);
+    p.cubicTo(.4 * w, .06 * h, .1 * w, .06 * h, .12 * w, .38 * h);
+    p.cubicTo(.13 * w, .58 * h, .27 * w, .64 * h, .29 * w, .8 * h);
+    p.cubicTo(.31 * w, .96 * h, .43 * w, .96 * h, .45 * w, .8 * h);
+    p.cubicTo(.47 * w, .66 * h, .53 * w, .66 * h, .55 * w, .8 * h);
+    p.cubicTo(.57 * w, .96 * h, .69 * w, .96 * h, .71 * w, .8 * h);
+    p.cubicTo(.73 * w, .64 * h, .87 * w, .58 * h, .88 * w, .38 * h);
+    p.cubicTo(.9 * w, .06 * h, .6 * w, .06 * h, .5 * w, .2 * h);
+    p.close();
+    canvas.drawPath(p, Paint()..color = color.withAlpha(60));
+    canvas.drawPath(
+        p,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = w * 0.07
+          ..strokeJoin = StrokeJoin.round);
+    final sh = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * 0.05
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(Rect.fromPoints(o(.22, .22), o(.42, .42)), 3.4, 1.4, false, sh);
+  }
+
+  @override
+  bool shouldRepaint(ToothPainter o) => o.color != color;
+}
+
+// Patient side: open my own medical chart to fill or correct it.
+class PatientIntakeTile extends StatelessWidget {
+  final String clinicId;
+  const PatientIntakeTile({super.key, required this.clinicId});
+
+  Future<void> open(BuildContext context) async {
+    try {
+      final me = await sb.from('patients').select('id').eq('clinic_id', clinicId).limit(1).maybeSingle();
+      if (me == null) {
+        if (context.mounted) toast(context, L('حسابك لسه بيتجهز، جرب كمان شوية.', 'Your profile is still being set up, try again shortly.'));
+        return;
+      }
+      final row = await sb.from('patient_intake').select().eq('patient_id', me['id']).maybeSingle();
+      if (!context.mounted) return;
+      final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => IntakeFormPage(clinicId: clinicId, patientId: me['id'].toString(), existing: row)));
+      if (ok == true && context.mounted) toast(context, L('اتحفظت بياناتك الطبية ✅', 'Medical info saved ✅'));
+    } catch (_) {
+      if (context.mounted) toast(context, L('مقدرتش أفتح بياناتك الطبية.', 'Could not open your medical info.'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Panel(
+          onTap: () => open(context),
+          child: Row(children: [
+            const Icon(Icons.assignment_rounded, color: kPrimary),
+            const SizedBox(width: 10),
+            Expanded(child: mat.Text(L('بياناتي الطبية (املأها أو عدّلها)', 'My medical info (fill or edit)'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk))),
+            const Icon(Icons.chevron_left_rounded, color: kMuted),
+          ]),
+        ),
+      );
 }
