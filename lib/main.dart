@@ -7321,6 +7321,17 @@ class _RemindersPageState extends State<RemindersPage> {
             ? const Center(child: CircularProgressIndicator())
             : ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 100), children: [
                 statusCard(),
+                Panel(child: Row(children: [
+                  Icon(Icons.event_available_rounded, color: kPrimary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      mat.Text(L('تذكير المواعيد', 'Appointment reminders'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 14.5)),
+                      const SizedBox(height: 3),
+                      mat.Text(L('لما الإشعارات تكون مفعّلة، بيوصلك تذكير قبل الموعد بيوم، وقبل الموعد بساعتين، وفي ميعاد الموعد نفسه.', 'With notifications on you get a reminder a day before, two hours before, and at the appointment time.'), style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.5)),
+                    ]),
+                  ),
+                ])),
                 SectionTitle(L('مواعيد الدواء من دكتورك', 'Medicine times from your doctor')),
                 if (reminders.isEmpty) Empty(Icons.alarm_off_outlined, L('مفيش مواعيد دواء لسه. الدكتور هيسجلها لك.', 'No medicine times yet. Your doctor will add them.')),
                 for (final r in reminders)
