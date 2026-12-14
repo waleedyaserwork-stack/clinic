@@ -3936,32 +3936,39 @@ class _DoctorShellState extends State<DoctorShell> {
                     if (overlay) IconButton(onPressed: () => setState(() => open = false), icon: const Icon(Icons.close_rounded)),
                   ]),
                 ),
-                if (gPaidUntil != null && gDaysLeft <= 5)
-                  Container(
-                    margin: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFFDBA74))),
-                    child: Row(children: [
-                      const Icon(Icons.workspace_premium_rounded, size: 18, color: kAmber),
-                      const SizedBox(width: 8),
-                      Expanded(child: mat.Text(gDaysLeft <= 0 ? L('الاشتراك خلص', 'Subscription expired') : L('باقي $gDaysLeft أيام على الاشتراك', 'Subscription ends in $gDaysLeft days'), style: const TextStyle(fontSize: 12, color: kAmber, fontWeight: FontWeight.w700))),
-                      const SizedBox(width: 6),
-                      TextButton(
-                        onPressed: () => openRenewalSheet(context, widget.clinic, onChanged: refreshSubscription),
-                        style: TextButton.styleFrom(
-                          backgroundColor: kAmber,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          minimumSize: const Size(0, 28),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: mat.Text(L('ارفع صورة التحويل', 'Upload transfer'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
-                      ),
-                    ]),
-                  ),
                 const Divider(height: 1),
                 Expanded(
                   child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10), children: [
+                    if (gPaidUntil != null && gDaysLeft <= 5)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFFDBA74))),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Row(children: [
+                              const Icon(Icons.workspace_premium_rounded, size: 18, color: kAmber),
+                              const SizedBox(width: 8),
+                              Expanded(child: mat.Text(gDaysLeft <= 0 ? L('الاشتراك خلص', 'Subscription expired') : L('باقي $gDaysLeft أيام على الاشتراك', 'Subscription ends in $gDaysLeft days'), style: const TextStyle(fontSize: 12, color: kAmber, fontWeight: FontWeight.w700))),
+                            ]),
+                            const SizedBox(height: 6),
+                            SizedBox(
+                              width: double.infinity,
+                              child: TextButton(
+                                onPressed: () => openRenewalSheet(context, widget.clinic, onChanged: refreshSubscription),
+                                style: TextButton.styleFrom(
+                                  backgroundColor: kAmber,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  minimumSize: const Size(0, 30),
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: mat.Text(L('ارفع صورة التحويل', 'Upload transfer'), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Colors.white)),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ),
                     for (final it in kSideItems) ...[
                       if (it.id == 'debts' || it.id == 'teeth') const Padding(padding: EdgeInsets.symmetric(vertical: 6, horizontal: 6), child: Divider(height: 1)),
                       Padding(
@@ -7175,8 +7182,8 @@ class VoltixFooter extends StatelessWidget {
   Widget build(BuildContext context) => Center(
         child: Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Text(L('تم التطوير بواسطة ', 'Developed by '), style: TextStyle(color: kMuted, fontSize: 12.5)),
+          child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
+            Flexible(child: Text(L('تم التطوير بواسطة ', 'Developed by '), style: TextStyle(color: kMuted, fontSize: 12.5), overflow: TextOverflow.ellipsis)),
             const Directionality(
               textDirection: TextDirection.ltr,
               child: Text('Voltix', style: TextStyle(color: Color(0xFF22D3EE), fontSize: 13, fontWeight: FontWeight.w900, letterSpacing: 0.8)),
