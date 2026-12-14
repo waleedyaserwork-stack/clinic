@@ -93,6 +93,8 @@ Future<void> main() async {
       ..style.border = 'none'
       ..style.width = '100%'
       ..style.height = '100%'
+      // Keyboard stays with the app page: the chart never keeps focus.
+      ..setAttribute('tabindex', '-1')
       ..setAttribute('allow', 'fullscreen');
     return f;
   });
@@ -3129,11 +3131,95 @@ class _TeethPageState extends State<TeethPage> {
 
   late Future<Map<String, dynamic>> f;
   String get pid => widget.patient['id'].toString();
+
+  // The 3D page is a same-origin iframe that never scrolls itself: it forwards
+  // wheel and key events here so the app page is the only thing that scrolls.
+  StreamSubscription? _chartMsg;
+  double chartH = 0;
+
+  // DOM-level keys: work wherever focus sits in the app (the 3D frame forwards
+  // its own keys as messages).
+  StreamSubscription? _domKeys;
+
+  void _listenDomKeys() {
+    _domKeys = html.window.onKeyDown.listen((e) {
+      final k = e.key ?? '';
+      const allowed = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'Spacebar', 'Home', 'End'];
+      if (!allowed.contains(k)) return;
+      if (!scroll.hasClients) return;
+      final max = scroll.position.maxScrollExtent;
+      final page = scroll.position.viewportDimension * 0.85;
+      double target;
+      if (k == 'ArrowDown') target = scroll.offset + 80;
+      else if (k == 'ArrowUp') target = scroll.offset - 80;
+      else if (k == 'PageDown' || k == ' ' || k == 'Spacebar') target = scroll.offset + page;
+      else if (k == 'PageUp') target = scroll.offset - page;
+      else if (k == 'Home') target = 0;
+      else target = max;
+      e.preventDefault();
+      scroll.animateTo(target.clamp(0.0, max), duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+    });
+  }
+
+  void _listenChart() {
+    _chartMsg = html.window.onMessage.listen((e) {
+      final data = e.data;
+      if (data is! String) return;
+      Map m;
+      try {
+        m = jsonDecode(data) as Map;
+      } catch (_) {
+        return;
+      }
+      final t = m['type'];
+      if (t == 'teeth-height') {
+        final h = (m['h'] as num).toDouble();
+        if (h > 200 && (chartH - h).abs() > 8 && mounted) setState(() => chartH = h);
+        return;
+      }
+      if (!scroll.hasClients) return;
+      final max = scroll.position.maxScrollExtent;
+      final vp = scroll.position.viewportDimension;
+      if (t == 'teeth-scroll') {
+        final dy = (m['dy'] as num).toDouble();
+        scroll.jumpTo((scroll.offset + dy).clamp(0.0, max));
+      } else if (t == 'teeth-key') {
+        final k = txt(m['key']);
+        if (k == 'Home') {
+          scroll.animateTo(0, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+          return;
+        }
+        if (k == 'End') {
+          scroll.animateTo(max, duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+          return;
+        }
+        double dy = 0;
+        if (k == 'ArrowDown') dy = 80;
+        else if (k == 'ArrowUp') dy = -80;
+        else if (k == 'PageDown' || k == ' ' || k == 'Spacebar') dy = vp * 0.85;
+        else if (k == 'PageUp') dy = -vp * 0.85;
+        if (dy == 0) return;
+        scroll.animateTo((scroll.offset + dy).clamp(0.0, max), duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     _publishCtx();
+    _listenChart();
+    _listenDomKeys();
     f = load();
+  }
+
+  @override
+  void dispose() {
+    _chartMsg?.cancel();
+    _domKeys?.cancel();
+    _keyFocus.dispose();
+    scroll.dispose();
+    super.dispose();
   }
 
   Future<Map<String, dynamic>> load() async {
@@ -3495,7 +3581,7 @@ class _TeethPageState extends State<TeethPage> {
   // Four quadrants: upper right | upper left, lower right | lower left. Two per row if there is room, else one under another.
   // The 3D chart replaces the old drawing; everything around it stays as it was.
   Widget chart3d(double avail) => SizedBox(
-        height: gPhoneScreen ? 520 : 620,
+        height: chartH > 0 ? chartH : (gPhoneScreen ? 520 : 620),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(18),
           child: const HtmlElementView(viewType: 'teeth-chart-3d'),
@@ -3616,11 +3702,37 @@ class _TeethPageState extends State<TeethPage> {
   }
 
   final scroll = ScrollController();
+  // Keyboard scrolling for the whole screen: the 3D chart never keeps focus, so
+  // arrows / PageUp / PageDown / space / Home / End land here.
+  final FocusNode _keyFocus = FocusNode(debugLabel: 'teeth-keys');
+
+  KeyEventResult _onKey(FocusNode n, KeyEvent e) {
+    if (e is! KeyDownEvent) return KeyEventResult.ignored;
+    if (!scroll.hasClients) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    final max = scroll.position.maxScrollExtent;
+    final page = scroll.position.viewportDimension * 0.85;
+    double? target;
+    if (k == LogicalKeyboardKey.arrowDown) target = scroll.offset + 80;
+    else if (k == LogicalKeyboardKey.arrowUp) target = scroll.offset - 80;
+    else if (k == LogicalKeyboardKey.pageDown || k == LogicalKeyboardKey.space) target = scroll.offset + page;
+    else if (k == LogicalKeyboardKey.pageUp) target = scroll.offset - page;
+    else if (k == LogicalKeyboardKey.home) target = 0;
+    else if (k == LogicalKeyboardKey.end) target = max;
+    if (target == null) return KeyEventResult.ignored;
+    scroll.animateTo(target.clamp(0.0, max), duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: mat.Text(txt(widget.patient['full_name']), style: const TextStyle(fontWeight: FontWeight.w800)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
         floatingActionButton: FloatingActionButton.extended(onPressed: () => addPlan(), icon: const Icon(Icons.add_rounded), label: mat.Text(L('خطة علاج', 'New plan'))),
-        body: FutureBuilder<Map<String, dynamic>>(
+        body: Focus(
+          focusNode: _keyFocus,
+          autofocus: true,
+          onKeyEvent: _onKey,
+          child: FutureBuilder<Map<String, dynamic>>(
           future: f,
           builder: (context, s) {
             if (s.hasError) return Empty(Icons.error_outline, L('الشاشة مش جاهزة. شغّل ملف SQL بتاع النسخة دي الأول.', 'Not ready. Run this version\'s SQL file first.'));
@@ -3664,7 +3776,7 @@ class _TeethPageState extends State<TeethPage> {
               if (wide) {
                 final left = c.maxWidth - 32 - 400 - 16;
                 return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 0, 100), children: [head(), const SizedBox(height: 12), chart3d(left), plansList()])),
+                  Expanded(child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 4, 0, 100), children: [head(), const SizedBox(height: 12), chart3d(left), plansList()])),
                   const SizedBox(width: 16),
                   SizedBox(width: 400, child: ListView(padding: const EdgeInsets.fromLTRB(0, 4, 16, 100), children: [
                     sel != null ? detailPanel(sel!, planned) : Panel(child: Padding(padding: const EdgeInsets.all(20), child: Center(child: mat.Text(L('اضغط على أي سن علشان تشوف تفاصيله وتحدد حالته.', 'Tap a tooth to see its details and set its condition.'), textAlign: TextAlign.center, style: TextStyle(color: kMuted))))),
@@ -3681,6 +3793,7 @@ class _TeethPageState extends State<TeethPage> {
               ]);
             });
           },
+          ),
         ),
       );
 
