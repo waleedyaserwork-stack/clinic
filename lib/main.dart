@@ -1133,24 +1133,35 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
-    return Container(
-      color: isDark ? const Color(0xFF0B0F15) : const Color(0xFFF4F7FD),
+    // Approved splash design is drawn on a 780-wide frame: logo 254 (32.5%),
+    // lockup 530 (68%), lockup sits 118 (15%) above the bottom edge.
+    // Everything scales off the frame width, capped at 780 so a desktop window
+    // shows the design at 1:1 instead of blowing it up to full-bleed.
+    // Also bounded by the frame height (780 x 1688) so a short, wide desktop
+    // window keeps the same proportions instead of stacking logo on lockup.
+    final ref = [size.width, 780.0, size.height * 0.462].reduce((x, y) => x < y ? x : y).clamp(200.0, 780.0);
+    final logoW = ref * 0.325;
+    final lockW = ref * 0.68;
+    final bottomGap = ref * 0.151;
+    final ringBox = logoW * 1.38;
+    // Material ancestor: without it Flutter paints debug red text with yellow
+    // double underlines.
+    return Material(
+      color: const Color(0xFFF1F4FA),
       child: Stack(children: [
-        Positioned.fill(child: pattern(size)),
         Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            AnimatedBuilder(
+          child: AnimatedBuilder(
             animation: run,
             builder: (context, _) {
               final t = Curves.easeInOutCubic.transform(run.value);
               final fade = Curves.easeOut.transform((run.value * 2.2).clamp(0.0, 1.0));
               return SizedBox(
-                width: 190,
-                height: 190,
+                width: ringBox,
+                height: ringBox,
                 child: Stack(alignment: Alignment.center, children: [
                   Container(
-                    width: 150,
-                    height: 150,
+                    width: logoW * 1.1,
+                    height: logoW * 1.1,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: kSurface,
@@ -1161,24 +1172,49 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                     opacity: fade,
                     child: ClipOval(
                       child: SizedBox(
-                        width: 136,
-                        height: 136,
+                        width: logoW,
+                        height: logoW,
                         child: Image.network(
                           Uri.base.resolve('logo.png').toString(),
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const LogoMark(size: 136),
+                          errorBuilder: (_, __, ___) => LogoMark(size: logoW),
                         ),
                       ),
                     ),
                   ),
-                  CustomPaint(size: const Size(190, 190), painter: _RingPainter(t)),
+                  CustomPaint(size: Size(ringBox, ringBox), painter: _RingPainter(t)),
                 ]),
               );
             },
-            ),
-            const SizedBox(height: 20),
-            const VoltixLockup(),
-          ]),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: bottomGap,
+          child: AnimatedBuilder(
+            animation: run,
+            builder: (context, _) {
+              final k = ((run.value - 0.42) / 0.58).clamp(0.0, 1.0);
+              final o = Curves.easeOut.transform(k);
+              return Opacity(
+                opacity: o,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(
+                    'Developed by',
+                    style: TextStyle(
+                      color: const Color(0xFF6B7280),
+                      fontSize: (ref * 0.034).clamp(10.0, 30.0),
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                  SizedBox(height: ref * 0.022),
+                  VoltixLockup(fraction: 0.68, maxWidth: lockW, delay: const Duration(milliseconds: 600)),
+                ]),
+              );
+            },
+          ),
         ),
       ]),
     );
@@ -1188,29 +1224,68 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
 // Full Voltix lockup (word + the swirl around it): a transparent PNG named
 // voltix_lockup.png next to index.html (same place as logo.png, no pubspec change).
 // Until the file exists it falls back to the animated wordmark.
-class VoltixLockup extends StatelessWidget {
+// The swirl draws itself on: the image is revealed left to right, so the wire
+// comes out of the V's leg and wraps around the word instead of popping in.
+class VoltixLockup extends StatefulWidget {
   final double maxWidth;   // widest it may get (logical px)
   final double fraction;   // share of the screen width it takes
-  const VoltixLockup({super.key, this.maxWidth = 320, this.fraction = 0.7});
+  final Duration delay;    // wait before the draw-on starts
+  const VoltixLockup({super.key, this.maxWidth = 320, this.fraction = 0.7, this.delay = Duration.zero});
+  @override
+  State<VoltixLockup> createState() => _VoltixLockupState();
+}
+
+class _VoltixLockupState extends State<VoltixLockup> with SingleTickerProviderStateMixin {
+  late final AnimationController c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000));
+  Timer? _t;
+  @override
+  void initState() {
+    super.initState();
+    if (widget.delay == Duration.zero) {
+      c.forward();
+    } else {
+      _t = Timer(widget.delay, () {
+        if (mounted) c.forward();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    c.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final w = (MediaQuery.of(context).size.width * fraction).clamp(60.0, maxWidth);
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 750),
-      curve: Curves.easeOutCubic,
-      builder: (context, t, child) => Opacity(
-        opacity: t,
-        child: Transform.scale(scale: 0.94 + 0.06 * t, child: child),
-      ),
-      child: Image.network(
-        Uri.base.resolve('voltix_lockup.png').toString(),
-        width: w,
-        fit: BoxFit.contain,
-        errorBuilder: (_, __, ___) => const VoltixWordmark(),
-      ),
+    final w = (MediaQuery.of(context).size.width * widget.fraction).clamp(60.0, widget.maxWidth);
+    final img = Image.network(
+      Uri.base.resolve('voltix_lockup.png').toString(),
+      width: w,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => const VoltixWordmark(),
+    );
+    return AnimatedBuilder(
+      animation: c,
+      builder: (context, _) {
+        final t = Curves.easeInOutCubic.transform(c.value);
+        return Opacity(
+          opacity: t <= 0 ? 0.0 : 1.0,
+          child: ClipRect(clipper: _RevealClipper(0.04 + 0.96 * t), child: img),
+        );
+      },
     );
   }
+}
+
+class _RevealClipper extends CustomClipper<Rect> {
+  final double p;
+  _RevealClipper(this.p);
+  @override
+  Rect getClip(Size s) => Rect.fromLTWH(0, 0, s.width * p.clamp(0.0, 1.0), s.height);
+  @override
+  bool shouldReclip(_RevealClipper o) => o.p != p;
 }
 
 // "Voltix" wordmark: letters appear one after another.
@@ -7211,12 +7286,12 @@ class VoltixFooter extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.only(bottom: 8),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const VoltixLockup(maxWidth: 150, fraction: 0.42),
-            const SizedBox(height: 6),
             const Directionality(
               textDirection: TextDirection.ltr,
-              child: Text('Developed by Voltix', style: TextStyle(color: Color(0xFF22D3EE), fontSize: 12.5, fontWeight: FontWeight.w700, letterSpacing: 0.4)),
+              child: Text('Developed by', style: TextStyle(color: Color(0xFF6B7280), fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.2)),
             ),
+            const SizedBox(height: 4),
+            const VoltixLockup(maxWidth: 160, fraction: 0.44),
           ]),
         ),
       );
