@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:ui_web' as ui_web;
+import 'dart:html' as html;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/material.dart' as mat;
@@ -70,6 +72,16 @@ void ensureMobileViewport() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 3D tooth chart: the standalone page sits next to the app on the same site (web/teeth.html).
+  ui_web.platformViewRegistry.registerViewFactory('teeth-chart-3d', (int viewId) {
+    final f = html.IFrameElement()
+      ..src = 'teeth.html'
+      ..style.border = 'none'
+      ..style.width = '100%'
+      ..style.height = '100%'
+      ..setAttribute('allow', 'fullscreen');
+    return f;
+  });
   ensureMobileViewport();
   // If any screen crashes, show the error text instead of a blank page.
   ErrorWidget.builder = (details) => Material(
@@ -3193,8 +3205,11 @@ class _TeethPageState extends State<TeethPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: mat.Text(txt(widget.patient['full_name']), style: const TextStyle(fontWeight: FontWeight.w800)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
-        floatingActionButton: FloatingActionButton.extended(onPressed: () => addPlan(), icon: const Icon(Icons.add_rounded), label: mat.Text(L('خطة علاج', 'New plan'))),
-        body: FutureBuilder<Map<String, dynamic>>(
+        body: const HtmlElementView(viewType: 'teeth-chart-3d'),
+      );
+
+  // ---- old tooth chart body (kept for reference, not used) ----
+  Widget oldChartBody() => FutureBuilder<Map<String, dynamic>>(
           future: f,
           builder: (context, s) {
             if (s.hasError) return Empty(Icons.error_outline, L('الشاشة مش جاهزة. شغّل ملف SQL بتاع النسخة دي الأول.', 'Not ready. Run this version\'s SQL file first.'));
@@ -3255,8 +3270,7 @@ class _TeethPageState extends State<TeethPage> {
               ]);
             });
           },
-        ),
-      );
+        );
 
   Widget planCard(Map p) {
     final ss = List<dynamic>.from(p['plan_sessions'] ?? []);
