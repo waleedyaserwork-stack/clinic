@@ -35,8 +35,9 @@ header .badge{margin-inline-start:auto;font-size:10.5px;font-weight:700;color:#8
 #sheet .nm{font-size:14px;font-weight:800}
 #sheet .sub{font-size:12px;color:var(--muted);margin-top:2px}
 #sheet .st{margin-inline-start:auto;font-size:11.5px;font-weight:800;padding:5px 10px;border-radius:999px}
-#sheet .acts{display:flex;gap:8px;margin-top:11px}
-#sheet .acts button{flex:1;font:inherit;font-size:12.5px;font-weight:700;border-radius:11px;padding:9px 8px;border:1px solid var(--line);background:#F8FAFC;color:#334155;cursor:pointer}
+#sheet .acts{display:flex;gap:6px;margin-top:11px;flex-wrap:wrap}
+#sheet .acts button.on{background:var(--pri);border-color:var(--pri);color:#fff}
+#sheet .acts button{flex:1 1 auto;min-width:62px;font:inherit;font-size:12px;font-weight:700;border-radius:11px;padding:8px 6px;border:1px solid var(--line);background:#F8FAFC;color:#334155;cursor:pointer}
 #sheet .acts button.p{background:var(--pri);border-color:var(--pri);color:#fff}
 #sheet .acts button[disabled]{opacity:.42;cursor:not-allowed;filter:grayscale(.5)}
 #sheet .note{font-size:10.5px;color:#7C8798;margin-top:8px;text-align:center}
@@ -67,8 +68,8 @@ header .badge{margin-inline-start:auto;font-size:10.5px;font-weight:700;color:#8
 <div id="sheet">
   <button id="close">×</button>
   <div class="row1"><div class="num" id="sNum">16</div><div><div class="nm" id="sName">الضرس الأول العلوي الأيمن</div><div class="sub" id="sSub">FDI 16</div></div><div class="st" id="sSt">سليم</div></div>
-  <div class="acts"><button class="p" disabled aria-disabled="true">سجّل حالة</button><button disabled aria-disabled="true">ملاحظة</button></div>
-  <div class="note">الأزرار دي للعرض بس — مفيش حفظ بيانات في النسخة التجريبية</div>
+  <div class="acts" id="stActs"></div>
+  <div class="note" id="saveNote">الحالة بتتحفظ في ملف المريض</div>
 </div>
 <script type="module">
 /**
@@ -60632,10 +60633,41 @@ const GLB_BUF=Uint8Array.from(atob(GLB_B64),c=>c.charCodeAt(0)).buffer;
 
 
 const P = new URLSearchParams(location.search);
+// The app passes the doctor session + patient when the chart runs inside the clinic app.
+const CTX = (() => { try { const c = window.parent && window.parent.clinicCtx; return (c && c.token && c.patientId) ? c : null; } catch (e) { return null; } })();
+const SB = CTX ? {url: CTX.supabaseUrl, key: CTX.anonKey, token: CTX.token, pid: CTX.patientId, cid: CTX.clinicId} : null;
+const ROWS = {};
+function stOf(fdi){ return ROWS[fdi] || STATUS[fdi] || 'healthy'; }
+async function sbLoad(){
+  if(!SB) return;
+  try {
+    const r = await fetch(SB.url + '/rest/v1/tooth_status?select=tooth,status,note&patient_id=eq.' + encodeURIComponent(SB.pid), {headers:{apikey:SB.key, Authorization:'Bearer ' + SB.token}});
+    if(!r.ok) throw new Error('load ' + r.status);
+    const rows = await r.json();
+    for(const x of rows) ROWS[+x.tooth] = x.status;
+    refreshAll();
+  } catch(e){ console.warn('tooth_status load failed', e); }
+}
+async function sbSave(fdi, status){
+  ROWS[fdi] = status;
+  refreshAll();
+  if(!SB) return true;
+  try {
+    const r = await fetch(SB.url + '/rest/v1/tooth_status?on_conflict=patient_id,tooth', {
+      method:'POST',
+      headers:{apikey:SB.key, Authorization:'Bearer ' + SB.token, 'Content-Type':'application/json', Prefer:'resolution=merge-duplicates,return=minimal'},
+      body: JSON.stringify([{clinic_id:SB.cid, patient_id:SB.pid, tooth:String(fdi), status:status, updated_at:new Date().toISOString()}])
+    });
+    if(!r.ok) throw new Error('save ' + r.status + ' ' + (await r.text()).slice(0,120));
+    return true;
+  } catch(e){ console.warn('tooth_status save failed', e); return false; }
+}
 const SHOT = P.get('shot') === '1';
 if(SHOT) document.documentElement.style.setProperty('--tr','0s');
 const ST = {rc:{c:'#8B5CF6',t:'علاج عصب'},fl:{c:'#3B82F6',t:'حشو'},cr:{c:'#14B8A6',t:'تاج'},cv:{c:'#F59E0B',t:'تسوس'},ms:{c:'#94A3B8',t:'مفقود'},ok:{c:'#E2E8F0',t:'سليم'}};
-const STATUS = {16:'rc',26:'cv',36:'fl',46:'cr',38:'ms'};
+const STATUS = {16:'root_canal',26:'cavity',36:'filling',46:'crown',38:'missing'};
+const ST_COL = {healthy:'#E2E8F0',cavity:'#F59E0B',filling:'#3B82F6',root_canal:'#8B5CF6',crown:'#14B8A6',implant:'#0F766E',extraction:'#EF4444',missing:'#94A3B8'};
+const ST_AR = {healthy:'سليم',cavity:'تسوس',filling:'حشو',root_canal:'علاج عصب',crown:'تاج',implant:'زرعة',extraction:'يحتاج خلع',missing:'مفقود'};
 const KIND = {1:'قاطع',2:'قاطع تاني',3:'ناب',4:'ضاحك أول',5:'ضاحك تاني',6:'ضرس أول',7:'ضرس تاني',8:'ضرس عقل'};
 
 const canvas = document.getElementById('c');
@@ -60839,6 +60871,11 @@ function splitToTeeth(){
   for(const a of anchors) makeLabel(a);
   for(const a of anchors) if(a.st === 'cv') showDecay(a);
   updateLabels();
+  buildActs();
+  const noteEl = document.getElementById('saveNote');
+  if(noteEl && !SB) noteEl.textContent = 'نسخة تجريبية ببيانات وهمية — الحفظ بيشتغل جوه تطبيق العيادة';
+  refreshAll();
+  sbLoad();
 }
 
 function showDecay(a){
@@ -60865,7 +60902,7 @@ function showDecay(a){
 function makeLabel(a){
   const el = document.createElement('div');
   el.className = 'lbl';
-  el.innerHTML = `<span class="dot" style="background:${ST[a.st].c}"></span>${a.fdi}`;
+  el.innerHTML = `<span class="dot" style="background:${ST_COL[stOf(a.fdi)] || '#E2E8F0'}"></span>${a.fdi}`;
   el.addEventListener('pointerdown', ev => { ev.stopPropagation(); select(a); });
   labelLayer.appendChild(el);
   a.el = el;
@@ -60890,6 +60927,45 @@ function paintTooth(a){
   if(a.mesh.material.emissive) a.mesh.material.emissive.setHex(0x3B2FA8);
   a.mesh.material.emissiveIntensity = .22;
 }
+function paintAnchor(a){
+  const st = stOf(a.fdi);
+  const col = new THREE.Color(ST_COL[st] || '#E2E8F0');
+  const tint = new THREE.Color(0xffffff).lerp(col, st === 'healthy' ? 0 : 0.62);
+  a.mesh.material.color.copy(tint);
+  a.baseColor.copy(tint);
+  if(a.el){ const d = a.el.querySelector('.dot'); if(d) d.style.background = ST_COL[st] || '#E2E8F0'; }
+  if(st === 'cavity'){ if(!a.lesion) showDecay(a); else a.lesion.visible = true; }
+  else if(a.lesion) a.lesion.visible = false;
+}
+function paintSheet(){
+  if(!selected) return;
+  const st = stOf(selected.fdi);
+  const el = document.getElementById('sSt');
+  el.textContent = ST_AR[st] || st;
+  el.style.background = (ST_COL[st] || '#E2E8F0') + '33';
+  el.style.color = st === 'healthy' ? '#475569' : (ST_COL[st] || '#475569');
+  const acts = document.getElementById('stActs');
+  for(const b of acts.children) b.classList.toggle('on', b.dataset.k === st);
+}
+function refreshAll(){ for(const a of anchors) paintAnchor(a); paintSheet(); }
+function buildActs(){
+  const wrap = document.getElementById('stActs');
+  if(!wrap || wrap.children.length) return;
+  for(const k of Object.keys(ST_AR)){
+    const b = document.createElement('button');
+    b.textContent = ST_AR[k];
+    b.dataset.k = k;
+    b.addEventListener('click', async () => {
+      if(!selected) return;
+      b.disabled = true;
+      await sbSave(selected.fdi, k);
+      b.disabled = false;
+      refreshAll();
+    });
+    wrap.appendChild(b);
+  }
+}
+
 function select(a){
   if(!a) return;
   clearToothPaint(); paintTooth(a);
@@ -60902,10 +60978,7 @@ function select(a){
   document.getElementById('sNum').textContent = a.fdi;
   document.getElementById('sName').textContent = `${KIND[d]} ${a.upper?'علوي':'سفلي'} ${side}`;
   document.getElementById('sSub').textContent = `FDI ${a.fdi} · ${a.upper?'علوي':'سفلي'} · ربع ${q}`;
-  const st = document.getElementById('sSt');
-  st.textContent = ST[a.st].t;
-  st.style.background = a.st==='ok' ? '#F1F5F9' : ST[a.st].c+'26';
-  st.style.color = a.st==='ok' ? '#475569' : ST[a.st].c;
+  paintSheet();
   sheet.classList.add('open');
 }
 document.getElementById('close').onclick = () => {
