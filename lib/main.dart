@@ -72,7 +72,7 @@ void ensureMobileViewport() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 3D tooth chart: the standalone page sits next to the app on the same site (web/teeth.html).
+  // 3D tooth chart page: a standalone file that ships next to the app (web/teeth.html).
   ui_web.platformViewRegistry.registerViewFactory('teeth-chart-3d', (int viewId) {
     final f = html.IFrameElement()
       ..src = 'teeth.html'
@@ -3088,6 +3088,15 @@ class _TeethPageState extends State<TeethPage> {
   }
 
   // Four quadrants: upper right | upper left, lower right | lower left. Two per row if there is room, else one under another.
+  // The 3D chart replaces the old drawing; everything around it stays as it was.
+  Widget chart3d(double avail) => SizedBox(
+        height: gPhoneScreen ? 520 : 620,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: const HtmlElementView(viewType: 'teeth-chart-3d'),
+        ),
+      );
+
   Widget chart(Set<String> planned, double avail) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 8, children: [
           for (final m in [['adult', 'أسنان كبار', 'Adult teeth'], ['kids', 'أسنان أطفال (لبنية)', 'Children\'s teeth'], ['both', 'الاتنين (مختلطة)', 'Both (mixed)']])
@@ -3205,11 +3214,8 @@ class _TeethPageState extends State<TeethPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: mat.Text(txt(widget.patient['full_name']), style: const TextStyle(fontWeight: FontWeight.w800)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
-        body: const HtmlElementView(viewType: 'teeth-chart-3d'),
-      );
-
-  // ---- old tooth chart body (kept for reference, not used) ----
-  Widget oldChartBody() => FutureBuilder<Map<String, dynamic>>(
+        floatingActionButton: FloatingActionButton.extended(onPressed: () => addPlan(), icon: const Icon(Icons.add_rounded), label: mat.Text(L('خطة علاج', 'New plan'))),
+        body: FutureBuilder<Map<String, dynamic>>(
           future: f,
           builder: (context, s) {
             if (s.hasError) return Empty(Icons.error_outline, L('الشاشة مش جاهزة. شغّل ملف SQL بتاع النسخة دي الأول.', 'Not ready. Run this version\'s SQL file first.'));
@@ -3253,7 +3259,7 @@ class _TeethPageState extends State<TeethPage> {
               if (wide) {
                 final left = c.maxWidth - 32 - 400 - 16;
                 return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 0, 100), children: [head(), const SizedBox(height: 12), chart(planned, left), plansList()])),
+                  Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 0, 100), children: [head(), const SizedBox(height: 12), chart3d(left), plansList()])),
                   const SizedBox(width: 16),
                   SizedBox(width: 400, child: ListView(padding: const EdgeInsets.fromLTRB(0, 4, 16, 100), children: [
                     sel != null ? detailPanel(sel!, planned) : Panel(child: Padding(padding: const EdgeInsets.all(20), child: Center(child: mat.Text(L('اضغط على أي سن علشان تشوف تفاصيله وتحدد حالته.', 'Tap a tooth to see its details and set its condition.'), textAlign: TextAlign.center, style: const TextStyle(color: kMuted))))),
@@ -3265,12 +3271,13 @@ class _TeethPageState extends State<TeethPage> {
                 if (sel != null) ...[detailPanel(sel!, planned), const SizedBox(height: 12)],
                 head(),
                 const SizedBox(height: 12),
-                chart(planned, w),
+                chart3d(w),
                 plansList(),
               ]);
             });
           },
-        );
+        ),
+      );
 
   Widget planCard(Map p) {
     final ss = List<dynamic>.from(p['plan_sessions'] ?? []);
