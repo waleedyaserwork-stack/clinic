@@ -3584,6 +3584,21 @@ class DoctorShell extends StatefulWidget {
 class _DoctorShellState extends State<DoctorShell> {
   String cur = 'today';
   bool open = false;
+  bool payBusy = false;
+
+  // The doctor marks the subscription paid from the countdown bar, before it locks.
+  Future<void> paySubscription() async {
+    setState(() => payBusy = true);
+    try {
+      final r = await sb.rpc('mark_subscription_paid', params: {'p_clinic': widget.clinic['id'], 'p_days': 30});
+      gPaidUntil = DateTime.tryParse(txt(r)) ?? DateTime.now().add(const Duration(days: 30));
+      if (mounted) toast(context, L('تم التجديد ✅ الاشتراك شغال 30 يوم', 'Renewed ✅ 30 days added'));
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أسجل الدفع: ', "Couldn't record the payment: ") + e.toString());
+    } finally {
+      if (mounted) setState(() => payBusy = false);
+    }
+  }
   static const navIds = ['today', 'appts', 'patients', 'accounts'];
 
   String get cid => widget.clinic['id'].toString();
@@ -3651,6 +3666,18 @@ class _DoctorShellState extends State<DoctorShell> {
                       const Icon(Icons.workspace_premium_rounded, size: 18, color: kAmber),
                       const SizedBox(width: 8),
                       Expanded(child: mat.Text(gDaysLeft <= 0 ? L('الاشتراك خلص', 'Subscription expired') : L('باقي $gDaysLeft أيام على الاشتراك', 'Subscription ends in $gDaysLeft days'), style: const TextStyle(fontSize: 12, color: kAmber, fontWeight: FontWeight.w700))),
+                      const SizedBox(width: 6),
+                      TextButton(
+                        onPressed: payBusy ? null : paySubscription,
+                        style: TextButton.styleFrom(
+                          backgroundColor: kAmber,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          minimumSize: const Size(0, 28),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: mat.Text(payBusy ? '...' : L('دفعت', 'Paid'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
+                      ),
                     ]),
                   ),
                 const Divider(height: 1),
