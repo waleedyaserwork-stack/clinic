@@ -28,10 +28,13 @@ void setDark(bool v) {
   gDark.value = v;
   lsSet('theme', v ? 'dark' : 'light');
 }
-Color get kBg => isDark ? const Color(0xFF0B0F15) : const Color(0xFFF6F7FA);
+Color get kBg => isDark ? const Color(0xFF0B0F15) : kChip;
 Color get kInk => isDark ? const Color(0xFFE9EDF5) : const Color(0xFF0F172A);
 Color get kMuted => isDark ? const Color(0xFF98A2B3) : const Color(0xFF64748B);
 Color get kCard => isDark ? const Color(0xFF161B24) : Colors.white;
+Color get kSurface => isDark ? const Color(0xFF161B24) : Colors.white;      // cards and sheets
+Color get kSoft => isDark ? const Color(0xFF1F2532) : kSoft;   // tinted inner blocks
+Color get kChip => isDark ? const Color(0xFF232838) : kChip;   // neutral chips
 const kLine = Color(0xFFE2E8F0);
 const kAmber = Color(0xFFB45309);
 
@@ -358,7 +361,7 @@ class LangToggle extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: kSurface,
           borderRadius: BorderRadius.circular(22),
           boxShadow: const [BoxShadow(color: Color(0x1A6C5CE7), blurRadius: 12, offset: Offset(0, 4))],
         ),
@@ -379,7 +382,7 @@ class RoundBtn extends StatelessWidget {
           child: Container(
             width: 44,
             height: 44,
-            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle, boxShadow: [BoxShadow(color: Color(0x1A6C5CE7), blurRadius: 12, offset: Offset(0, 4))]),
+            decoration: BoxDecoration(color: kSurface, shape: BoxShape.circle, boxShadow: const [BoxShadow(color: Color(0x1A6C5CE7), blurRadius: 12, offset: Offset(0, 4))]),
             child: Icon(icon, color: kInk, size: 22),
           ),
         ),
@@ -648,7 +651,7 @@ InputDecoration deco(String label, IconData icon) => InputDecoration(
       labelText: label,
       prefixIcon: Icon(icon, color: kMuted),
       filled: true,
-      fillColor: isDark ? const Color(0xFF232838) : const Color(0xFFF8FAFC),
+      fillColor: isDark ? const Color(0xFF232838) : kChip,
       border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kLine)),
       enabledBorder: OutlineInputBorder(
@@ -682,7 +685,7 @@ class ClinicApp extends StatelessWidget {
         builder: (context, child) {
           final mq = MediaQuery.of(context);
           final inner = Container(
-            decoration: BoxDecoration(gradient: LinearGradient(colors: dark ? const [Color(0xFF0B0F15), Color(0xFF0E131B), Color(0xFF0B0F15)] : const [Color(0xFFF8F9FC), Color(0xFFF3F4F9), Color(0xFFF6F7FA)], begin: Alignment.topCenter, end: Alignment.bottomCenter)),
+            decoration: BoxDecoration(gradient: LinearGradient(colors: dark ? const [Color(0xFF0B0F15), Color(0xFF0E131B), Color(0xFF0B0F15)] : [const Color(0xFFF8F9FC), const Color(0xFFF3F4F9), kChip], begin: Alignment.topCenter, end: Alignment.bottomCenter)),
             child: KeyedSubtree(key: ValueKey(lang), child: child ?? const SizedBox.shrink()),
           );
           // Full window on every screen size (computer included).
@@ -869,7 +872,7 @@ class ApptTile extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(color: const Color(0xFFEFF4FF), borderRadius: BorderRadius.circular(8)),
+                    decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(8)),
                     child: const Text('متابعة', style: TextStyle(color: kPrimaryDark, fontSize: 12, fontWeight: FontWeight.w800)),
                   ),
                 ),
@@ -955,7 +958,7 @@ class VisitCard extends StatelessWidget {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: const Color(0xFFEFF4FF), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(12)),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Row(children: [
                 Icon(Icons.medication_rounded, color: kPrimary, size: 20),
@@ -1131,11 +1134,12 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
     return Container(
-      color: const Color(0xFFF4F7FD),
+      color: isDark ? const Color(0xFF0B0F15) : const Color(0xFFF4F7FD),
       child: Stack(children: [
         Positioned.fill(child: pattern(size)),
         Center(
-          child: AnimatedBuilder(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            AnimatedBuilder(
             animation: run,
             builder: (context, _) {
               final t = Curves.easeInOutCubic.transform(run.value);
@@ -1147,10 +1151,10 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                   Container(
                     width: 150,
                     height: 150,
-                    decoration: const BoxDecoration(
+                    decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: Colors.white,
-                      boxShadow: [BoxShadow(color: Color(0x266C5CE7), blurRadius: 30, offset: Offset(0, 12))],
+                      color: kSurface,
+                      boxShadow: const [BoxShadow(color: Color(0x266C5CE7), blurRadius: 30, offset: Offset(0, 12))],
                     ),
                   ),
                   Opacity(
@@ -1171,11 +1175,67 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                 ]),
               );
             },
-          ),
+            ),
+            const SizedBox(height: 20),
+            const VoltixWordmark(),
+          ]),
         ),
       ]),
     );
   }
+}
+
+// "Voltix" wordmark: letters appear one after another.
+class VoltixWordmark extends StatefulWidget {
+  final double size;
+  const VoltixWordmark({super.key, this.size = 26});
+  @override
+  State<VoltixWordmark> createState() => _VoltixWordmarkState();
+}
+
+class _VoltixWordmarkState extends State<VoltixWordmark> {
+  static const _word = 'Voltix';
+  int shown = 0;
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _t = Timer.periodic(const Duration(milliseconds: 150), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      setState(() => shown++);
+      if (shown >= _word.length) t.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Directionality(
+        textDirection: TextDirection.ltr,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          for (int i = 0; i < _word.length; i++)
+            AnimatedOpacity(
+              duration: const Duration(milliseconds: 220),
+              opacity: i < shown ? 1 : 0,
+              child: AnimatedSlide(
+                duration: const Duration(milliseconds: 220),
+                offset: i < shown ? Offset.zero : const Offset(0, 0.25),
+                child: Text(
+                  _word[i],
+                  style: TextStyle(fontSize: widget.size, fontWeight: FontWeight.w900, color: const Color(0xFF22D3EE), letterSpacing: 1.5),
+                ),
+              ),
+            ),
+        ]),
+      );
 }
 
 class _RingPainter extends CustomPainter {
@@ -1433,7 +1493,13 @@ double gDefaultFee = 0;
 DateTime? gPaidUntil;
 // Platform owner: the only role that confirms subscription payments.
 bool gIsPlatformAdmin = false;
-int get gDaysLeft => gPaidUntil == null ? 999 : gPaidUntil!.difference(DateTime.now()).inDays + (gPaidUntil!.isAfter(DateTime.now()) ? 1 : 0);
+int get gDaysLeft {
+  if (gPaidUntil == null) return 999;
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final end = DateTime(gPaidUntil!.year, gPaidUntil!.month, gPaidUntil!.day);
+  return end.difference(today).inDays;
+}
 // =================== NEW IN v9: accounts (التحصيل) ===================
 String methodLabel(String m) => m == 'vodafone_cash' ? L('فودافون كاش', 'Vodafone Cash') : (m == 'instapay' ? L('انستاباي', 'InstaPay') : L('كاش', 'Cash'));
 double amt(dynamic v) => (v is num) ? v.toDouble() : (double.tryParse(txt(v)) ?? 0);
@@ -1458,7 +1524,7 @@ Future<bool?> showPaymentSheet(BuildContext context, {required String clinicId, 
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Colors.white,
+    backgroundColor: kSurface,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
     builder: (ctx) => PaymentSheet(clinicId: clinicId, patientId: patientId, patientName: patientName, appointmentId: appointmentId),
   );
@@ -1928,7 +1994,7 @@ class _AccountsPageState extends State<AccountsPage> {
   void showList(String title, List<String> lines) {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: kSurface,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
       builder: (ctx) => SafeArea(
@@ -2063,7 +2129,7 @@ class _AccountsPageState extends State<AccountsPage> {
                       onTap: pickPeriod,
                       child: Container(
                         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: kLine)),
+                        decoration: BoxDecoration(color: kSurface, borderRadius: BorderRadius.circular(14), border: Border.all(color: kLine)),
                         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                           const Icon(Icons.calendar_month_rounded, color: kPrimary, size: 20),
                           const SizedBox(width: 8),
@@ -2290,7 +2356,7 @@ class _StaffPageState extends State<StaffPage> {
         appBar: AppBar(title: Text(L('السكرتارية', 'Secretaries'), style: const TextStyle(fontWeight: FontWeight.w700)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
           Panel(
-            color: const Color(0xFFEFF4FF),
+            color: kSoft,
             child: mat.Text(L('السكرتيرة تسجل حساب في التطبيق الأول (زي أي مريض برقم تليفونها)، وبعدين اكتب رقمها هنا. هتشوف الحجوزات وتسجل التحصيل بس، ومش هتشوف الملفات الطبية.', 'The secretary first signs up in the app with her phone, then enter her number here. She sees bookings and records payments only, not medical records.'), style: TextStyle(color: kInk, height: 1.5)),
           ),
           const SizedBox(height: 12),
@@ -2688,7 +2754,7 @@ class _ProceduresPageState extends State<ProceduresPage> {
                 const SizedBox(height: 12),
                 Container(
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(12)),
+                  decoration: BoxDecoration(color: kChip, borderRadius: BorderRadius.circular(12)),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     mat.Text(L('أقل سعر مقترح: ', 'Suggested minimum: ') + money(min) + L('  (${m.toStringAsFixed(0)} دقيقة × ${chair.toStringAsFixed(chair == chair.roundToDouble() ? 0 : 2)} + خامات)', '  (${m.toStringAsFixed(0)} min × ${chair.toStringAsFixed(chair == chair.roundToDouble() ? 0 : 2)} + materials)'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                     const SizedBox(height: 4),
@@ -2891,7 +2957,7 @@ class _TeethPageState extends State<TeethPage> {
                 decoration: deco(L('اسم الخطة (مثلاً: علاج عصب، تقويم)', 'Plan (root canal, braces)'), Icons.medical_services_outlined).copyWith(
                   errorText: titleErr ? L('اكتب اسم الخطة', 'Enter a plan name') : null,
                   errorStyle: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 12),
-                  fillColor: titleErr ? (isDark ? const Color(0xFF3A2430) : const Color(0xFFFEECEC)) : (isDark ? const Color(0xFF232838) : const Color(0xFFF8FAFC)),
+                  fillColor: titleErr ? (isDark ? const Color(0xFF3A2430) : const Color(0xFFFEECEC)) : (isDark ? const Color(0xFF232838) : kChip),
                   prefixIcon: Icon(Icons.medical_services_outlined, color: titleErr ? const Color(0xFFDC2626) : kMuted),
                   errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.6)),
                   focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.6)),
@@ -3128,7 +3194,7 @@ class _TeethPageState extends State<TeethPage> {
     final cw = ((bw - 24) / (kids ? 6 : 8)).floorToDouble().clamp(30.0, 64.0);
     return Container(
       width: bw,
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: c.withAlpha(90), width: 2), boxShadow: const [BoxShadow(color: Color(0x146C5CE7), blurRadius: 12, offset: Offset(0, 4))]),
+      decoration: BoxDecoration(color: kSurface, borderRadius: BorderRadius.circular(18), border: Border.all(color: c.withAlpha(90), width: 2), boxShadow: const [BoxShadow(color: Color(0x146C5CE7), blurRadius: 12, offset: Offset(0, 4))]),
       child: Column(children: [
         Container(
           width: double.infinity,
@@ -3531,21 +3597,6 @@ class SubscriptionLock extends StatefulWidget {
 }
 
 class _SubscriptionLockState extends State<SubscriptionLock> {
-  bool busy = false;
-
-  Future<void> pay() async {
-    setState(() => busy = true);
-    try {
-      await sb.rpc('mark_subscription_paid', params: {'p_clinic': widget.clinic['id'], 'p_days': 30});
-      if (!mounted) return;
-      toast(context, L('تم التجديد ✅ الاشتراك شغال 30 يوم', 'Renewed ✅ 30 days added'));
-      widget.onPaid();
-    } catch (e) {
-      if (mounted) toast(context, L('مقدرتش أسجل الدفع: ', "Couldn't record the payment: ") + e.toString());
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -3562,7 +3613,7 @@ class _SubscriptionLockState extends State<SubscriptionLock> {
                   const SizedBox(height: 8),
                   mat.Text(L('الاشتراك كان لحد ', 'It ran until ') + (gPaidUntil == null ? '' : gPaidUntil!.toIso8601String().split('T').first), style: TextStyle(color: kMuted, fontSize: 13.5), textAlign: TextAlign.center),
                   const SizedBox(height: 6),
-                  mat.Text(L('لو دفعت، اضغط الزرار وهيرجع الشغل 30 يوم على طول.', 'If you paid, tap the button and you get 30 more days right away.'), style: TextStyle(color: kMuted, fontSize: 13), textAlign: TextAlign.center),
+                  mat.Text(L('ارفع صورة التحويل، وبعد موافقة الإدارة بيرجع الشغل 30 يوم.', 'Upload the transfer photo; after approval you get 30 more days.'), style: TextStyle(color: kMuted, fontSize: 13), textAlign: TextAlign.center),
                   const SizedBox(height: 18),
                   SizedBox(
                     width: double.infinity,
@@ -3572,17 +3623,6 @@ class _SubscriptionLockState extends State<SubscriptionLock> {
                       label: mat.Text(L('ارفع صورة التحويل', 'Upload the transfer photo')),
                     ),
                   ),
-                  if (gIsPlatformAdmin) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: busy ? null : pay,
-                        icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check_circle_rounded),
-                        label: mat.Text(L('دفعت ✅ جدّد 30 يوم', 'I paid ✅ renew 30 days')),
-                      ),
-                    ),
-                  ],
                   const SizedBox(height: 10),
                   TextButton(onPressed: () => sb.auth.signOut(), child: mat.Text(L('خروج', 'Sign out'), style: TextStyle(color: kMuted))),
                 ]),
@@ -3822,21 +3862,22 @@ class DoctorShell extends StatefulWidget {
 class _DoctorShellState extends State<DoctorShell> {
   String cur = 'today';
   bool open = false;
-  bool payBusy = false;
 
-  // The doctor marks the subscription paid from the countdown bar, before it locks.
-  Future<void> paySubscription() async {
-    setState(() => payBusy = true);
-    try {
-      final r = await sb.rpc('mark_subscription_paid', params: {'p_clinic': widget.clinic['id'], 'p_days': 30});
-      gPaidUntil = DateTime.tryParse(txt(r)) ?? DateTime.now().add(const Duration(days: 30));
-      if (mounted) toast(context, L('تم التجديد ✅ الاشتراك شغال 30 يوم', 'Renewed ✅ 30 days added'));
-    } catch (e) {
-      if (mounted) toast(context, L('مقدرتش أسجل الدفع: ', "Couldn't record the payment: ") + e.toString());
-    } finally {
-      if (mounted) setState(() => payBusy = false);
-    }
+  @override
+  void initState() {
+    super.initState();
+    refreshSubscription();
   }
+
+  // The banner must always show what is actually stored, not a value cached at login.
+  Future<void> refreshSubscription() async {
+    try {
+      final s = await sb.from('clinic_subscription').select('paid_until').eq('clinic_id', widget.clinic['id']).maybeSingle();
+      if (!mounted) return;
+      setState(() => gPaidUntil = s == null ? null : DateTime.tryParse(txt(s['paid_until'])));
+    } catch (_) {}
+  }
+
   static const navIds = ['today', 'appts', 'patients', 'accounts'];
 
   String get cid => widget.clinic['id'].toString();
@@ -3879,7 +3920,7 @@ class _DoctorShellState extends State<DoctorShell> {
   Widget sidebar(TextDirection textDir, {required bool overlay}) => Directionality(
         textDirection: textDir,
         child: Material(
-          color: Colors.white,
+          color: kSurface,
           elevation: overlay ? 16 : 0,
           child: Container(
             width: 270,
@@ -3906,7 +3947,7 @@ class _DoctorShellState extends State<DoctorShell> {
                       Expanded(child: mat.Text(gDaysLeft <= 0 ? L('الاشتراك خلص', 'Subscription expired') : L('باقي $gDaysLeft أيام على الاشتراك', 'Subscription ends in $gDaysLeft days'), style: const TextStyle(fontSize: 12, color: kAmber, fontWeight: FontWeight.w700))),
                       const SizedBox(width: 6),
                       TextButton(
-                        onPressed: () => openRenewalSheet(context, widget.clinic, onChanged: () => setState(() {})),
+                        onPressed: () => openRenewalSheet(context, widget.clinic, onChanged: refreshSubscription),
                         style: TextButton.styleFrom(
                           backgroundColor: kAmber,
                           foregroundColor: Colors.white,
@@ -3914,7 +3955,7 @@ class _DoctorShellState extends State<DoctorShell> {
                           minimumSize: const Size(0, 28),
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        child: mat.Text(payBusy ? '...' : L('دفعت', 'Paid'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
+                        child: mat.Text(L('ارفع صورة التحويل', 'Upload transfer'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
                       ),
                     ]),
                   ),
@@ -5358,7 +5399,7 @@ class _PatientDetailState extends State<PatientDetail> {
                         await showModalBottomSheet(
                           context: context,
                           isScrollControlled: true,
-                          backgroundColor: const Color(0xFFF5F8FF),
+                          backgroundColor: kSoft,
                           shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
                           builder: (ctx) => SizedBox(
                             height: MediaQuery.of(ctx).size.height * 0.85,
@@ -5386,7 +5427,7 @@ class _PatientDetailState extends State<PatientDetail> {
             width: 36,
             height: 36,
             margin: const EdgeInsetsDirectional.only(start: 8),
-            decoration: BoxDecoration(color: on ? c.withAlpha(36) : const Color(0xFFF1F5F9), shape: BoxShape.circle, border: on ? Border.all(color: c, width: 1.5) : null),
+            decoration: BoxDecoration(color: on ? c.withAlpha(36) : kChip, shape: BoxShape.circle, border: on ? Border.all(color: c, width: 1.5) : null),
             child: Icon(i, size: 19, color: on ? c : kMuted),
           ),
         ),
@@ -6722,7 +6763,7 @@ class _BookPageState extends State<BookPage> {
                     if (slot != null)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 10),
-                        child: Panel(color: const Color(0xFFEFF4FF), child: Text('ميعادك: ' + fmtFull(slot), style: const TextStyle(fontWeight: FontWeight.w800, color: kPrimaryDark))),
+                        child: Panel(color: kSoft, child: Text('ميعادك: ' + fmtFull(slot), style: const TextStyle(fontWeight: FontWeight.w800, color: kPrimaryDark))),
                       ),
                     FilledButton(
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54), backgroundColor: kPrimary),
@@ -6930,7 +6971,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
   Widget infoChip(IconData icon, String value, String label) => Expanded(
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-          decoration: BoxDecoration(color: const Color(0xFFF3F6FC), borderRadius: BorderRadius.circular(20)),
+          decoration: BoxDecoration(color: kChip, borderRadius: BorderRadius.circular(20)),
           child: Column(children: [
             Icon(icon, color: kPrimary, size: 22),
             const SizedBox(height: 6),
@@ -7005,9 +7046,9 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
         ),
         Container(
           padding: const EdgeInsets.fromLTRB(20, 22, 20, 120),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(34)),
+          decoration: BoxDecoration(
+            color: kSurface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(34)),
             boxShadow: [BoxShadow(color: Color(0x146C5CE7), blurRadius: 30, offset: Offset(0, -10))],
           ),
           child: FutureBuilder<List<dynamic>>(
@@ -7035,7 +7076,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                       decoration: BoxDecoration(
-                        color: days.contains(wd) ? kPrimary : const Color(0xFFF3F6FC),
+                        color: days.contains(wd) ? kPrimary : kChip,
                         borderRadius: BorderRadius.circular(18),
                       ),
                       child: mat.Text(dayName(wd), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: days.contains(wd) ? Colors.white : kMuted)),
@@ -7134,7 +7175,27 @@ class DoctorSettingsPage extends StatelessWidget {
               Text(L('تسجيل الخروج', 'Sign out'), style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFDC2626), fontSize: 15)),
             ]),
           ),
+          const SizedBox(height: 22),
+          const VoltixFooter(),
         ]),
+      );
+}
+
+// Small credit line at the end of settings.
+class VoltixFooter extends StatelessWidget {
+  const VoltixFooter({super.key});
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(L('تم التطوير بواسطة ', 'Developed by '), style: TextStyle(color: kMuted, fontSize: 12.5)),
+            const Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text('Voltix', style: TextStyle(color: Color(0xFF22D3EE), fontSize: 13, fontWeight: FontWeight.w900, letterSpacing: 0.8)),
+            ),
+          ]),
+        ),
       );
 }
 
@@ -7395,7 +7456,7 @@ class _ScheduleEditPageState extends State<ScheduleEditPage> {
             ? const Center(child: CircularProgressIndicator())
             : ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
                 Panel(
-                  color: const Color(0xFFEFF4FF),
+                  color: kSoft,
                   child: Text(
                     L('فعّل الأيام اللي بتشتغل فيها واقفل أيام الإجازة. تقدر تغيرها في أي وقت. المرضى هيشوفوا مواعيد فاضية في أيام الشغل بس. المواعيد المحجوزة قبل كده مش بتتلغي لوحدها، ألغيها من تاب المواعيد لو محتاج.',
                         'Turn on the days you work and turn off your days off. You can change this any time. Patients only see free slots on working days. Appointments already booked are not cancelled automatically; cancel them from the Appointments tab if needed.'),
@@ -7790,7 +7851,7 @@ Future<void> maybeAskPush(BuildContext context) async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
+      backgroundColor: kSurface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (ctx) => PushPromptSheet(sup: sup),
     );
@@ -10146,7 +10207,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
           onTap: () => setState(() => ans[key] = v),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 11),
-            decoration: BoxDecoration(color: sel ? c : const Color(0xFFF0F1F6), borderRadius: BorderRadius.circular(12)),
+            decoration: BoxDecoration(color: sel ? c : kChip, borderRadius: BorderRadius.circular(12)),
             alignment: Alignment.center,
             child: mat.Text(t, style: TextStyle(color: sel ? Colors.white : kMuted, fontWeight: sel ? FontWeight.w800 : FontWeight.w500)),
           ),
@@ -10164,7 +10225,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
         onTap: () => setState(() => sex = v),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 11),
-          decoration: BoxDecoration(color: sel ? kPrimary : const Color(0xFFF0F1F6), borderRadius: BorderRadius.circular(12)),
+          decoration: BoxDecoration(color: sel ? kPrimary : kChip, borderRadius: BorderRadius.circular(12)),
           alignment: Alignment.center,
           child: mat.Text(t, style: TextStyle(color: sel ? Colors.white : kMuted, fontWeight: sel ? FontWeight.w800 : FontWeight.w500)),
         ),
@@ -10396,7 +10457,7 @@ class _PatientQuickRowState extends State<PatientQuickRow> {
       await showModalBottomSheet(
         context: context,
         isScrollControlled: true,
-        backgroundColor: const Color(0xFFF5F8FF),
+        backgroundColor: kSoft,
         shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
         builder: (ctx) => SizedBox(
           height: MediaQuery.of(ctx).size.height * 0.85,
