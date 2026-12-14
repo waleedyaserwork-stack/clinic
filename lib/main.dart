@@ -1388,6 +1388,12 @@ class _RoleRouterState extends State<RoleRouter> {
     final member = await sb.from('clinic_members').select().eq('clinic_id', clinic['id']).eq('user_id', me).maybeSingle();
     final doc = await sb.from('clinic_members').select().eq('clinic_id', clinic['id']).eq('role', 'doctor').limit(1).maybeSingle();
     try {
+      final pa = await sb.from('platform_admins').select('user_id').eq('user_id', me).maybeSingle();
+      gIsPlatformAdmin = pa != null;
+    } catch (_) {
+      gIsPlatformAdmin = false;
+    }
+    try {
       final sub = await sb.from('clinic_subscription').select('paid_until').eq('clinic_id', clinic['id']).maybeSingle();
       gPaidUntil = sub == null ? null : DateTime.tryParse(txt(sub['paid_until']));
     } catch (_) {
@@ -1425,6 +1431,8 @@ class _RoleRouterState extends State<RoleRouter> {
 double gDefaultFee = 0;
 // Subscription: the clinic's paid-until date (null = not set up / no lock).
 DateTime? gPaidUntil;
+// Platform owner: the only role that confirms subscription payments.
+bool gIsPlatformAdmin = false;
 int get gDaysLeft => gPaidUntil == null ? 999 : gPaidUntil!.difference(DateTime.now()).inDays + (gPaidUntil!.isAfter(DateTime.now()) ? 1 : 0);
 // =================== NEW IN v9: accounts (التحصيل) ===================
 String methodLabel(String m) => m == 'vodafone_cash' ? L('فودافون كاش', 'Vodafone Cash') : (m == 'instapay' ? L('انستاباي', 'InstaPay') : L('كاش', 'Cash'));
@@ -3564,15 +3572,17 @@ class _SubscriptionLockState extends State<SubscriptionLock> {
                       label: mat.Text(L('ارفع صورة التحويل', 'Upload the transfer photo')),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: busy ? null : pay,
-                      icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check_circle_rounded),
-                      label: mat.Text(L('دفعت ✅ جدّد 30 يوم', 'I paid ✅ renew 30 days')),
+                  if (gIsPlatformAdmin) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: busy ? null : pay,
+                        icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check_circle_rounded),
+                        label: mat.Text(L('دفعت ✅ جدّد 30 يوم', 'I paid ✅ renew 30 days')),
+                      ),
                     ),
-                  ),
+                  ],
                   const SizedBox(height: 10),
                   TextButton(onPressed: () => sb.auth.signOut(), child: mat.Text(L('خروج', 'Sign out'), style: TextStyle(color: kMuted))),
                 ]),
@@ -3741,7 +3751,7 @@ class _RenewalRequestsPageState extends State<RenewalRequestsPage> {
       return;
     }
     if (!mounted) return;
-    final pending = txt(row['status']) == 'pending';
+    final pending = txt(row['status']) == 'pending' && gIsPlatformAdmin;
     await showDialog(
       context: context,
       builder: (dx) => Dialog(
@@ -3754,8 +3764,11 @@ class _RenewalRequestsPageState extends State<RenewalRequestsPage> {
                 Expanded(child: OutlinedButton(onPressed: () { Navigator.pop(dx); review(row, false); }, child: mat.Text(L('رفض', 'Reject'), style: const TextStyle(color: Color(0xFFDC2626))))),
                 const SizedBox(width: 10),
                 Expanded(child: FilledButton(onPressed: () { Navigator.pop(dx); review(row, true); }, child: mat.Text(L('تأكيد', 'Confirm')))),
-              ] else
+              ] else ...[
+                if (txt(row['status']) == 'pending')
+                  Expanded(child: mat.Text(L('مستني موافقة مالك المنصة', 'Waiting for the platform owner'), style: TextStyle(color: kMuted, fontSize: 12.5))),
                 Expanded(child: TextButton(onPressed: () => Navigator.pop(dx), child: mat.Text(L('إغلاق', 'Close'), style: TextStyle(color: kMuted)))),
+              ],
             ]),
           ),
         ]),
