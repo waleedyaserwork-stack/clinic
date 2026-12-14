@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:ui_web' as ui_web;
+import 'dart:js_util' as jsu;
 import 'dart:html' as html;
 
 import 'package:flutter/material.dart';
@@ -631,7 +632,7 @@ InputDecoration deco(String label, IconData icon) => InputDecoration(
       labelText: label,
       prefixIcon: Icon(icon, color: kMuted),
       filled: true,
-      fillColor: const Color(0xFFF8FAFC),
+      fillColor: isDark ? const Color(0xFF232838) : const Color(0xFFF8FAFC),
       border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kLine)),
       enabledBorder: OutlineInputBorder(
@@ -2763,11 +2764,26 @@ class TeethPage extends StatefulWidget {
 }
 
 class _TeethPageState extends State<TeethPage> {
+  // The 3D chart page reads this through window.parent.clinicCtx (same origin).
+  void _publishCtx() {
+    try {
+      final tok = sb.auth.currentSession?.accessToken ?? '';
+      jsu.setProperty(html.window, 'clinicCtx', jsu.jsify({
+        'token': tok,
+        'patientId': txt(widget.patient['id']),
+        'clinicId': widget.clinicId,
+        'supabaseUrl': supabaseUrl,
+        'anonKey': supabaseAnonKey,
+      }));
+    } catch (_) {}
+  }
+
   late Future<Map<String, dynamic>> f;
   String get pid => widget.patient['id'].toString();
   @override
   void initState() {
     super.initState();
+    _publishCtx();
     f = load();
   }
 
@@ -2822,7 +2838,7 @@ class _TeethPageState extends State<TeethPage> {
                 decoration: deco(L('اسم الخطة (مثلاً: علاج عصب، تقويم)', 'Plan (root canal, braces)'), Icons.medical_services_outlined).copyWith(
                   errorText: titleErr ? L('اكتب اسم الخطة', 'Enter a plan name') : null,
                   errorStyle: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 12),
-                  fillColor: titleErr ? const Color(0xFFFEECEC) : const Color(0xFFF8FAFC),
+                  fillColor: titleErr ? (isDark ? const Color(0xFF3A2430) : const Color(0xFFFEECEC)) : (isDark ? const Color(0xFF232838) : const Color(0xFFF8FAFC)),
                   prefixIcon: Icon(Icons.medical_services_outlined, color: titleErr ? const Color(0xFFDC2626) : kMuted),
                   errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.6)),
                   focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.6)),
