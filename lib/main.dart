@@ -6143,10 +6143,26 @@ class PatientHome extends StatefulWidget {
 
 class _PatientHomeState extends State<PatientHome> {
   late Future<Map<String, dynamic>> f;
+  static bool askedIntake = false;
   @override
   void initState() {
     super.initState();
     f = load();
+    WidgetsBinding.instance.addPostFrameCallback((_) => askIntakeOnce());
+  }
+
+  // First open: if the medical intake is still empty, ask for it right away (once per app run).
+  Future<void> askIntakeOnce() async {
+    if (askedIntake) return;
+    askedIntake = true;
+    try {
+      final me = await sb.from('patients').select('id').eq('clinic_id', widget.clinic['id'].toString()).limit(1).maybeSingle();
+      if (me == null) return;
+      final row = await sb.from('patient_intake').select('id').eq('patient_id', me['id']).maybeSingle();
+      if (row != null || !mounted) return;
+      final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => IntakeFormPage(clinicId: widget.clinic['id'].toString(), patientId: me['id'].toString())));
+      if (ok == true && mounted) toast(context, L('اتحفظت بياناتك الطبية ✅', 'Medical info saved ✅'));
+    } catch (_) {}
   }
 
   Future<Map<String, dynamic>> load() async {
@@ -10237,37 +10253,90 @@ class ToothPainter extends CustomPainter {
 }
 
 // Patient side: open my own medical chart to fill or correct it.
-class PatientIntakeTile extends StatelessWidget {
+class PatientIntakeTile extends StatefulWidget {
   final String clinicId;
   const PatientIntakeTile({super.key, required this.clinicId});
+  @override
+  State<PatientIntakeTile> createState() => _PatientIntakeTileState();
+}
+
+class _PatientIntakeTileState extends State<PatientIntakeTile> {
+  bool? filled;
+  Map? row;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final me = await sb.from('patients').select('id').eq('clinic_id', widget.clinicId).limit(1).maybeSingle();
+      if (me == null) {
+        if (mounted) setState(() => filled = true);
+        return;
+      }
+      final r = await sb.from('patient_intake').select().eq('patient_id', me['id']).maybeSingle();
+      if (mounted) setState(() { row = r; filled = r != null; });
+    } catch (_) {
+      if (mounted) setState(() => filled = true);
+    }
+  }
 
   Future<void> open(BuildContext context) async {
     try {
-      final me = await sb.from('patients').select('id').eq('clinic_id', clinicId).limit(1).maybeSingle();
+      final me = await sb.from('patients').select('id').eq('clinic_id', widget.clinicId).limit(1).maybeSingle();
       if (me == null) {
         if (context.mounted) toast(context, L('حسابك لسه بيتجهز، جرب كمان شوية.', 'Your profile is still being set up, try again shortly.'));
         return;
       }
-      final row = await sb.from('patient_intake').select().eq('patient_id', me['id']).maybeSingle();
       if (!context.mounted) return;
-      final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => IntakeFormPage(clinicId: clinicId, patientId: me['id'].toString(), existing: row)));
-      if (ok == true && context.mounted) toast(context, L('اتحفظت بياناتك الطبية ✅', 'Medical info saved ✅'));
+      final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => IntakeFormPage(clinicId: widget.clinicId, patientId: me['id'].toString(), existing: row)));
+      if (ok == true && context.mounted) {
+        toast(context, L('اتحفظت بياناتك الطبية ✅', 'Medical info saved ✅'));
+        load();
+      }
     } catch (_) {
       if (context.mounted) toast(context, L('مقدرتش أفتح بياناتك الطبية.', 'Could not open your medical info.'));
     }
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+    if (filled == null) return const SizedBox.shrink();
+    if (filled == false) {
+      return Padding(
         padding: const EdgeInsets.only(top: 12),
         child: Panel(
+          color: const Color(0xFFFFF7ED),
           onTap: () => open(context),
           child: Row(children: [
-            const Icon(Icons.assignment_rounded, color: kPrimary),
+            const Icon(Icons.assignment_late_rounded, color: kAmber),
             const SizedBox(width: 10),
-            Expanded(child: mat.Text(L('بياناتي الطبية (املأها أو عدّلها)', 'My medical info (fill or edit)'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk))),
-            Icon(Icons.chevron_left_rounded, color: kMuted),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                mat.Text(L('كمّل بياناتك الطبية', 'Complete your medical info'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                const SizedBox(height: 3),
+                mat.Text(L('دقيقتين، وبتساعد الدكتور قبل الكشف.', 'Takes two minutes and helps the doctor before your visit.'), style: TextStyle(color: kMuted, fontSize: 12.5)),
+              ]),
+            ),
+            const Icon(Icons.chevron_left_rounded, color: kAmber),
           ]),
         ),
       );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Panel(
+        onTap: () => open(context),
+        child: Row(children: [
+          const Icon(Icons.assignment_rounded, color: kPrimary),
+          const SizedBox(width: 10),
+          Expanded(child: mat.Text(L('بياناتي الطبية (املأها أو عدّلها)', 'My medical info (fill or edit)'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk))),
+          Icon(Icons.chevron_left_rounded, color: kMuted),
+        ]),
+      ),
+    );
+  }
 }
