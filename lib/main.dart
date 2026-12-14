@@ -2741,37 +2741,63 @@ class _TeethPageState extends State<TeethPage> {
     final toothC = TextEditingController(text: tooth ?? '');
     final total = TextEditingController();
     final n = TextEditingController(text: '3');
+    bool titleErr = false;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: mat.Text(L('خطة علاج جديدة', 'New treatment plan')),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            OutlinedButton.icon(
-              onPressed: () async {
-                final p = await pickProcedure(ctx, widget.clinicId);
-                if (p != null) {
-                  title.text = txt(p['name']);
-                  if (amt(p['price']) > 0) total.text = txt(p['price']);
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: mat.Text(L('خطة علاج جديدة', 'New treatment plan')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final p = await pickProcedure(ctx, widget.clinicId);
+                  if (p != null) {
+                    title.text = txt(p['name']);
+                    if (amt(p['price']) > 0) total.text = txt(p['price']);
+                    if (titleErr) setD(() => titleErr = false);
+                  }
+                },
+                icon: const Icon(Icons.price_change_outlined, size: 18),
+                label: mat.Text(L('اختار من قائمة الأسعار', 'Pick from price list')),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: title,
+                onChanged: (v) {
+                  if (titleErr && v.trim().isNotEmpty) setD(() => titleErr = false);
+                },
+                decoration: deco(L('اسم الخطة (مثلاً: علاج عصب، تقويم)', 'Plan (root canal, braces)'), Icons.medical_services_outlined).copyWith(
+                  errorText: titleErr ? L('اكتب اسم الخطة', 'Enter a plan name') : null,
+                  errorStyle: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600, fontSize: 12),
+                  fillColor: titleErr ? const Color(0xFFFEECEC) : const Color(0xFFF8FAFC),
+                  prefixIcon: Icon(Icons.medical_services_outlined, color: titleErr ? const Color(0xFFDC2626) : kMuted),
+                  errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.6)),
+                  focusedErrorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.6)),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(controller: toothC, decoration: deco(L('رقم السن (اختياري)', 'Tooth no. (optional)'), Icons.healing_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: n, keyboardType: TextInputType.number, decoration: deco(L('عدد الجلسات', 'Number of sessions'), Icons.format_list_numbered_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: total, keyboardType: TextInputType.number, decoration: deco(L('السعر الكلي للخطة', 'Total price'), Icons.payments_outlined)),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
+            FilledButton(
+              onPressed: () {
+                if (title.text.trim().isEmpty) {
+                  setD(() => titleErr = true);
+                  return;
                 }
+                Navigator.pop(ctx, true);
               },
-              icon: const Icon(Icons.price_change_outlined, size: 18),
-              label: mat.Text(L('اختار من قائمة الأسعار', 'Pick from price list')),
+              child: mat.Text(L('إنشاء', 'Create')),
             ),
-            const SizedBox(height: 10),
-            TextField(controller: title, decoration: deco(L('اسم الخطة (مثلاً: علاج عصب، تقويم)', 'Plan (root canal, braces)'), Icons.medical_services_outlined)),
-            const SizedBox(height: 10),
-            TextField(controller: toothC, decoration: deco(L('رقم السن (اختياري)', 'Tooth no. (optional)'), Icons.healing_rounded)),
-            const SizedBox(height: 10),
-            TextField(controller: n, keyboardType: TextInputType.number, decoration: deco(L('عدد الجلسات', 'Number of sessions'), Icons.format_list_numbered_rounded)),
-            const SizedBox(height: 10),
-            TextField(controller: total, keyboardType: TextInputType.number, decoration: deco(L('السعر الكلي للخطة', 'Total price'), Icons.payments_outlined)),
-          ]),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('إنشاء', 'Create'))),
-        ],
       ),
     );
     if (ok != true) return;
