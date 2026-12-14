@@ -22,7 +22,7 @@ const kPrimaryDark = Color(0xFF4B3FC4);
 const kCoral = Color(0xFFFF6B57);
 // ---------------- appearance (light / dark) ----------------
 final ValueNotifier<bool> gDark = ValueNotifier<bool>(false);
-bool get isDark => gDark.value;
+bool get isDark => false; // light theme only (dark mode removed)
 void setDark(bool v) {
   if (gDark.value == v) return;
   gDark.value = v;
@@ -85,7 +85,7 @@ void ensureMobileViewport() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  gDark.value = lsGet('theme') == 'dark';
+  // theme toggle removed: the app is light only
   // 3D tooth chart page: a standalone file that ships next to the app (web/teeth.html).
   ui_web.platformViewRegistry.registerViewFactory('teeth-chart-3d', (int viewId) {
     final f = html.IFrameElement()
@@ -664,7 +664,7 @@ InputDecoration deco(String label, IconData icon) => InputDecoration(
 class ClinicApp extends StatelessWidget {
   const ClinicApp({super.key});
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<String>(valueListenable: gLang, builder: (context, lang, _) => ValueListenableBuilder<bool>(valueListenable: gDark, builder: (context, dark, __) => MaterialApp(
+  Widget build(BuildContext context) => ValueListenableBuilder<String>(valueListenable: gLang, builder: (context, lang, _) => Builder(builder: (context) { const dark = false; return MaterialApp(
         title: 'العيادة',
         debugShowCheckedModeBanner: false,
         locale: Locale(lang),
@@ -692,7 +692,7 @@ class ClinicApp extends StatelessWidget {
           return inner;
         },
         home: const SplashGate(),
-      )));
+      );}));
 }
 
 // ---------------- shared widgets ----------------
@@ -7148,19 +7148,6 @@ class DoctorSettingsPage extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Panel(
-            child: Row(children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: kPrimary.withAlpha(24), shape: BoxShape.circle),
-                child: const Icon(Icons.palette_outlined, color: kPrimary),
-              ),
-              const SizedBox(width: 14),
-              Expanded(child: Text(L('المظهر', 'Appearance'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15))),
-              const ThemeToggle(),
-            ]),
-          ),
-          const SizedBox(height: 10),
-          Panel(
             onTap: () async {
               await sb.auth.signOut();
               if (context.mounted) Navigator.of(context).popUntil((r) => r.isFirst);
@@ -7582,15 +7569,6 @@ class PatientSettingsPage extends StatelessWidget {
               const SizedBox(width: 14),
               Expanded(child: Text(L('اللغة', 'Language'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15))),
               const LangToggle(),
-            ]),
-          ),
-          const SizedBox(height: 10),
-          Panel(
-            child: Row(children: [
-              Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: kPrimary.withAlpha(24), shape: BoxShape.circle), child: const Icon(Icons.palette_outlined, color: kPrimary)),
-              const SizedBox(width: 14),
-              Expanded(child: Text(L('المظهر', 'Appearance'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15))),
-              const ThemeToggle(),
             ]),
           ),
           const SizedBox(height: 10),
