@@ -19,9 +19,18 @@ const supabaseAnonKey = 'sb_publishable_Uop1Pwr-pUIrbIzDQEDI1g_fkgPvoVQ';
 const kPrimary = Color(0xFF6C5CE7);
 const kPrimaryDark = Color(0xFF4B3FC4);
 const kCoral = Color(0xFFFF6B57);
-const kBg = Color(0xFFF6F7FA);
-const kInk = Color(0xFF0F172A);
-const kMuted = Color(0xFF64748B);
+// ---------------- appearance (light / dark) ----------------
+final ValueNotifier<bool> gDark = ValueNotifier<bool>(false);
+bool get isDark => gDark.value;
+void setDark(bool v) {
+  if (gDark.value == v) return;
+  gDark.value = v;
+  lsSet('theme', v ? 'dark' : 'light');
+}
+Color get kBg => isDark ? const Color(0xFF0B0F15) : const Color(0xFFF6F7FA);
+Color get kInk => isDark ? const Color(0xFFE9EDF5) : const Color(0xFF0F172A);
+Color get kMuted => isDark ? const Color(0xFF98A2B3) : const Color(0xFF64748B);
+Color get kCard => isDark ? const Color(0xFF161B24) : Colors.white;
 const kLine = Color(0xFFE2E8F0);
 const kAmber = Color(0xFFB45309);
 
@@ -72,6 +81,7 @@ void ensureMobileViewport() {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  gDark.value = lsGet('theme') == 'dark';
   // 3D tooth chart page: a standalone file that ships next to the app (web/teeth.html).
   ui_web.platformViewRegistry.registerViewFactory('teeth-chart-3d', (int viewId) {
     final f = html.IFrameElement()
@@ -301,6 +311,33 @@ class Text extends StatelessWidget {
   Widget build(BuildContext context) => mat.Text(tr(data), style: style, textAlign: textAlign, maxLines: maxLines, overflow: overflow);
 }
 
+class ThemeToggle extends StatelessWidget {
+  const ThemeToggle({super.key});
+  Widget seg(bool dark, IconData icon, String label) {
+    final on = gDark.value == dark;
+    return GestureDetector(
+      onTap: () => setDark(dark),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(color: on ? kPrimary : Colors.transparent, borderRadius: BorderRadius.circular(18)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 15, color: on ? Colors.white : kMuted),
+          const SizedBox(width: 5),
+          mat.Text(label, style: TextStyle(color: on ? Colors.white : kMuted, fontWeight: FontWeight.w700, fontSize: 12.5)),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(color: isDark ? const Color(0xFF1D2430) : const Color(0xFFEDEFF5), borderRadius: BorderRadius.circular(20)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [seg(false, Icons.light_mode_rounded, L('فاتح', 'Light')), seg(true, Icons.dark_mode_rounded, L('داكن', 'Dark'))]),
+      );
+}
+
 class LangToggle extends StatelessWidget {
   const LangToggle({super.key});
   Widget seg(String code, String label) {
@@ -353,7 +390,8 @@ class HomeTopBar extends StatelessWidget {
   final IconData icon;
   final VoidCallback onTap;
   final String tooltip;
-  const HomeTopBar({super.key, required this.icon, required this.onTap, required this.tooltip});
+  final Widget? extra;
+  const HomeTopBar({super.key, required this.icon, required this.onTap, required this.tooltip, this.extra});
   @override
   Widget build(BuildContext context) => SafeArea(
         bottom: false,
@@ -367,6 +405,7 @@ class HomeTopBar extends StatelessWidget {
             const SizedBox(width: 10),
             const LangToggle(),
             const Spacer(),
+            if (extra != null) ...[extra!, const SizedBox(width: 8)],
             RoundBtn(icon, onTap: onTap, tooltip: tooltip),
           ]),
         ),
@@ -605,7 +644,7 @@ InputDecoration deco(String label, IconData icon) => InputDecoration(
 class ClinicApp extends StatelessWidget {
   const ClinicApp({super.key});
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<String>(valueListenable: gLang, builder: (context, lang, _) => MaterialApp(
+  Widget build(BuildContext context) => ValueListenableBuilder<String>(valueListenable: gLang, builder: (context, lang, _) => ValueListenableBuilder<bool>(valueListenable: gDark, builder: (context, dark, __) => MaterialApp(
         title: 'العيادة',
         debugShowCheckedModeBanner: false,
         locale: Locale(lang),
@@ -617,7 +656,8 @@ class ClinicApp extends StatelessWidget {
         ],
         theme: ThemeData(
           useMaterial3: true,
-          colorScheme: ColorScheme.fromSeed(seedColor: kPrimary),
+          brightness: dark ? Brightness.dark : Brightness.light,
+          colorScheme: ColorScheme.fromSeed(seedColor: kPrimary, brightness: dark ? Brightness.dark : Brightness.light),
           scaffoldBackgroundColor: Colors.transparent,
           fontFamily: lang == 'ar' ? 'IBMPlexArabic' : 'Jakarta',
           fontFamilyFallback: const ['IBMPlexArabic', 'Jakarta'],
@@ -625,14 +665,14 @@ class ClinicApp extends StatelessWidget {
         builder: (context, child) {
           final mq = MediaQuery.of(context);
           final inner = Container(
-            decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFFF8F9FC), Color(0xFFF3F4F9), Color(0xFFF6F7FA)], begin: Alignment.topCenter, end: Alignment.bottomCenter)),
+            decoration: BoxDecoration(gradient: LinearGradient(colors: dark ? const [Color(0xFF0B0F15), Color(0xFF0E131B), Color(0xFF0B0F15)] : const [Color(0xFFF8F9FC), Color(0xFFF3F4F9), Color(0xFFF6F7FA)], begin: Alignment.topCenter, end: Alignment.bottomCenter)),
             child: KeyedSubtree(key: ValueKey(lang), child: child ?? const SizedBox.shrink()),
           );
           // Full window on every screen size (computer included).
           return inner;
         },
         home: const SplashGate(),
-      ));
+      )));
 }
 
 // ---------------- shared widgets ----------------
@@ -678,7 +718,7 @@ class Panel extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(borderRadius: r, boxShadow: const [BoxShadow(color: Color(0x146C5CE7), blurRadius: 16, offset: Offset(0, 6))]),
       child: Material(
-        color: color ?? Colors.white,
+        color: color ?? kCard,
         shape: RoundedRectangleBorder(borderRadius: r),
         child: InkWell(onTap: onTap, borderRadius: r, child: Padding(padding: padding, child: child)),
       ),
@@ -692,7 +732,7 @@ class SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(4, 20, 4, 10),
-        child: Text(text, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
+        child: Text(text, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
       );
 }
 
@@ -707,7 +747,7 @@ class Empty extends StatelessWidget {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Icon(icon, size: 48, color: kMuted.withAlpha(120)),
             const SizedBox(height: 12),
-            Text(text, textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 15)),
+            Text(text, textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 15)),
           ]),
         ),
       );
@@ -817,16 +857,16 @@ class ApptTile extends StatelessWidget {
                   ),
                 ),
               if (showPatient && name.isNotEmpty)
-                Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk)),
+                Text(name, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk)),
               if (showPatient && phone.isNotEmpty)
-                Text(phone, style: const TextStyle(color: kMuted)),
+                Text(phone, style: TextStyle(color: kMuted)),
               if (!showPatient)
                 Text(fmtDay(a['starts_at']),
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kInk)),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kInk)),
               if (reason.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text('السبب: ' + reason, style: const TextStyle(color: kMuted)),
+                  child: Text('السبب: ' + reason, style: TextStyle(color: kMuted)),
                 ),
             ]),
           ),
@@ -865,9 +905,9 @@ class VisitCard extends StatelessWidget {
   Widget row(String label, String value) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(label, style: const TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w700)),
+          Text(label, style: TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w700)),
           const SizedBox(height: 2),
-          Text(value, style: const TextStyle(color: kInk, fontSize: 15, height: 1.4)),
+          Text(value, style: TextStyle(color: kInk, fontSize: 15, height: 1.4)),
         ]),
       );
 
@@ -887,7 +927,7 @@ class VisitCard extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(fmtFull(v['visit_date']),
-                style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
           ),
         ]),
         const Divider(height: 24, color: kLine),
@@ -910,13 +950,13 @@ class VisitCard extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(txt(m['medicine']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                    Text(txt(m['medicine']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
                     Builder(builder: (_) {
                       final parts = [txt(m['dose']), txt(m['frequency']), txt(m['duration'])]
                           .where((e) => e.isNotEmpty)
                           .toList();
                       if (parts.isEmpty) return const SizedBox.shrink();
-                      return Text(parts.join('  •  '), style: const TextStyle(color: kMuted));
+                      return Text(parts.join('  •  '), style: TextStyle(color: kMuted));
                     }),
                   ]),
                 ),
@@ -932,9 +972,9 @@ class VisitCard extends StatelessWidget {
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Row(children: [
-              const Icon(Icons.payments_outlined, size: 18, color: kMuted),
+              Icon(Icons.payments_outlined, size: 18, color: kMuted),
               const SizedBox(width: 6),
-              Text('الكشف: ' + money(fee), style: const TextStyle(color: kInk, fontWeight: FontWeight.w700)),
+              Text('الكشف: ' + money(fee), style: TextStyle(color: kInk, fontWeight: FontWeight.w700)),
               const SizedBox(width: 10),
               if (onPaid != null || onPayAmount != null)
                 ActionChip(
@@ -966,9 +1006,9 @@ class VisitCard extends StatelessWidget {
         }),
         if (v['follow_up_date'] != null)
           Row(children: [
-            const Icon(Icons.update_rounded, size: 18, color: kMuted),
+            Icon(Icons.update_rounded, size: 18, color: kMuted),
             const SizedBox(width: 6),
-            Text('المتابعة: ' + txt(v['follow_up_date']), style: const TextStyle(color: kInk)),
+            Text('المتابعة: ' + txt(v['follow_up_date']), style: TextStyle(color: kInk)),
           ]),
         if (items.isNotEmpty)
           Align(
@@ -1237,10 +1277,10 @@ class _AuthPageState extends State<AuthPage> {
               child: Column(children: [
                 const LogoMark(size: 96),
                 const SizedBox(height: 16),
-                const Text('د/ محمد العزب',
+                Text('د/ محمد العزب',
                     style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk)),
                 const SizedBox(height: 4),
-                const Text('احجز كشفك وتابع سجلك الطبي', style: TextStyle(color: kMuted)),
+                Text('احجز كشفك وتابع سجلك الطبي', style: TextStyle(color: kMuted)),
                 const SizedBox(height: 24),
                 Panel(
                   padding: const EdgeInsets.all(20),
@@ -1424,9 +1464,9 @@ class _PaymentSheetState extends State<PaymentSheet> {
         padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + MediaQuery.of(context).viewInsets.bottom),
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            mat.Text(L('تحصيل جديد', 'New payment'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kInk)),
+            mat.Text(L('تحصيل جديد', 'New payment'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kInk)),
             const SizedBox(height: 4),
-            mat.Text(widget.patientName, style: const TextStyle(color: kMuted)),
+            mat.Text(widget.patientName, style: TextStyle(color: kMuted)),
             const SizedBox(height: 14),
             TextField(controller: amount, keyboardType: TextInputType.number, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: kPrimary), decoration: deco(L('المبلغ المستلم (جنيه)', 'Amount received (EGP)'), Icons.payments_rounded)),
             const SizedBox(height: 12),
@@ -1584,7 +1624,7 @@ class _StaffNewPaymentState extends State<StaffNewPayment> {
   Widget build(BuildContext context) => Scaffold(
         appBar: pageBar(context, 'تحصيل جديد'),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-          mat.Text(L('ابحث عن المريض بالاسم أو التليفون، واضغط عليه.', 'Search the patient by name or phone, then tap.'), style: const TextStyle(color: kMuted)),
+          mat.Text(L('ابحث عن المريض بالاسم أو التليفون، واضغط عليه.', 'Search the patient by name or phone, then tap.'), style: TextStyle(color: kMuted)),
           const SizedBox(height: 10),
           TextField(controller: q, onChanged: (_) => search(), decoration: deco(L('اسم المريض أو التليفون', 'Patient name or phone'), Icons.search_rounded)),
           const SizedBox(height: 10),
@@ -1605,8 +1645,8 @@ class _StaffNewPaymentState extends State<StaffNewPayment> {
                         child: Row(children: [
                           Avatar(txt(p['full_name'])),
                           const SizedBox(width: 12),
-                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [mat.Text(txt(p['full_name']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)), mat.Text(txt(p['phone']), style: const TextStyle(color: kMuted, fontSize: 12.5))])),
-                          const Icon(Icons.chevron_left_rounded, color: kMuted),
+                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [mat.Text(txt(p['full_name']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)), mat.Text(txt(p['phone']), style: TextStyle(color: kMuted, fontSize: 12.5))])),
+                          Icon(Icons.chevron_left_rounded, color: kMuted),
                         ]),
                       ),
                     ),
@@ -1678,8 +1718,8 @@ class PaymentRow extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             mat.Text(pt is Map ? txt(pt['full_name']) : L('بدون مريض', 'No patient'), style: TextStyle(fontWeight: FontWeight.w700, color: voided ? kMuted : kInk, decoration: voided ? TextDecoration.lineThrough : null)),
-            mat.Text(fmtDay(p['created_at']) + '  •  ' + fmtTime(p['created_at']) + '  •  ' + methodLabel(txt(p['method'])), style: const TextStyle(color: kMuted, fontSize: 12.5)),
-            if (txt(p['note']).isNotEmpty) mat.Text(txt(p['note']), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+            mat.Text(fmtDay(p['created_at']) + '  •  ' + fmtTime(p['created_at']) + '  •  ' + methodLabel(txt(p['method'])), style: TextStyle(color: kMuted, fontSize: 12.5)),
+            if (txt(p['note']).isNotEmpty) mat.Text(txt(p['note']), style: TextStyle(color: kMuted, fontSize: 12.5)),
             if (voided) mat.Text(L('ملغي: ', 'Voided: ') + txt(p['void_reason']), style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12.5)),
           ]),
         ),
@@ -1794,7 +1834,7 @@ class _AccountsPageState extends State<AccountsPage> {
         f = load();
       });
 
-  Widget stat(String label, String value, Color c) => Expanded(child: Column(children: [mat.Text(value, style: TextStyle(color: c, fontWeight: FontWeight.w800, fontSize: 15)), mat.Text(label, style: const TextStyle(color: kMuted, fontSize: 11.5))]));
+  Widget stat(String label, String value, Color c) => Expanded(child: Column(children: [mat.Text(value, style: TextStyle(color: c, fontWeight: FontWeight.w800, fontSize: 15)), mat.Text(label, style: TextStyle(color: kMuted, fontSize: 11.5))]));
 
   Future<void> addExpense() async {
     final title = TextEditingController();
@@ -1841,9 +1881,9 @@ class _AccountsPageState extends State<AccountsPage> {
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            mat.Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: kInk)),
+            mat.Text(title, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17, color: kInk)),
             const SizedBox(height: 10),
-            Flexible(child: ListView(shrinkWrap: true, children: [for (final l in lines) Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: mat.Text(l, style: const TextStyle(color: kInk, height: 1.4)))])),
+            Flexible(child: ListView(shrinkWrap: true, children: [for (final l in lines) Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: mat.Text(l, style: TextStyle(color: kInk, height: 1.4)))])),
           ]),
         ),
       ),
@@ -1892,9 +1932,9 @@ class _AccountsPageState extends State<AccountsPage> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Container(padding: const EdgeInsets.all(7), decoration: BoxDecoration(color: col.withAlpha(28), borderRadius: BorderRadius.circular(11)), child: Icon(icon, color: col, size: 19)),
             const SizedBox(height: 8),
-            mat.Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
-            FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: mat.Text(value, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: kInk))),
-            mat.Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 11)),
+            mat.Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+            FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: mat.Text(value, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: kInk))),
+            mat.Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 11)),
           ]),
         ),
       );
@@ -1973,7 +2013,7 @@ class _AccountsPageState extends State<AccountsPage> {
                         child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                           const Icon(Icons.calendar_month_rounded, color: kPrimary, size: 20),
                           const SizedBox(width: 8),
-                          Flexible(child: mat.Text(pLabel, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk))),
+                          Flexible(child: mat.Text(pLabel, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk))),
                         ]),
                       ),
                     ),
@@ -2023,8 +2063,8 @@ class _AccountsPageState extends State<AccountsPage> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        mat.Text(L('الدرج فيه (كاش)', 'In the drawer (cash)'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
-                        mat.Text(L('الإيراد ناقص المحافظ والمصاريف والمشتريات، للفترة المختارة', 'Revenue minus wallets, expenses and purchases, for the selected period'), style: const TextStyle(color: kMuted, fontSize: 12)),
+                        mat.Text(L('الدرج فيه (كاش)', 'In the drawer (cash)'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                        mat.Text(L('الإيراد ناقص المحافظ والمصاريف والمشتريات، للفترة المختارة', 'Revenue minus wallets, expenses and purchases, for the selected period'), style: TextStyle(color: kMuted, fontSize: 12)),
                       ]),
                     ),
                     mat.Text(money(income - wallets - expTotal - purTotal), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 24, color: Color(0xFF16A34A))),
@@ -2143,7 +2183,7 @@ class _SecretaryAccountPageState extends State<SecretaryAccountPage> {
               SectionTitle(L('دفعات التسليم', 'Hand-overs')),
               if (sets.isEmpty) Empty(Icons.savings_outlined, L('مفيش تسليمات لسه', 'No hand-overs yet')),
               for (final x in sets)
-                Padding(padding: const EdgeInsets.only(bottom: 8), child: Panel(child: Row(children: [mat.Text(fmtDay(x['created_at']), style: const TextStyle(fontWeight: FontWeight.w600)), if (txt(x['note']).isNotEmpty) mat.Text('  •  ' + txt(x['note']), style: const TextStyle(color: kMuted)), const Spacer(), mat.Text('+' + money(x['amount']), style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w800))]))),
+                Padding(padding: const EdgeInsets.only(bottom: 8), child: Panel(child: Row(children: [mat.Text(fmtDay(x['created_at']), style: const TextStyle(fontWeight: FontWeight.w600)), if (txt(x['note']).isNotEmpty) mat.Text('  •  ' + txt(x['note']), style: TextStyle(color: kMuted)), Spacer(), mat.Text('+' + money(x['amount']), style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w800))]))),
               if (!widget.closed) OutlinedButton.icon(onPressed: addSettlement, icon: const Icon(Icons.add_rounded), label: Text(L('تسجيل تسليم جديد', 'Record a hand-over'))),
               SectionTitle(L('التحصيلات (${pays.length})', 'Payments (${pays.length})')),
               for (final p in pays)
@@ -2197,7 +2237,7 @@ class _StaffPageState extends State<StaffPage> {
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
           Panel(
             color: const Color(0xFFEFF4FF),
-            child: mat.Text(L('السكرتيرة تسجل حساب في التطبيق الأول (زي أي مريض برقم تليفونها)، وبعدين اكتب رقمها هنا. هتشوف الحجوزات وتسجل التحصيل بس، ومش هتشوف الملفات الطبية.', 'The secretary first signs up in the app with her phone, then enter her number here. She sees bookings and records payments only, not medical records.'), style: const TextStyle(color: kInk, height: 1.5)),
+            child: mat.Text(L('السكرتيرة تسجل حساب في التطبيق الأول (زي أي مريض برقم تليفونها)، وبعدين اكتب رقمها هنا. هتشوف الحجوزات وتسجل التحصيل بس، ومش هتشوف الملفات الطبية.', 'The secretary first signs up in the app with her phone, then enter her number here. She sees bookings and records payments only, not medical records.'), style: TextStyle(color: kInk, height: 1.5)),
           ),
           const SizedBox(height: 12),
           Panel(child: Column(children: [
@@ -2220,7 +2260,7 @@ class _StaffPageState extends State<StaffPage> {
                     child: Panel(child: Row(children: [
                       Avatar(txt(x['o_name'])),
                       const SizedBox(width: 12),
-                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [mat.Text(txt(x['o_name']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)), mat.Text(txt(x['o_phone']), style: const TextStyle(color: kMuted, fontSize: 12.5))])),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [mat.Text(txt(x['o_name']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)), mat.Text(txt(x['o_phone']), style: TextStyle(color: kMuted, fontSize: 12.5))])),
                       IconButton(
                         icon: const Icon(Icons.person_remove_rounded, color: Color(0xFFDC2626)),
                         onPressed: () async {
@@ -2600,7 +2640,7 @@ class _ProceduresPageState extends State<ProceduresPage> {
                     const SizedBox(height: 4),
                     mat.Text(L('الربح: ', 'Profit: ') + (pr <= 0 ? '-' : money(profit)), style: TextStyle(fontWeight: FontWeight.w800, color: pr <= 0 ? kMuted : profit >= 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626))),
                     const SizedBox(height: 4),
-                    mat.Text(L('الدخل في ساعة الكرسي: ', 'Income per chair hour: ') + (pr <= 0 ? '-' : money(hourly)), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                    mat.Text(L('الدخل في ساعة الكرسي: ', 'Income per chair hour: ') + (pr <= 0 ? '-' : money(hourly)), style: TextStyle(color: kMuted, fontSize: 12.5)),
                     if (chair <= 0) mat.Text(L('اكتب تكلفة دقيقة الكرسي فوق في الصفحة عشان الحساب يظهر صح.', 'Set the chair-minute cost on the page so the numbers are right.'), style: const TextStyle(color: kAmber, fontSize: 12)),
                   ]),
                 ),
@@ -2658,16 +2698,16 @@ class _ProceduresPageState extends State<ProceduresPage> {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Panel(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                mat.Text(L('تكلفة دقيقة الكرسي (جنيه)', 'Chair-minute cost (EGP)'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                mat.Text(L('تكلفة دقيقة الكرسي (جنيه)', 'Chair-minute cost (EGP)'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
                 const SizedBox(height: 4),
-                mat.Text(L('إيجار + كهرباء + مرتبات + أجهزة ÷ دقايق الشغل. مثال: 2.5 جنيه للدقيقة = 150 جنيه في الساعة.', 'Rent + power + salaries + equipment ÷ working minutes. Example: 2.5 per minute = 150 per hour.'), style: const TextStyle(color: kMuted, fontSize: 12, height: 1.4)),
+                mat.Text(L('إيجار + كهرباء + مرتبات + أجهزة ÷ دقايق الشغل. مثال: 2.5 جنيه للدقيقة = 150 جنيه في الساعة.', 'Rent + power + salaries + equipment ÷ working minutes. Example: 2.5 per minute = 150 per hour.'), style: TextStyle(color: kMuted, fontSize: 12, height: 1.4)),
                 const SizedBox(height: 8),
                 Row(children: [
                   SizedBox(width: 140, child: TextField(controller: chairCtl, keyboardType: TextInputType.number, decoration: deco(L('للدقيقة', 'Per minute'), Icons.timer_outlined))),
                   const SizedBox(width: 10),
                   FilledButton(onPressed: saveChair, child: mat.Text(L('حفظ', 'Save'))),
                   const SizedBox(width: 12),
-                  mat.Text(L('= ${money(chair * 60)} في الساعة', '= ${money(chair * 60)} per hour'), style: const TextStyle(color: kMuted)),
+                  mat.Text(L('= ${money(chair * 60)} في الساعة', '= ${money(chair * 60)} per hour'), style: TextStyle(color: kMuted)),
                 ]),
               ]),
             ),
@@ -2694,9 +2734,9 @@ class _ProceduresPageState extends State<ProceduresPage> {
                         child: Row(children: [
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              mat.Text(txt(p['name']), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                              mat.Text(txt(p['name']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
                               const SizedBox(height: 2),
-                              mat.Text(L('${p['minutes']} دقيقة  •  خامات ${money(p['materials_cost'])}  •  أقل سعر ${money(procMin(p, chair))}', '${p['minutes']} min  •  materials ${money(p['materials_cost'])}  •  min price ${money(procMin(p, chair))}'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                              mat.Text(L('${p['minutes']} دقيقة  •  خامات ${money(p['materials_cost'])}  •  أقل سعر ${money(procMin(p, chair))}', '${p['minutes']} min  •  materials ${money(p['materials_cost'])}  •  min price ${money(procMin(p, chair))}'), style: TextStyle(color: kMuted, fontSize: 12.5)),
                             ]),
                           ),
                           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -3132,7 +3172,7 @@ class _TeethPageState extends State<TeethPage> {
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: mat.Text(L('سن رقم $t', 'Tooth $t') + '  •  ' + toothName(t), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: kInk))),
+          Expanded(child: mat.Text(L('سن رقم $t', 'Tooth $t') + '  •  ' + toothName(t), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: kInk))),
           IconButton(onPressed: () => setState(() => sel = null), icon: const Icon(Icons.close_rounded)),
         ]),
         const SizedBox(height: 8),
@@ -3141,7 +3181,7 @@ class _TeethPageState extends State<TeethPage> {
           child: Wrap(spacing: 18, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.center, children: [
             Column(children: [
               SizedBox(width: 100, height: 160, child: CustomPaint(painter: _SidePainter(toothKind(t), upper, crownColor(st), st == 'missing'))),
-              mat.Text(L('منظر جانبي', 'Side view'), style: const TextStyle(color: kMuted, fontSize: 12)),
+              mat.Text(L('منظر جانبي', 'Side view'), style: TextStyle(color: kMuted, fontSize: 12)),
             ]),
             Column(children: [
               GestureDetector(
@@ -3165,12 +3205,12 @@ class _TeethPageState extends State<TeethPage> {
                   ]),
                 ),
               ),
-              mat.Text(L('منظر من فوق: اضغط على الوش', 'Top view: tap a surface'), style: const TextStyle(color: kMuted, fontSize: 12)),
+              mat.Text(L('منظر من فوق: اضغط على الوش', 'Top view: tap a surface'), style: TextStyle(color: kMuted, fontSize: 12)),
             ]),
           ]),
         ),
         const SizedBox(height: 12),
-        mat.Text(L('اختار الحالة، وبعدين اضغط على الوش (أو "السن كله"):', 'Pick a condition, then tap a surface (or "whole tooth"):'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+        mat.Text(L('اختار الحالة، وبعدين اضغط على الوش (أو "السن كله"):', 'Pick a condition, then tap a surface (or "whole tooth"):'), style: TextStyle(color: kMuted, fontSize: 12.5)),
         const SizedBox(height: 6),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final e in kToothStatus.entries)
@@ -3230,21 +3270,21 @@ class _TeethPageState extends State<TeethPage> {
                 Row(mainAxisSize: MainAxisSize.min, children: [
                   CircleAvatar(backgroundColor: e.value[2] as Color, radius: 6),
                   const SizedBox(width: 4),
-                  mat.Text(L(e.value[0] as String, e.value[1] as String), style: const TextStyle(fontSize: 12, color: kMuted)),
+                  mat.Text(L(e.value[0] as String, e.value[1] as String), style: TextStyle(fontSize: 12, color: kMuted)),
                 ]),
             ]);
             Widget head() => Panel(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    mat.Text(L('خريطة الأسنان (اضغط على أي سن لتفاصيله)', 'Tooth chart (tap a tooth for details)'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                    mat.Text(L('خريطة الأسنان (اضغط على أي سن لتفاصيله)', 'Tooth chart (tap a tooth for details)'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
                     const SizedBox(height: 6),
-                    mat.Text(L('أربع أرباع (الترقيم العالمي FDI، الكبار 11-48 والأطفال 51-85). كل سن بيظهر من 3 زوايا: الخد (من الجنب)، السطح اللي بنمضغ بيه (من فوق)، اللسان (من الجنب التاني). النقطة الحمرا = خطة علاج شغالة. النقطة الزرقا = علامات على أوجه السن أو ملاحظة.', 'Four quadrants (FDI numbering). Each tooth shows 3 views: cheek side, chewing surface (top) and tongue side. Coral dot = active plan. Blue dot = surface marks or a note.'), style: const TextStyle(color: kMuted, fontSize: 12, height: 1.5)),
+                    mat.Text(L('أربع أرباع (الترقيم العالمي FDI، الكبار 11-48 والأطفال 51-85). كل سن بيظهر من 3 زوايا: الخد (من الجنب)، السطح اللي بنمضغ بيه (من فوق)، اللسان (من الجنب التاني). النقطة الحمرا = خطة علاج شغالة. النقطة الزرقا = علامات على أوجه السن أو ملاحظة.', 'Four quadrants (FDI numbering). Each tooth shows 3 views: cheek side, chewing surface (top) and tongue side. Coral dot = active plan. Blue dot = surface marks or a note.'), style: TextStyle(color: kMuted, fontSize: 12, height: 1.5)),
                     const SizedBox(height: 8),
                     legend,
                     const SizedBox(height: 8),
                     Row(children: [
-                      const Icon(Icons.cake_rounded, size: 18, color: kMuted),
+                      Icon(Icons.cake_rounded, size: 18, color: kMuted),
                       const SizedBox(width: 6),
-                      Expanded(child: mat.Text(ageYears == null ? L('تاريخ الميلاد مش متسجل (نوع الخريطة بيتحدد بالسن لما تسجله)', 'Birth date not set (chart type follows age once set)') : L('العمر: ${ageYears!.floor()} سنة', 'Age: ${ageYears!.floor()} years'), style: const TextStyle(color: kMuted, fontSize: 12.5))),
+                      Expanded(child: mat.Text(ageYears == null ? L('تاريخ الميلاد مش متسجل (نوع الخريطة بيتحدد بالسن لما تسجله)', 'Birth date not set (chart type follows age once set)') : L('العمر: ${ageYears!.floor()} سنة', 'Age: ${ageYears!.floor()} years'), style: TextStyle(color: kMuted, fontSize: 12.5))),
                       TextButton(onPressed: pickBirth, child: mat.Text(ageYears == null ? L('سجّل تاريخ الميلاد', 'Set birth date') : L('تعديل', 'Edit'))),
                     ]),
                   ]),
@@ -3262,7 +3302,7 @@ class _TeethPageState extends State<TeethPage> {
                   Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 0, 100), children: [head(), const SizedBox(height: 12), chart3d(left), plansList()])),
                   const SizedBox(width: 16),
                   SizedBox(width: 400, child: ListView(padding: const EdgeInsets.fromLTRB(0, 4, 16, 100), children: [
-                    sel != null ? detailPanel(sel!, planned) : Panel(child: Padding(padding: const EdgeInsets.all(20), child: Center(child: mat.Text(L('اضغط على أي سن علشان تشوف تفاصيله وتحدد حالته.', 'Tap a tooth to see its details and set its condition.'), textAlign: TextAlign.center, style: const TextStyle(color: kMuted))))),
+                    sel != null ? detailPanel(sel!, planned) : Panel(child: Padding(padding: const EdgeInsets.all(20), child: Center(child: mat.Text(L('اضغط على أي سن علشان تشوف تفاصيله وتحدد حالته.', 'Tap a tooth to see its details and set its condition.'), textAlign: TextAlign.center, style: TextStyle(color: kMuted))))),
                   ])),
                 ]);
               }
@@ -3289,7 +3329,7 @@ class _TeethPageState extends State<TeethPage> {
       child: Panel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Expanded(child: mat.Text(txt(p['title']) + (txt(p['tooth']).isEmpty ? '' : '  •  ' + L('سن ', 'Tooth ') + txt(p['tooth'])), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: kInk))),
+            Expanded(child: mat.Text(txt(p['title']) + (txt(p['tooth']).isEmpty ? '' : '  •  ' + L('سن ', 'Tooth ') + txt(p['tooth'])), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: kInk))),
             mat.Text(p['status'] == 'done' ? L('خلصت', 'Done') : p['status'] == 'cancelled' ? L('ملغية', 'Cancelled') : L('شغالة', 'Active'), style: TextStyle(color: col, fontWeight: FontWeight.w800, fontSize: 12.5)),
             PopupMenuButton<String>(
               onSelected: (v) async {
@@ -3314,7 +3354,7 @@ class _TeethPageState extends State<TeethPage> {
           const SizedBox(height: 6),
           ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: ss.isEmpty ? 0 : done / ss.length, minHeight: 8, backgroundColor: kLine, color: col)),
           const SizedBox(height: 6),
-          mat.Text(L('$done من ${ss.length} جلسات  •  السعر الكلي ${money(p['total'])}', '$done of ${ss.length} sessions  •  Total ${money(p['total'])}'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+          mat.Text(L('$done من ${ss.length} جلسات  •  السعر الكلي ${money(p['total'])}', '$done of ${ss.length} sessions  •  Total ${money(p['total'])}'), style: TextStyle(color: kMuted, fontSize: 12.5)),
           const SizedBox(height: 6),
           for (final s in ss)
             ListTile(
@@ -3324,7 +3364,7 @@ class _TeethPageState extends State<TeethPage> {
               leading: Icon(s['done'] == true ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded, color: s['done'] == true ? const Color(0xFF16A34A) : kMuted),
               title: mat.Text(txt(s['title']), style: TextStyle(fontWeight: FontWeight.w700, decoration: s['done'] == true ? TextDecoration.lineThrough : null)),
               subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                if (txt(s['work']).isNotEmpty) mat.Text(txt(s['work']), style: const TextStyle(color: kInk, height: 1.4)),
+                if (txt(s['work']).isNotEmpty) mat.Text(txt(s['work']), style: TextStyle(color: kInk, height: 1.4)),
                 mat.Text([if (amt(s['amount']) > 0) money(s['amount']), if (s['scheduled_on'] != null) txt(s['scheduled_on'])].join('  •  ')),
               ]),
               trailing: s['done'] == true || p['status'] != 'active' ? null : FilledButton.tonal(onPressed: () => completeSession(p, s as Map), child: mat.Text(L('تمت', 'Done'))),
@@ -3375,8 +3415,8 @@ class _PatientPickerPageState extends State<PatientPickerPage> {
                       child: Row(children: [
                         Avatar(txt(p['full_name']), size: 38),
                         const SizedBox(width: 12),
-                        Expanded(child: mat.Text(txt(p['full_name']), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk))),
-                        mat.Text(txt(p['phone']), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                        Expanded(child: mat.Text(txt(p['full_name']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk))),
+                        mat.Text(txt(p['phone']), style: TextStyle(color: kMuted, fontSize: 12.5)),
                       ]),
                     ),
                   ),
@@ -3476,7 +3516,7 @@ class _DoctorShellState extends State<DoctorShell> {
                   child: Row(children: [
                     const ClipOval(child: LogoMark(size: 44)),
                     const SizedBox(width: 10),
-                    Expanded(child: mat.Text(txt(widget.clinic['name']).isEmpty ? L('العيادة', 'Clinic') : txt(widget.clinic['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+                    Expanded(child: mat.Text(txt(widget.clinic['name']).isEmpty ? L('العيادة', 'Clinic') : txt(widget.clinic['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
                     if (overlay) IconButton(onPressed: () => setState(() => open = false), icon: const Icon(Icons.close_rounded)),
                   ]),
                 ),
@@ -3586,7 +3626,7 @@ Widget pageHeader(String title, {List<Widget> actions = const []}) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
         child: Row(children: [
-          Expanded(child: mat.Text(title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: kInk))),
+          Expanded(child: mat.Text(title, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: kInk))),
           ...actions,
         ]),
       ),
@@ -3731,12 +3771,12 @@ class _AuditPageState extends State<AuditPage> {
                         Row(children: [
                           Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3), decoration: BoxDecoration(color: color.withAlpha(28), borderRadius: BorderRadius.circular(10)), child: mat.Text(label, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 12.5))),
                           const SizedBox(width: 8),
-                          Expanded(child: mat.Text(tn == null ? txt(r['table_name']) : L(tn[0], tn[1]), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk))),
-                          mat.Text(fmtFull(r['created_at']), style: const TextStyle(color: kMuted, fontSize: 11.5)),
+                          Expanded(child: mat.Text(tn == null ? txt(r['table_name']) : L(tn[0], tn[1]), style: TextStyle(fontWeight: FontWeight.w700, color: kInk))),
+                          mat.Text(fmtFull(r['created_at']), style: TextStyle(color: kMuted, fontSize: 11.5)),
                         ]),
                         const SizedBox(height: 6),
-                        mat.Text(L('بواسطة: ', 'By: ') + who, style: const TextStyle(color: kMuted, fontSize: 12.5)),
-                        if (detail(r).isNotEmpty) ...[const SizedBox(height: 4), mat.Text(detail(r), style: const TextStyle(color: kInk, fontSize: 13.5, height: 1.5))],
+                        mat.Text(L('بواسطة: ', 'By: ') + who, style: TextStyle(color: kMuted, fontSize: 12.5)),
+                        if (detail(r).isNotEmpty) ...[const SizedBox(height: 4), mat.Text(detail(r), style: TextStyle(color: kInk, fontSize: 13.5, height: 1.5))],
                       ]),
                     ),
                   );
@@ -3838,8 +3878,8 @@ class _DebtsPageState extends State<DebtsPage> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            mat.Text(txt(r['name']).isEmpty ? '-' : txt(r['name']), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
-                            mat.Text(L('${r['items']} بند غير مدفوع', '${r['items']} unpaid item(s)'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                            mat.Text(txt(r['name']).isEmpty ? '-' : txt(r['name']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                            mat.Text(L('${r['items']} بند غير مدفوع', '${r['items']} unpaid item(s)'), style: TextStyle(color: kMuted, fontSize: 12.5)),
                           ]),
                         ),
                         mat.Text(money(r['owed']), style: const TextStyle(fontWeight: FontWeight.w900, color: kCoral, fontSize: 15)),
@@ -3967,7 +4007,7 @@ class _ReportsPageState extends State<ReportsPage> {
             final income = visitsIncome + payIncome + chgIncome;
             final spent = exps.fold<double>(0, (a, x) => a + amt(x['amount']));
             final owed = vis.fold<double>(0, (a, v) => a + vOwed(v)) + chg.fold<double>(0, (a, c) => a + (amt(c['amount']) - amt(c['paid_amount']) > 0 ? amt(c['amount']) - amt(c['paid_amount']) : 0));
-            Widget stat(String label, String value, Color col) => Expanded(child: Column(children: [mat.Text(value, style: TextStyle(color: col, fontWeight: FontWeight.w900, fontSize: 16)), const SizedBox(height: 2), mat.Text(label, textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 12))]));
+            Widget stat(String label, String value, Color col) => Expanded(child: Column(children: [mat.Text(value, style: TextStyle(color: col, fontWeight: FontWeight.w900, fontSize: 16)), const SizedBox(height: 2), mat.Text(label, textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 12))]));
             Widget exp(String label, String file, List<List<dynamic>> rows) => OutlinedButton.icon(
                   onPressed: () => downloadCsv(file + '_' + tag + '.csv', rows),
                   icon: const Icon(Icons.download_rounded, size: 18),
@@ -4009,7 +4049,7 @@ class _ReportsPageState extends State<ReportsPage> {
                 ]),
               ]),
               const SizedBox(height: 10),
-              mat.Text(L('الدخل بيتحسب بنفس طريقة شاشة الحسابات: المدفوع من الكشوفات + مدفوعات السكرتارية + المدفوع من البنود.', 'Income uses the same rule as the Accounts screen: paid visits + secretary payments + paid procedures.'), style: const TextStyle(color: kMuted, fontSize: 12, height: 1.5)),
+              mat.Text(L('الدخل بيتحسب بنفس طريقة شاشة الحسابات: المدفوع من الكشوفات + مدفوعات السكرتارية + المدفوع من البنود.', 'Income uses the same rule as the Accounts screen: paid visits + secretary payments + paid procedures.'), style: TextStyle(color: kMuted, fontSize: 12, height: 1.5)),
             ]);
           },
         ),
@@ -4209,7 +4249,7 @@ class _MonthVisitsPageState extends State<MonthVisitsPage> {
               Panel(
                 color: kPrimary.withAlpha(20),
                 child: Row(children: [
-                  Text(L('${list.length} زيارة', '${list.length} visits'), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                  Text(L('${list.length} زيارة', '${list.length} visits'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
                   const Spacer(),
                   Text('الإجمالي: ' + money(total), style: const TextStyle(fontWeight: FontWeight.w900, color: kPrimaryDark)),
                 ]),
@@ -4227,8 +4267,8 @@ class _MonthVisitsPageState extends State<MonthVisitsPage> {
                           child: Row(children: [
                             Avatar(txt(v['patients']['full_name']), size: 30),
                             const SizedBox(width: 8),
-                            Text(txt(v['patients']['full_name']), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
-                            const Icon(Icons.chevron_left_rounded, color: kMuted),
+                            Text(txt(v['patients']['full_name']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                            Icon(Icons.chevron_left_rounded, color: kMuted),
                           ]),
                         ),
                       ),
@@ -4389,9 +4429,9 @@ class _DoctorTodayState extends State<DoctorToday> {
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
-                FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: Text(value, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk))),
+                FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: Text(value, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk))),
               ]),
             ),
           ]),
@@ -4412,7 +4452,7 @@ class _DoctorTodayState extends State<DoctorToday> {
       padding: const EdgeInsets.all(18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: Text(L('الإيراد', 'Revenue'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+          Expanded(child: Text(L('الإيراد', 'Revenue'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(color: kPrimary.withAlpha(24), borderRadius: BorderRadius.circular(10)),
@@ -4421,16 +4461,16 @@ class _DoctorTodayState extends State<DoctorToday> {
         ]),
         const SizedBox(height: 8),
         Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Text(money(total), style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, color: kInk)),
+          Text(money(total), style: TextStyle(fontSize: 30, fontWeight: FontWeight.w900, color: kInk)),
           const SizedBox(width: 6),
-          Padding(padding: const EdgeInsets.only(bottom: 5), child: Text(L('جنيه', 'EGP'), style: const TextStyle(color: kMuted, fontSize: 13))),
+          Padding(padding: const EdgeInsets.only(bottom: 5), child: Text(L('جنيه', 'EGP'), style: TextStyle(color: kMuted, fontSize: 13))),
         ]),
         const SizedBox(height: 14),
         SizedBox(height: 120, width: double.infinity, child: Directionality(textDirection: TextDirection.ltr, child: CustomPaint(painter: _AreaPainter(days)))),
         const SizedBox(height: 8),
         Directionality(
           textDirection: TextDirection.ltr,
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [for (final l in labels) Text(l, style: const TextStyle(color: kMuted, fontSize: 11))]),
+          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [for (final l in labels) Text(l, style: TextStyle(color: kMuted, fontSize: 11))]),
         ),
       ]),
     );
@@ -4443,8 +4483,8 @@ class _DoctorTodayState extends State<DoctorToday> {
       padding: const EdgeInsets.all(18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: Text(L('أكتر الخدمات', 'Top services'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
-          Text(L('آخر 30 يوم', 'Last 30 days'), style: const TextStyle(color: kMuted, fontSize: 12)),
+          Expanded(child: Text(L('أكتر الخدمات', 'Top services'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+          Text(L('آخر 30 يوم', 'Last 30 days'), style: TextStyle(color: kMuted, fontSize: 12)),
         ]),
         const SizedBox(height: 12),
         Center(
@@ -4454,20 +4494,20 @@ class _DoctorTodayState extends State<DoctorToday> {
             child: Stack(alignment: Alignment.center, children: [
               CustomPaint(size: const Size(150, 150), painter: _DonutPainter([for (final e in top) e.value], cols)),
               Column(mainAxisSize: MainAxisSize.min, children: [
-                Text(top.length.toString(), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: kInk)),
-                Text(L('خدمات', 'services'), style: const TextStyle(color: kMuted, fontSize: 12)),
+                Text(top.length.toString(), style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: kInk)),
+                Text(L('خدمات', 'services'), style: TextStyle(color: kMuted, fontSize: 12)),
               ]),
             ]),
           ),
         ),
         const SizedBox(height: 12),
-        if (top.isEmpty) Center(child: Text(L('لسه مفيش بيانات', 'No data yet'), style: const TextStyle(color: kMuted, fontSize: 13))),
+        if (top.isEmpty) Center(child: Text(L('لسه مفيش بيانات', 'No data yet'), style: TextStyle(color: kMuted, fontSize: 13))),
         Wrap(spacing: 14, runSpacing: 6, children: [
           for (int i = 0; i < top.length; i++)
             Row(mainAxisSize: MainAxisSize.min, children: [
               Container(width: 9, height: 9, decoration: BoxDecoration(color: cols[i], shape: BoxShape.circle)),
               const SizedBox(width: 6),
-              ConstrainedBox(constraints: const BoxConstraints(maxWidth: 140), child: Text(top[i].key, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: kMuted))),
+              ConstrainedBox(constraints: const BoxConstraints(maxWidth: 140), child: Text(top[i].key, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: kMuted))),
             ]),
         ]),
       ]),
@@ -4495,8 +4535,8 @@ class _DoctorTodayState extends State<DoctorToday> {
             return RefreshIndicator(
               onRefresh: () async => reload(),
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
-                mat.Text(L('لوحة التحكم  •  Dashboard', 'Dashboard'), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk)),
-                mat.Text(L('أهلاً يا دكتور 👋  ', 'Hello, Doctor 👋  ') + DateFormat('EEEE d MMMM', loc).format(DateTime.now()), style: const TextStyle(color: kMuted, fontSize: 13.5)),
+                mat.Text(L('لوحة التحكم  •  Dashboard', 'Dashboard'), style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk)),
+                mat.Text(L('أهلاً يا دكتور 👋  ', 'Hello, Doctor 👋  ') + DateFormat('EEEE d MMMM', loc).format(DateTime.now()), style: TextStyle(color: kMuted, fontSize: 13.5)),
                 const SizedBox(height: 14),
                 pair(
                   tile(L('حجوزات النهاردة', 'Appointments today'), live.length.toString(), Icons.event_available_rounded, const Color(0xFF3B82F6),
@@ -4654,7 +4694,7 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
                 final kids = <Widget>[
                   Padding(
                     padding: const EdgeInsets.fromLTRB(4, 0, 4, 0),
-                    child: mat.Text(L('${list.length} حجز', '${list.length} bookings'), style: const TextStyle(color: kMuted, fontWeight: FontWeight.w600)),
+                    child: mat.Text(L('${list.length} حجز', '${list.length} bookings'), style: TextStyle(color: kMuted, fontWeight: FontWeight.w600)),
                   ),
                 ];
                 String lastDay = '';
@@ -4855,16 +4895,16 @@ class _PatientsTabState extends State<PatientsTab> {
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Row(children: [
-                                Flexible(child: Text(txt(p['full_name']), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk))),
+                                Flexible(child: Text(txt(p['full_name']), overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk))),
                                 if (hasOrtho.contains(txt(p['id']))) miniIcon(Icons.sentiment_satisfied_alt_rounded, const Color(0xFF7C3AED), L('تقويم', 'Ortho'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: p as Map)))),
                                 if (hasTeeth.contains(txt(p['id']))) miniIcon(Icons.healing_rounded, kPrimary, L('ماكيت الأسنان', 'Tooth chart'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => TeethPage(clinicId: widget.clinicId, patient: p as Map)))),
                                 if (hasDebt.contains(txt(p['id']))) miniIcon(Icons.account_balance_wallet_rounded, kCoral, L('عليه فلوس', 'Has balance'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => PatientDetail(p: p, clinicId: widget.clinicId)))),
                               ]),
-                              Text(txt(p['phone']) + '  •  ' + L('${visitsOf(p as Map)} زيارة', '${visitsOf(p)} visits'), style: const TextStyle(color: kMuted)),
+                              Text(txt(p['phone']) + '  •  ' + L('${visitsOf(p as Map)} زيارة', '${visitsOf(p)} visits'), style: TextStyle(color: kMuted)),
                               if (txt(p['chronic_conditions']).isNotEmpty) Text(L('أمراض مزمنة: ', 'Chronic: ') + txt(p['chronic_conditions']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kCoral, fontSize: 12.5, fontWeight: FontWeight.w600)),
                             ]),
                           ),
-                          const Icon(Icons.chevron_left_rounded, color: kMuted),
+                          Icon(Icons.chevron_left_rounded, color: kMuted),
                         ]),
                       ),
                     ),
@@ -4928,7 +4968,7 @@ class _PatientDetailState extends State<PatientDetail> {
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
                                 child: Row(children: [
-                                  Expanded(child: mat.Text(L('الحسابات: ', 'Accounts: ') + txt(p['full_name']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk))),
+                                  Expanded(child: mat.Text(L('الحسابات: ', 'Accounts: ') + txt(p['full_name']), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk))),
                                   IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
                                 ]),
                               ),
@@ -5052,9 +5092,9 @@ class _PatientDetailState extends State<PatientDetail> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
-                      Flexible(child: Text(txt(p['full_name']), overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: kInk))),
+                      Flexible(child: Text(txt(p['full_name']), overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: kInk))),
                     ]),
-                    Text(txt(p['phone']) + '  •  ' + L('$visitCount زيارة', '$visitCount visits'), style: const TextStyle(color: kMuted)),
+                    Text(txt(p['phone']) + '  •  ' + L('$visitCount زيارة', '$visitCount visits'), style: TextStyle(color: kMuted)),
                   ]),
                 ),
                 if (txt(p['phone']).isNotEmpty)
@@ -5097,14 +5137,14 @@ class _PatientDetailState extends State<PatientDetail> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(fmtDay(v['visit_date']), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                            Text(fmtDay(v['visit_date']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
                             if (txt(v['diagnosis']).isNotEmpty || txt(v['complaint']).isNotEmpty)
-                              Text(txt(v['diagnosis']).isNotEmpty ? txt(v['diagnosis']) : txt(v['complaint']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kMuted, fontSize: 13)),
+                              Text(txt(v['diagnosis']).isNotEmpty ? txt(v['diagnosis']) : txt(v['complaint']), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 13)),
                           ]),
                         ),
                         if (amt(v['fee']) > 0) Text(vOwed(v) <= 0 ? '✓' : money(vOwed(v)), style: TextStyle(fontWeight: FontWeight.w800, color: vOwed(v) <= 0 ? const Color(0xFF16A34A) : kCoral)),
                         PopupMenuButton<String>(
-                          icon: const Icon(Icons.more_vert_rounded, color: kMuted),
+                          icon: Icon(Icons.more_vert_rounded, color: kMuted),
                           onSelected: (x) async {
                             final done = x == 'edit' ? await editVisitDialog(context, v as Map) : await deleteVisitDialog(context, v as Map);
                             if (done) setState(() => f = load());
@@ -5245,7 +5285,7 @@ class _PatientChargesState extends State<PatientCharges> {
             Panel(
               child: Column(children: [
                 Row(children: [
-                  Expanded(child: Text(owed > 0.5 ? 'عليه باقي' : 'مفيش باقي عليه', style: const TextStyle(fontWeight: FontWeight.w700, color: kInk))),
+                  Expanded(child: Text(owed > 0.5 ? 'عليه باقي' : 'مفيش باقي عليه', style: TextStyle(fontWeight: FontWeight.w700, color: kInk))),
                   Text(money(owed), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: owed > 0.5 ? const Color(0xFFDC2626) : const Color(0xFF16A34A))),
                 ]),
                 for (final x in ch)
@@ -5254,8 +5294,8 @@ class _PatientChargesState extends State<PatientCharges> {
                     child: Row(children: [
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(txt(x['title']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-                          Text(kindName(txt(x['kind'])) + '  •  ' + fmtDay(x['created_at']) + '  •  ' + money(x['amount']) + '  •  مدفوع ' + money(x['paid_amount']), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                          Text(txt(x['title']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                          Text(kindName(txt(x['kind'])) + '  •  ' + fmtDay(x['created_at']) + '  •  ' + money(x['amount']) + '  •  مدفوع ' + money(x['paid_amount']), style: TextStyle(color: kMuted, fontSize: 12.5)),
                         ]),
                       ),
                       if (amt(x['amount']) - amt(x['paid_amount']) > 0.001)
@@ -5591,7 +5631,7 @@ class _AddVisitState extends State<AddVisit> {
               ),
               const SizedBox(height: 10),
               TextField(controller: paidNow, keyboardType: TextInputType.number, decoration: deco('المدفوع فعلا (سيبه فاضي = دفع كامل)', Icons.price_check_rounded)),
-              const Padding(padding: EdgeInsets.only(top: 6), child: Text('لو دفع أقل، الباقي بيتسجل عليه ديون للمريض.', style: TextStyle(color: kMuted, fontSize: 12.5))),
+              Padding(padding: EdgeInsets.only(top: 6), child: Text('لو دفع أقل، الباقي بيتسجل عليه ديون للمريض.', style: TextStyle(color: kMuted, fontSize: 12.5))),
               const SizedBox(height: 10),
               for (int k = 0; k < extras.length; k++)
                 Padding(
@@ -5724,9 +5764,9 @@ class _FollowUpPickerState extends State<FollowUpPicker> {
               : days.isEmpty
                   ? const SizedBox(height: 220, child: Center(child: Text('مفيش مواعيد في الجدول حاليا')))
                   : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      const Text('حجز المتابعة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: kInk)),
+                      Text('حجز المتابعة', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: kInk)),
                       const SizedBox(height: 4),
-                      const Text('اليوم مضبوط على بعد 5 أيام، وممكن تغيّره', style: TextStyle(color: kMuted)),
+                      Text('اليوم مضبوط على بعد 5 أيام، وممكن تغيّره', style: TextStyle(color: kMuted)),
                       const SizedBox(height: 12),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -5753,7 +5793,7 @@ class _FollowUpPickerState extends State<FollowUpPicker> {
                           if (s.connectionState != ConnectionState.done) return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
                           if (s.hasError) return Text(s.error.toString(), style: const TextStyle(color: Color(0xFFDC2626)));
                           final list = s.data!;
-                          if (list.isEmpty) return const Padding(padding: EdgeInsets.all(12), child: Text('مفيش مواعيد فاضية في اليوم ده، اختار يوم تاني', style: TextStyle(color: kMuted)));
+                          if (list.isEmpty) return Padding(padding: EdgeInsets.all(12), child: Text('مفيش مواعيد فاضية في اليوم ده، اختار يوم تاني', style: TextStyle(color: kMuted)));
                           return Wrap(spacing: 8, runSpacing: 8, children: [
                             for (final r in list)
                               ChoiceChip(
@@ -6011,6 +6051,7 @@ class _PatientHomeState extends State<PatientHome> {
     return Scaffold(
       body: Column(children: [
         HomeTopBar(
+          extra: RoundBtn(Icons.settings_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PatientSettingsPage())), tooltip: L('الإعدادات', 'Settings')),
           icon: Icons.logout_rounded,
           tooltip: 'خروج',
           onTap: () async {
@@ -6038,8 +6079,8 @@ class _PatientHomeState extends State<PatientHome> {
               return RefreshIndicator(
                 onRefresh: () async => setState(() => f = load()),
                 child: ListView(padding: const EdgeInsets.fromLTRB(20, 16, 20, 24), children: [
-                  mat.Text(L('أهلاً', 'Hello'), style: const TextStyle(fontSize: 26, color: kInk, fontWeight: FontWeight.w300)),
-                  mat.Text(first.isEmpty ? '👋' : first + ' 👋', style: const TextStyle(fontSize: 30, color: kInk, fontWeight: FontWeight.w800)),
+                  mat.Text(L('أهلاً', 'Hello'), style: TextStyle(fontSize: 26, color: kInk, fontWeight: FontWeight.w300)),
+                  mat.Text(first.isEmpty ? '👋' : first + ' 👋', style: TextStyle(fontSize: 30, color: kInk, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 16),
                   Row(children: [
                     chip(Icons.add_rounded, 'احجز ميعاد', widget.goBook, primary: true),
@@ -6047,13 +6088,11 @@ class _PatientHomeState extends State<PatientHome> {
                     chip(Icons.event_rounded, 'مواعيدي', widget.goAppts),
                     const SizedBox(width: 10),
                     chip(Icons.history_rounded, 'زياراتي', widget.goVisits),
-                    const SizedBox(width: 10),
-                    chip(Icons.alarm_rounded, 'تذكيراتي', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RemindersPage()))),
                   ]),
                   PatientIntakeTile(clinicId: widget.clinic['id'].toString()),
                   const SectionTitle('ميعادك الجاي'),
                   if (next.isEmpty)
-                    Panel(child: Text('مفيش ميعاد محجوز. اضغط احجز ميعاد.', style: const TextStyle(color: kMuted)))
+                    Panel(child: Text('مفيش ميعاد محجوز. اضغط احجز ميعاد.', style: TextStyle(color: kMuted)))
                   else
                     Container(
                       padding: const EdgeInsets.all(18),
@@ -6080,16 +6119,16 @@ class _PatientHomeState extends State<PatientHome> {
                       const SizedBox(width: 14),
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          mat.Text(doctorName(c), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: kInk)),
-                          mat.Text(doctorSpecialty(c), style: const TextStyle(color: kMuted, fontSize: 13)),
+                          mat.Text(doctorName(c), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: kInk)),
+                          mat.Text(doctorSpecialty(c), style: TextStyle(color: kMuted, fontSize: 13)),
                           mat.Text(clinicName(c), style: const TextStyle(color: kPrimary, fontSize: 12.5, fontWeight: FontWeight.w600)),
                         ]),
                       ),
-                      const Icon(Icons.chevron_left_rounded, color: kMuted),
+                      Icon(Icons.chevron_left_rounded, color: kMuted),
                     ]),
                   ),
                   const SectionTitle('آخر زيارة'),
-                  if (last.isEmpty) Panel(child: Text('لسه مفيش زيارات متسجلة.', style: const TextStyle(color: kMuted))) else VisitCard(v: last.first, patientName: name),
+                  if (last.isEmpty) Panel(child: Text('لسه مفيش زيارات متسجلة.', style: TextStyle(color: kMuted))) else VisitCard(v: last.first, patientName: name),
                 ]),
               );
             },
@@ -6427,9 +6466,9 @@ class _FollowUpsState extends State<FollowUps> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk)),
+                              Text(name, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk)),
                               Text(txt(v['follow_up_date']) + (txt(v['diagnosis']).isEmpty ? '' : '  •  ' + txt(v['diagnosis'])),
-                                  style: const TextStyle(color: kMuted), maxLines: 1, overflow: TextOverflow.ellipsis),
+                                  style: TextStyle(color: kMuted), maxLines: 1, overflow: TextOverflow.ellipsis),
                               const SizedBox(height: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
@@ -6481,8 +6520,8 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
           child: Column(children: [
             Icon(icon, color: kPrimary, size: 22),
             const SizedBox(height: 6),
-            FittedBox(fit: BoxFit.scaleDown, child: Text(value, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: kInk))),
-            Text(label, style: const TextStyle(color: kMuted, fontSize: 11)),
+            FittedBox(fit: BoxFit.scaleDown, child: Text(value, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5, color: kInk))),
+            Text(label, style: TextStyle(color: kMuted, fontSize: 11)),
           ]),
         ),
       );
@@ -6534,7 +6573,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                   child: Text(doctorSpecialty(c), style: const TextStyle(color: kPrimary, fontSize: 11.5, fontWeight: FontWeight.w700)),
                 ),
                 const SizedBox(height: 10),
-                Text(doctorName(c), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: kInk, height: 1.25)),
+                Text(doctorName(c), style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700, color: kInk, height: 1.25)),
                 const SizedBox(height: 10),
                 Row(children: [
                   const Icon(Icons.local_hospital_rounded, color: kPrimary, size: 18),
@@ -6544,7 +6583,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                 if (clinicAddress(c).isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: GestureDetector(onTap: () => openMap(clinicAddress(c)), child: Text(clinicAddress(c), style: const TextStyle(color: kMuted, fontSize: 12))),
+                    child: GestureDetector(onTap: () => openMap(clinicAddress(c)), child: Text(clinicAddress(c), style: TextStyle(color: kMuted, fontSize: 12))),
                   ),
               ]),
             ),
@@ -6565,7 +6604,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
               var hours = clinicField(c, 'hours_text', 'hours_text_en');
               if (hours.isEmpty && rows.isNotEmpty) hours = hm(txt(rows.first['start_time'])) + ' - ' + hm(txt(rows.first['end_time']));
               return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(L('معلومات الدكتور', 'Doctor information'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: kInk)),
+                Text(L('معلومات الدكتور', 'Doctor information'), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: kInk)),
                 const SizedBox(height: 12),
                 Row(children: [
                   infoChip(Icons.work_outline_rounded, years.isEmpty ? '-' : L(years + ' سنين', years + ' years'), L('خبرة', 'Experience')),
@@ -6575,7 +6614,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                   infoChip(Icons.schedule_rounded, hours.isEmpty ? '-' : hours, L('مواعيد العمل', 'Working hours')),
                 ]),
                 const SizedBox(height: 16),
-                Text(L('أيام العمل', 'Working days'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kInk)),
+                Text(L('أيام العمل', 'Working days'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kInk)),
                 const SizedBox(height: 8),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   for (final wd in [6, 0, 1, 2, 3, 4, 5])
@@ -6589,7 +6628,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                     ),
                 ]),
                 const SizedBox(height: 22),
-                Text(L('احجز ميعاد', 'Appointment'), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: kInk)),
+                Text(L('احجز ميعاد', 'Appointment'), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: kInk)),
                 const SizedBox(height: 10),
                 if (widget.doctor == null)
                   const Empty(Icons.person_off_outlined, 'مفيش دكتور متسجل لسه')
@@ -6622,11 +6661,11 @@ class DoctorSettingsPage extends StatelessWidget {
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: const TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15)),
-                Text(sub, style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                Text(title, style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15)),
+                Text(sub, style: TextStyle(color: kMuted, fontSize: 12.5)),
               ]),
             ),
-            const Icon(Icons.chevron_left_rounded, color: kMuted),
+            Icon(Icons.chevron_left_rounded, color: kMuted),
           ]),
         ),
       );
@@ -6638,6 +6677,7 @@ class DoctorSettingsPage extends StatelessWidget {
           item(context, Icons.badge_outlined, L('بيانات الدكتور والعيادة', 'Doctor and clinic profile'), L('الاسم، الصورة، العنوان، سنين الخبرة', 'Name, photo, address, experience'), () => ProfileEditPage(clinic: clinic)),
           item(context, Icons.event_available_outlined, L('أيام وساعات الشغل', 'Working days and hours'), L('حدد أيام الشغل والإجازات في أي وقت', 'Set working days and days off any time'), () => ScheduleEditPage(clinic: clinic)),
           item(context, Icons.badge_rounded, L('السكرتارية', 'Secretaries'), L('إضافة وحذف حسابات السكرتارية', 'Add or remove secretary accounts'), () => StaffPage(clinic: clinic)),
+          item(context, Icons.alarm_rounded, L('تذكيراتي', 'Reminders'), L('تذكيرات الأدوية والإشعارات', 'Medicine reminders and notifications'), () => const RemindersPage()),
           Panel(
             child: Row(children: [
               Container(
@@ -6646,8 +6686,21 @@ class DoctorSettingsPage extends StatelessWidget {
                 child: const Icon(Icons.translate_rounded, color: kPrimary),
               ),
               const SizedBox(width: 14),
-              Expanded(child: Text(L('اللغة', 'Language'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15))),
+              Expanded(child: Text(L('اللغة', 'Language'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15))),
               const LangToggle(),
+            ]),
+          ),
+          const SizedBox(height: 10),
+          Panel(
+            child: Row(children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: kPrimary.withAlpha(24), shape: BoxShape.circle),
+                child: const Icon(Icons.palette_outlined, color: kPrimary),
+              ),
+              const SizedBox(width: 14),
+              Expanded(child: Text(L('المظهر', 'Appearance'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15))),
+              const ThemeToggle(),
             ]),
           ),
           const SizedBox(height: 10),
@@ -6792,7 +6845,7 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
             ]),
           ),
           const SizedBox(height: 6),
-          Center(child: Text(L('اضغط على الكاميرا لرفع صورتك', 'Tap the camera to upload your photo'), style: const TextStyle(color: kMuted, fontSize: 12.5))),
+          Center(child: Text(L('اضغط على الكاميرا لرفع صورتك', 'Tap the camera to upload your photo'), style: TextStyle(color: kMuted, fontSize: 12.5))),
           const SizedBox(height: 14),
           Panel(
             child: Column(children: [
@@ -6927,7 +6980,7 @@ class _ScheduleEditPageState extends State<ScheduleEditPage> {
                   child: Text(
                     L('فعّل الأيام اللي بتشتغل فيها واقفل أيام الإجازة. تقدر تغيرها في أي وقت. المرضى هيشوفوا مواعيد فاضية في أيام الشغل بس. المواعيد المحجوزة قبل كده مش بتتلغي لوحدها، ألغيها من تاب المواعيد لو محتاج.',
                         'Turn on the days you work and turn off your days off. You can change this any time. Patients only see free slots on working days. Appointments already booked are not cancelled automatically; cancel them from the Appointments tab if needed.'),
-                    style: const TextStyle(color: kInk, height: 1.5),
+                    style: TextStyle(color: kInk, height: 1.5),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -6953,7 +7006,7 @@ class _ScheduleEditPageState extends State<ScheduleEditPage> {
                 const SizedBox(height: 4),
                 Panel(
                   child: Row(children: [
-                    Expanded(child: Text(L('مدة الكشف (دقيقة)', 'Visit length (minutes)'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk))),
+                    Expanded(child: Text(L('مدة الكشف (دقيقة)', 'Visit length (minutes)'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk))),
                     DropdownButton<int>(
                       value: slot,
                       underline: const SizedBox.shrink(),
@@ -7035,6 +7088,49 @@ List<String> defaultTimes(int n) {
 
 String _hhmm5(TimeOfDay t) => t.hour.toString().padLeft(2, '0') + ':' + t.minute.toString().padLeft(2, '0');
 String _show12(String t) => hm(t);
+
+// Patient settings: language, reminders. (Appearance is added next.)
+class PatientSettingsPage extends StatelessWidget {
+  const PatientSettingsPage({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(L('الإعدادات', 'Settings'), style: const TextStyle(fontWeight: FontWeight.w700)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
+        body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+          Panel(
+            child: Row(children: [
+              Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: kPrimary.withAlpha(24), shape: BoxShape.circle), child: const Icon(Icons.translate_rounded, color: kPrimary)),
+              const SizedBox(width: 14),
+              Expanded(child: Text(L('اللغة', 'Language'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15))),
+              const LangToggle(),
+            ]),
+          ),
+          const SizedBox(height: 10),
+          Panel(
+            child: Row(children: [
+              Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: kPrimary.withAlpha(24), shape: BoxShape.circle), child: const Icon(Icons.palette_outlined, color: kPrimary)),
+              const SizedBox(width: 14),
+              Expanded(child: Text(L('المظهر', 'Appearance'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15))),
+              const ThemeToggle(),
+            ]),
+          ),
+          const SizedBox(height: 10),
+          Panel(
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const RemindersPage())),
+            child: Row(children: [
+              Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: kPrimary.withAlpha(24), shape: BoxShape.circle), child: const Icon(Icons.alarm_rounded, color: kPrimary)),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(L('تذكيراتي', 'Reminders'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15)),
+                  Text(L('تذكيرات الأدوية والإشعارات', 'Medicine reminders and notifications'), style: TextStyle(color: kMuted, fontSize: 12.5)),
+                ]),
+              ),
+              Icon(Icons.chevron_left_rounded, color: kMuted),
+            ]),
+          ),
+        ]),
+      );
+}
 
 class RemindersPage extends StatefulWidget {
   const RemindersPage({super.key});
@@ -7139,7 +7235,7 @@ class _RemindersPageState extends State<RemindersPage> {
             child: mat.Text(n.toString(), style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
           ),
           const SizedBox(width: 10),
-          Expanded(child: mat.Text(L(ar, en), style: const TextStyle(color: kInk, height: 1.5))),
+          Expanded(child: mat.Text(L(ar, en), style: TextStyle(color: kInk, height: 1.5))),
         ]),
       );
 
@@ -7151,14 +7247,14 @@ class _RemindersPageState extends State<RemindersPage> {
       return Panel(
         color: const Color(0xFFFFF7ED),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          mat.Text(L('عشان توصلك التذكيرات على الأيفون', 'To get reminders on iPhone'), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: kInk)),
+          mat.Text(L('عشان توصلك التذكيرات على الأيفون', 'To get reminders on iPhone'), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: kInk)),
           const SizedBox(height: 10),
           step(1, 'افتح الموقع من متصفح Safari (مش كروم).', 'Open this site in Safari (not Chrome).'),
           step(2, 'اضغط زر المشاركة (المربع اللي فيه سهم لفوق) في أسفل الشاشة.', 'Tap the Share button (square with an arrow) at the bottom.'),
           step(3, 'اختار "إضافة إلى الشاشة الرئيسية" (Add to Home Screen) ثم "إضافة".', 'Choose "Add to Home Screen", then "Add".'),
           step(4, 'اقفل Safari وافتح التطبيق من الأيقونة اللي على الشاشة الرئيسية.', 'Close Safari and open the app from the new Home Screen icon.'),
           step(5, 'ادخل على "تذكيراتي" واضغط "فعّل التذكيرات" ووافق على الإشعارات.', 'Open "Reminders", tap "Enable reminders" and allow notifications.'),
-          mat.Text(L('لازم الأيفون يكون iOS 16.4 أو أحدث.', 'Needs iOS 16.4 or newer.'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+          mat.Text(L('لازم الأيفون يكون iOS 16.4 أو أحدث.', 'Needs iOS 16.4 or newer.'), style: TextStyle(color: kMuted, fontSize: 12.5)),
         ]),
       );
     }
@@ -7166,7 +7262,7 @@ class _RemindersPageState extends State<RemindersPage> {
       return Panel(
         color: const Color(0xFFFEF2F2),
         child: mat.Text(L('المتصفح ده مش بيدعم الإشعارات. جرب كروم على الأندرويد، أو أضف الموقع للشاشة الرئيسية على الأيفون.', 'This browser does not support notifications. Try Chrome on Android, or add the site to the Home Screen on iPhone.'),
-            style: const TextStyle(color: kInk, height: 1.5)),
+            style: TextStyle(color: kInk, height: 1.5)),
       );
     }
     if (subscribed) {
@@ -7176,7 +7272,7 @@ class _RemindersPageState extends State<RemindersPage> {
           Row(children: [
             const Icon(Icons.notifications_active_rounded, color: Color(0xFF16A34A)),
             const SizedBox(width: 10),
-            Expanded(child: mat.Text(L('التذكيرات شغالة على الموبايل ده', 'Reminders are on for this phone'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk))),
+            Expanded(child: mat.Text(L('التذكيرات شغالة على الموبايل ده', 'Reminders are on for this phone'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk))),
           ]),
           const SizedBox(height: 10),
           Wrap(spacing: 8, children: [
@@ -7188,7 +7284,7 @@ class _RemindersPageState extends State<RemindersPage> {
     }
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        mat.Text(L('فعّل التذكيرات عشان يجيلك إشعار في ميعاد كل دواء.', 'Turn on reminders to get a notification at each medicine time.'), style: const TextStyle(color: kInk, height: 1.5)),
+        mat.Text(L('فعّل التذكيرات عشان يجيلك إشعار في ميعاد كل دواء.', 'Turn on reminders to get a notification at each medicine time.'), style: TextStyle(color: kInk, height: 1.5)),
         const SizedBox(height: 10),
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: kPrimary, minimumSize: const Size.fromHeight(48)),
@@ -7197,7 +7293,7 @@ class _RemindersPageState extends State<RemindersPage> {
           label: Text(L('فعّل التذكيرات', 'Enable reminders')),
         ),
         const SizedBox(height: 8),
-        mat.Text(L('ده تذكير مساعد وليس منبّه مضمون. ممكن يتأخر لو الموبايل في توفير الطاقة أو من غير إنترنت.', 'This is a helper reminder, not a guaranteed alarm. It can be late if the phone is in battery saver or offline.'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+        mat.Text(L('ده تذكير مساعد وليس منبّه مضمون. ممكن يتأخر لو الموبايل في توفير الطاقة أو من غير إنترنت.', 'This is a helper reminder, not a guaranteed alarm. It can be late if the phone is in battery saver or offline.'), style: TextStyle(color: kMuted, fontSize: 12.5)),
       ]),
     );
   }
@@ -7218,10 +7314,10 @@ class _RemindersPageState extends State<RemindersPage> {
                       child: Row(children: [
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            mat.Text(txt(r['medicine']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15)),
+                            mat.Text(txt(r['medicine']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15)),
                             const SizedBox(height: 4),
                             mat.Text((r['times'] as List).map((t) => _show12(t.toString())).join('  •  '), style: const TextStyle(color: kPrimary, fontWeight: FontWeight.w600, fontSize: 13)),
-                            mat.Text(L('لحد ', 'Until ') + txt(r['end_date']), style: const TextStyle(color: kMuted, fontSize: 12)),
+                            mat.Text(L('لحد ', 'Until ') + txt(r['end_date']), style: TextStyle(color: kMuted, fontSize: 12)),
                           ]),
                         ),
                       ]),
@@ -7318,7 +7414,7 @@ class _PushPromptSheetState extends State<PushPromptSheet> {
             child: mat.Text(n.toString(), style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
           ),
           const SizedBox(width: 10),
-          Expanded(child: mat.Text(L(ar, en), style: const TextStyle(color: kInk, height: 1.5))),
+          Expanded(child: mat.Text(L(ar, en), style: TextStyle(color: kInk, height: 1.5))),
         ]),
       );
 
@@ -7339,18 +7435,18 @@ class _PushPromptSheetState extends State<PushPromptSheet> {
               ),
             ),
             const SizedBox(height: 14),
-            Center(child: mat.Text(L('فعّل تذكيرات الدواء', 'Turn on medicine reminders'), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: kInk))),
+            Center(child: mat.Text(L('فعّل تذكيرات الدواء', 'Turn on medicine reminders'), style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: kInk))),
             const SizedBox(height: 8),
-            mat.Text(L('الدكتور هيحدد مواعيد الدواء وإحنا نبعتلك إشعار في كل ميعاد.', 'Your doctor sets the medicine times and we send you a notification at each one.'), textAlign: TextAlign.center, style: const TextStyle(color: kMuted, height: 1.5)),
+            mat.Text(L('الدكتور هيحدد مواعيد الدواء وإحنا نبعتلك إشعار في كل ميعاد.', 'Your doctor sets the medicine times and we send you a notification at each one.'), textAlign: TextAlign.center, style: TextStyle(color: kMuted, height: 1.5)),
             const SizedBox(height: 16),
             if (needHome) ...[
-              mat.Text(L('على الأيفون لازم الأول تضيف التطبيق للشاشة الرئيسية:', 'On iPhone, first add the app to the Home Screen:'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+              mat.Text(L('على الأيفون لازم الأول تضيف التطبيق للشاشة الرئيسية:', 'On iPhone, first add the app to the Home Screen:'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
               const SizedBox(height: 10),
               step(1, 'افتح الموقع من متصفح Safari (مش كروم).', 'Open this site in Safari (not Chrome).'),
               step(2, 'اضغط زر المشاركة (المربع اللي فيه سهم لفوق) في أسفل الشاشة.', 'Tap the Share button (square with an arrow) at the bottom.'),
               step(3, 'اختار "إضافة إلى الشاشة الرئيسية" (Add to Home Screen) ثم "إضافة".', 'Choose "Add to Home Screen", then "Add".'),
               step(4, 'اقفل Safari وافتح التطبيق من الأيقونة الجديدة، وهيسألك تفعّل الإشعارات.', 'Close Safari and open the app from the new icon. It will ask you to allow notifications.'),
-              mat.Text(L('محتاج iOS 16.4 أو أحدث.', 'Needs iOS 16.4 or newer.'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+              mat.Text(L('محتاج iOS 16.4 أو أحدث.', 'Needs iOS 16.4 or newer.'), style: TextStyle(color: kMuted, fontSize: 12.5)),
               const SizedBox(height: 12),
               OutlinedButton(
                 style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
@@ -7358,7 +7454,7 @@ class _PushPromptSheetState extends State<PushPromptSheet> {
                 child: Text(L('تمام', 'OK')),
               ),
             ] else if (denied) ...[
-              mat.Text(L('الإشعارات مقفولة من المتصفح. فعّلها كده:', 'Notifications are blocked in the browser. Enable them like this:'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+              mat.Text(L('الإشعارات مقفولة من المتصفح. فعّلها كده:', 'Notifications are blocked in the browser. Enable them like this:'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
               const SizedBox(height: 10),
               step(1, 'اضغط على أيقونة القفل جنب اللينك فوق.', 'Tap the lock icon next to the site address above.'),
               step(2, 'افتح الأذونات Permissions وخلّي الإشعارات Allow.', 'Open Permissions and set Notifications to Allow.'),
@@ -7377,7 +7473,7 @@ class _PushPromptSheetState extends State<PushPromptSheet> {
                 label: Text(L('فعّل الإشعارات', 'Enable notifications'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
               ),
               TextButton(onPressed: () => Navigator.pop(context), child: Text(L('مش دلوقتي', 'Not now'))),
-              mat.Text(L('ده تذكير مساعد وليس منبّه مضمون.', 'This is a helper reminder, not a guaranteed alarm.'), textAlign: TextAlign.center, style: const TextStyle(color: kMuted, fontSize: 12)),
+              mat.Text(L('ده تذكير مساعد وليس منبّه مضمون.', 'This is a helper reminder, not a guaranteed alarm.'), textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 12)),
             ],
           ]),
         ),
@@ -7408,7 +7504,7 @@ class _DoseTimesState extends State<DoseTimes> {
         Row(children: [
           const Icon(Icons.alarm_rounded, color: kPrimary, size: 20),
           const SizedBox(width: 6),
-          Expanded(child: mat.Text(L('مواعيد الجرعات (تذكير للمريض)', 'Dose times (patient reminder)'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 13.5))),
+          Expanded(child: mat.Text(L('مواعيد الجرعات (تذكير للمريض)', 'Dose times (patient reminder)'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 13.5))),
         ]),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
@@ -7424,7 +7520,7 @@ class _DoseTimesState extends State<DoseTimes> {
         if (widget.med.times.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: mat.Text(L('من غير مواعيد مفيش تذكير للمريض.', 'No times means no reminder for the patient.'), style: const TextStyle(color: kMuted, fontSize: 12)),
+            child: mat.Text(L('من غير مواعيد مفيش تذكير للمريض.', 'No times means no reminder for the patient.'), style: TextStyle(color: kMuted, fontSize: 12)),
           ),
         for (final t in widget.med.times)
           Padding(
@@ -7473,8 +7569,8 @@ class _DoctorRemindersListState extends State<DoctorRemindersList> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        mat.Text(txt(r['medicine']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-                        mat.Text((r['times'] as List).map((t) => hm(t.toString())).join('  •  ') + '   ' + L('لحد ', 'Until ') + txt(r['end_date']), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                        mat.Text(txt(r['medicine']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                        mat.Text((r['times'] as List).map((t) => hm(t.toString())).join('  •  ') + '   ' + L('لحد ', 'Until ') + txt(r['end_date']), style: TextStyle(color: kMuted, fontSize: 12.5)),
                       ]),
                     ),
                     IconButton(
@@ -7675,7 +7771,7 @@ class _OrthoPageState extends State<OrthoPage> {
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: mat.Text(L('تحصيل قسط', 'Collect installment')),
       content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        mat.Text(L('الباقي دلوقتي: ', 'Left now: ') + money(left), style: const TextStyle(color: kMuted)),
+        mat.Text(L('الباقي دلوقتي: ', 'Left now: ') + money(left), style: TextStyle(color: kMuted)),
         const SizedBox(height: 10),
         TextField(controller: ctl, autofocus: true, keyboardType: TextInputType.number, decoration: deco(L('المبلغ', 'Amount'), Icons.payments_outlined)),
       ]),
@@ -7724,7 +7820,7 @@ class _OrthoPageState extends State<OrthoPage> {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
           decoration: BoxDecoration(color: c.withAlpha(24), borderRadius: BorderRadius.circular(14)),
-          child: Column(children: [mat.Text(value, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: c)), const SizedBox(height: 2), mat.Text(label, style: const TextStyle(color: kMuted, fontSize: 11.5))]),
+          child: Column(children: [mat.Text(value, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: c)), const SizedBox(height: 2), mat.Text(label, style: TextStyle(color: kMuted, fontSize: 11.5))]),
         ),
       );
 
@@ -7742,7 +7838,7 @@ class _OrthoPageState extends State<OrthoPage> {
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   const Icon(Icons.sentiment_satisfied_alt_rounded, size: 56, color: kPrimary),
                   const SizedBox(height: 12),
-                  mat.Text(L('مفيش حالة تقويم للمريض ده', 'No ortho case yet'), style: const TextStyle(color: kMuted)),
+                  mat.Text(L('مفيش حالة تقويم للمريض ده', 'No ortho case yet'), style: TextStyle(color: kMuted)),
                   const SizedBox(height: 14),
                   FilledButton.icon(onPressed: startCase, icon: const Icon(Icons.add_rounded), label: mat.Text(L('ابدأ حالة تقويم', 'Start case'))),
                 ]),
@@ -7768,14 +7864,14 @@ class _OrthoPageState extends State<OrthoPage> {
               Panel(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
-                    Expanded(child: mat.Text(L('تقويم ', 'Braces: ') + L(k[0], k[1]) + (done ? L('  (منتهية)', '  (finished)') : ''), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk))),
+                    Expanded(child: mat.Text(L('تقويم ', 'Braces: ') + L(k[0], k[1]) + (done ? L('  (منتهية)', '  (finished)') : ''), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk))),
                     if (!done) TextButton(onPressed: () => finish(c), child: mat.Text(L('إنهاء الحالة', 'Finish'))),
                   ]),
-                  mat.Text(L('بدأت ', 'Started ') + _dayShort(c['start_date']) + (txt(c['goal']).isEmpty ? '' : '  •  ' + txt(c['goal'])), style: const TextStyle(color: kMuted, fontSize: 13)),
+                  mat.Text(L('بدأت ', 'Started ') + _dayShort(c['start_date']) + (txt(c['goal']).isEmpty ? '' : '  •  ' + txt(c['goal'])), style: TextStyle(color: kMuted, fontSize: 13)),
                   const SizedBox(height: 12),
                   ClipRRect(borderRadius: BorderRadius.circular(8), child: LinearProgressIndicator(minHeight: 10, value: done ? 1 : shown / (months < 1 ? 1 : months), backgroundColor: kLine, color: kPrimary)),
                   const SizedBox(height: 6),
-                  mat.Text(done ? L('اتممت', 'Completed') : L('الشهر $shown من $months', 'Month $shown of $months'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                  mat.Text(done ? L('اتممت', 'Completed') : L('الشهر $shown من $months', 'Month $shown of $months'), style: TextStyle(color: kMuted, fontSize: 12.5)),
                   if (ch != null) ...[
                     const SizedBox(height: 12),
                     Row(children: [
@@ -7801,7 +7897,7 @@ class _OrthoPageState extends State<OrthoPage> {
                   ],
                   if (nextDate != null && !done) ...[
                     const SizedBox(height: 12),
-                    Row(children: [const Icon(Icons.event_available_rounded, size: 18, color: kPrimary), const SizedBox(width: 6), mat.Text(L('الزيارة الجاية: ', 'Next visit: ') + _dayShort(nextDate), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk))]),
+                    Row(children: [const Icon(Icons.event_available_rounded, size: 18, color: kPrimary), const SizedBox(width: 6), mat.Text(L('الزيارة الجاية: ', 'Next visit: ') + _dayShort(nextDate), style: TextStyle(fontWeight: FontWeight.w800, color: kInk))]),
                   ],
                 ]),
               ),
@@ -7812,7 +7908,7 @@ class _OrthoPageState extends State<OrthoPage> {
                   padding: const EdgeInsets.only(top: 12),
                   child: Panel(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      mat.Text(L('جدول الأقساط', 'Installment schedule'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: kInk)),
+                      mat.Text(L('جدول الأقساط', 'Installment schedule'), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: kInk)),
                       const SizedBox(height: 4),
                       mat.Text(plan.behind > 0 ? L('متأخر: ${money(plan.behind)}', 'Behind: ${money(plan.behind)}') : L('منتظم في الدفع ✓', 'Up to date ✓'), style: TextStyle(color: plan.behind > 0 ? kCoral : const Color(0xFF16A34A), fontWeight: FontWeight.w800)),
                       const SizedBox(height: 8),
@@ -7829,7 +7925,7 @@ class _OrthoPageState extends State<OrthoPage> {
                               child: Column(children: [
                                 mat.Text(paidK ? '✓' : (overdue ? '!' : '•'), style: TextStyle(color: col, fontWeight: FontWeight.w900)),
                                 mat.Text(DateFormat('d MMM', loc).format(plan.due(k)), style: TextStyle(color: col, fontSize: 11.5, fontWeight: FontWeight.w700)),
-                                mat.Text(money(plan.monthly), style: const TextStyle(color: kMuted, fontSize: 10.5)),
+                                mat.Text(money(plan.monthly), style: TextStyle(color: kMuted, fontSize: 10.5)),
                               ]),
                             );
                           }),
@@ -7839,9 +7935,9 @@ class _OrthoPageState extends State<OrthoPage> {
                 );
               }),
               const SizedBox(height: 16),
-              mat.Text(L('الزيارات', 'Visits'), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: kInk)),
+              mat.Text(L('الزيارات', 'Visits'), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: kInk)),
               const SizedBox(height: 8),
-              if (vs.isEmpty) mat.Text(L('لسه مفيش زيارات. اضغط "زيارة جديدة".', 'No visits yet. Tap "New visit".'), style: const TextStyle(color: kMuted)),
+              if (vs.isEmpty) mat.Text(L('لسه مفيش زيارات. اضغط "زيارة جديدة".', 'No visits yet. Tap "New visit".'), style: TextStyle(color: kMuted)),
               for (final v in vs)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
@@ -7851,8 +7947,8 @@ class _OrthoPageState extends State<OrthoPage> {
                       Container(width: 10, height: 10, margin: const EdgeInsets.only(top: 6, left: 4, right: 4), decoration: const BoxDecoration(color: kPrimary, shape: BoxShape.circle)),
                       const SizedBox(width: 8),
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        mat.Text(_dayShort(v['visit_date']) + (txt(v['step']).isEmpty ? '' : '  •  ' + txt(v['step'])), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
-                        if (txt(v['note']).isNotEmpty) mat.Text(txt(v['note']), style: const TextStyle(color: kMuted, fontSize: 13)),
+                        mat.Text(_dayShort(v['visit_date']) + (txt(v['step']).isEmpty ? '' : '  •  ' + txt(v['step'])), style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                        if (txt(v['note']).isNotEmpty) mat.Text(txt(v['note']), style: TextStyle(color: kMuted, fontSize: 13)),
                         if (amt(v['paid']) > 0) mat.Text(L('دفع ', 'Paid ') + money(v['paid']), style: const TextStyle(color: Color(0xFF16A34A), fontSize: 12.5, fontWeight: FontWeight.w700)),
                       ])),
                     ]),
@@ -7915,7 +8011,7 @@ class _VisitDetailPageState extends State<VisitDetailPage> {
         padding: const EdgeInsets.only(top: 12),
         child: Panel(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [Icon(i, size: 20, color: kPrimary), const SizedBox(width: 8), mat.Text(title, style: const TextStyle(fontWeight: FontWeight.w900, color: kInk))]),
+            Row(children: [Icon(i, size: 20, color: kPrimary), const SizedBox(width: 8), mat.Text(title, style: TextStyle(fontWeight: FontWeight.w900, color: kInk))]),
             const SizedBox(height: 8),
             ...kids,
           ]),
@@ -7951,7 +8047,7 @@ class _VisitDetailPageState extends State<VisitDetailPage> {
                     for (final x in se)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: mat.Text(txt(x['title']) + (x['treatment_plans'] is Map && txt((x['treatment_plans'] as Map)['tooth']).isNotEmpty ? '  •  ' + L('سن ', 'Tooth ') + txt((x['treatment_plans'] as Map)['tooth']) : '') + (amt(x['amount']) > 0 ? '  •  ' + money(x['amount']) : ''), style: const TextStyle(color: kInk)),
+                        child: mat.Text(txt(x['title']) + (x['treatment_plans'] is Map && txt((x['treatment_plans'] as Map)['tooth']).isNotEmpty ? '  •  ' + L('سن ', 'Tooth ') + txt((x['treatment_plans'] as Map)['tooth']) : '') + (amt(x['amount']) > 0 ? '  •  ' + money(x['amount']) : ''), style: TextStyle(color: kInk)),
                       ),
                   ]),
                 if (or.isNotEmpty)
@@ -7959,7 +8055,7 @@ class _VisitDetailPageState extends State<VisitDetailPage> {
                     for (final x in or)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: mat.Text([if (txt(x['step']).isNotEmpty) txt(x['step']), if (txt(x['note']).isNotEmpty) txt(x['note']), if (amt(x['paid']) > 0) L('دفع ', 'Paid ') + money(x['paid'])].join('  •  '), style: const TextStyle(color: kInk)),
+                        child: mat.Text([if (txt(x['step']).isNotEmpty) txt(x['step']), if (txt(x['note']).isNotEmpty) txt(x['note']), if (amt(x['paid']) > 0) L('دفع ', 'Paid ') + money(x['paid'])].join('  •  '), style: TextStyle(color: kInk)),
                       ),
                   ]),
                 if (ch.isNotEmpty)
@@ -7967,7 +8063,7 @@ class _VisitDetailPageState extends State<VisitDetailPage> {
                     for (final x in ch)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 6),
-                        child: mat.Text(txt(x['title']) + '  •  ' + money(x['amount']) + '  •  ' + L('مدفوع ', 'Paid ') + money(x['paid_amount']), style: const TextStyle(color: kInk)),
+                        child: mat.Text(txt(x['title']) + '  •  ' + money(x['amount']) + '  •  ' + L('مدفوع ', 'Paid ') + money(x['paid_amount']), style: TextStyle(color: kInk)),
                       ),
                   ]),
               ]);
@@ -8037,7 +8133,7 @@ class _TapBarsState extends State<TapBars> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    SizedBox(height: 16, child: k % step == 0 ? FittedBox(child: mat.Text(widget.labels[k], style: const TextStyle(color: kMuted, fontSize: 10))) : null),
+                    SizedBox(height: 16, child: k % step == 0 ? FittedBox(child: mat.Text(widget.labels[k], style: TextStyle(color: kMuted, fontSize: 10))) : null),
                   ]),
                 ),
               ),
@@ -8149,9 +8245,9 @@ class _RevenuePageState extends State<RevenuePage> {
               Panel(
                 padding: const EdgeInsets.all(18),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  mat.Text(sub, style: const TextStyle(color: kMuted, fontSize: 13)),
+                  mat.Text(sub, style: TextStyle(color: kMuted, fontSize: 13)),
                   const SizedBox(height: 4),
-                  mat.Text(money(total), style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: kInk)),
+                  mat.Text(money(total), style: TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: kInk)),
                   const SizedBox(height: 14),
                   TapBars(key: ValueKey(mode), values: vals, labels: labels),
                 ]),
@@ -8231,8 +8327,8 @@ class _ServicesPageState extends State<ServicesPage> {
                     child: Stack(alignment: Alignment.center, children: [
                       CustomPaint(size: const Size(170, 170), painter: _DonutPainter([for (final e in entries) tot(e.value)], cols)),
                       Column(mainAxisSize: MainAxisSize.min, children: [
-                        mat.Text(money(entries.fold<double>(0, (a, e) => a + tot(e.value))), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: kInk)),
-                        mat.Text(L('${entries.length} خدمات', '${entries.length} services'), style: const TextStyle(color: kMuted, fontSize: 12)),
+                        mat.Text(money(entries.fold<double>(0, (a, e) => a + tot(e.value))), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: kInk)),
+                        mat.Text(L('${entries.length} خدمات', '${entries.length} services'), style: TextStyle(color: kMuted, fontSize: 12)),
                       ]),
                     ]),
                   ),
@@ -8248,8 +8344,8 @@ class _ServicesPageState extends State<ServicesPage> {
                     data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
                     child: ExpansionTile(
                       leading: Container(width: 12, height: 12, decoration: BoxDecoration(color: cols[i % cols.length], shape: BoxShape.circle)),
-                      title: mat.Text(entries[i].key, style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
-                      subtitle: mat.Text(L('${entries[i].value.length} مرة', '${entries[i].value.length} times') + '  •  ' + money(tot(entries[i].value)), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                      title: mat.Text(entries[i].key, style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                      subtitle: mat.Text(L('${entries[i].value.length} مرة', '${entries[i].value.length} times') + '  •  ' + money(tot(entries[i].value)), style: TextStyle(color: kMuted, fontSize: 12.5)),
                       children: [
                         for (final e in entries[i].value)
                           ListTile(
@@ -8481,9 +8577,9 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
                     child: Icon(Icons.event_repeat_rounded, color: late.isEmpty ? const Color(0xFF16A34A) : kCoral, size: 20),
                   ),
                   const SizedBox(width: 10),
-                  Expanded(child: mat.Text(L('أقساط التقويم', 'Ortho installments'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+                  Expanded(child: mat.Text(L('أقساط التقويم', 'Ortho installments'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
                   if (late.isNotEmpty) mat.Text(L('${late.length} مستحق', '${late.length} due'), style: const TextStyle(color: kCoral, fontWeight: FontWeight.w800)),
-                  const Icon(Icons.chevron_left_rounded, color: kMuted),
+                  Icon(Icons.chevron_left_rounded, color: kMuted),
                 ])),
                 const SizedBox(height: 8),
                 if (late.isEmpty) mat.Text(L('كل المرضى دافعين أقساطهم ✓', 'Everyone is up to date ✓'), style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w700)),
@@ -8500,7 +8596,7 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
                           child: InkWell(
                             onTap: pt is Map ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: pt))).then((_) => setState(() => f = load())) : null,
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              mat.Text(name, style: const TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                              mat.Text(name, style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
                               mat.Text(
                                   L('لسه ماحولش ${money(p.behind)}', 'Not paid yet: ${money(p.behind)}') + (days > 0 ? L('  •  من $days يوم', '  •  $days days ago') : L('  •  مستحق النهاردة', '  •  due today')),
                                   style: const TextStyle(color: kCoral, fontSize: 12.5, fontWeight: FontWeight.w600)),
@@ -8525,7 +8621,7 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
                     );
                   }),
                 if (late.isNotEmpty && ok > 0)
-                  Padding(padding: const EdgeInsets.only(top: 10), child: mat.Text(L('$ok مريض تانيين منتظمين ✓', '$ok others are up to date ✓'), style: const TextStyle(color: kMuted, fontSize: 12.5))),
+                  Padding(padding: const EdgeInsets.only(top: 10), child: mat.Text(L('$ok مريض تانيين منتظمين ✓', '$ok others are up to date ✓'), style: TextStyle(color: kMuted, fontSize: 12.5))),
               ]),
             ),
           );
@@ -8579,15 +8675,15 @@ class _InstallmentsOverviewPageState extends State<InstallmentsOverviewPage> {
         onTap: pt is Map ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: pt))).then((_) => setState(() => f = loadInstallments(widget.clinicId))) : null,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Expanded(child: mat.Text(name, style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15))),
-            mat.Text(money(p.monthly) + L(' / شهر', ' / mo'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+            Expanded(child: mat.Text(name, style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15))),
+            mat.Text(money(p.monthly) + L(' / شهر', ' / mo'), style: TextStyle(color: kMuted, fontSize: 12.5)),
           ]),
           const SizedBox(height: 4),
           mat.Text(line, style: TextStyle(color: col, fontWeight: FontWeight.w700, fontSize: 13)),
           const SizedBox(height: 8),
           ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(minHeight: 8, value: p.total <= 0 ? 0 : (p.paid / p.total).clamp(0.0, 1.0), backgroundColor: kLine, color: col)),
           const SizedBox(height: 4),
-          mat.Text(L('مدفوع ${money(p.paid)} من ${money(p.total)}', 'Paid ${money(p.paid)} of ${money(p.total)}'), style: const TextStyle(color: kMuted, fontSize: 12)),
+          mat.Text(L('مدفوع ${money(p.paid)} من ${money(p.total)}', 'Paid ${money(p.paid)} of ${money(p.total)}'), style: TextStyle(color: kMuted, fontSize: 12)),
         ]),
       ),
     );
@@ -8626,9 +8722,9 @@ class _InstallmentsOverviewPageState extends State<InstallmentsOverviewPage> {
                       padding: const EdgeInsets.symmetric(vertical: 10),
                       decoration: BoxDecoration(color: kPrimary.withAlpha(i == 0 ? 36 : 18), borderRadius: BorderRadius.circular(14)),
                       child: Column(children: [
-                        mat.Text(DateFormat('MMMM', loc).format(months[i]), style: const TextStyle(color: kMuted, fontSize: 12)),
+                        mat.Text(DateFormat('MMMM', loc).format(months[i]), style: TextStyle(color: kMuted, fontSize: 12)),
                         mat.Text(money(sums[i]), style: const TextStyle(fontWeight: FontWeight.w900, color: kPrimaryDark, fontSize: 14)),
-                        mat.Text(L('المتوقع', 'Expected'), style: const TextStyle(color: kMuted, fontSize: 10.5)),
+                        mat.Text(L('المتوقع', 'Expected'), style: TextStyle(color: kMuted, fontSize: 10.5)),
                       ]),
                     ),
                   ),
@@ -8756,7 +8852,7 @@ class _StockPageState extends State<StockPage> {
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (items.isNotEmpty) ...[
-                mat.Text(L('من المخزون (اختياري، بيزوّد الكمية):', 'From stock (optional, adds to quantity):'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                mat.Text(L('من المخزون (اختياري، بيزوّد الكمية):', 'From stock (optional, adds to quantity):'), style: TextStyle(color: kMuted, fontSize: 12.5)),
                 const SizedBox(height: 6),
                 Wrap(spacing: 6, runSpacing: 6, children: [
                   for (final it in items)
@@ -8829,7 +8925,7 @@ class _StockPageState extends State<StockPage> {
           title: mat.Text(L('سجّل استهلاك', 'Record usage')),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              mat.Text(L('استخدمت إيه؟', 'What did you use?'), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+              mat.Text(L('استخدمت إيه؟', 'What did you use?'), style: TextStyle(color: kMuted, fontSize: 12.5)),
               const SizedBox(height: 6),
               if (items.isEmpty) mat.Text(L('ضيف أصناف في المخزون الأول.', 'Add items to the inventory first.'), style: const TextStyle(color: kCoral)),
               Wrap(spacing: 6, runSpacing: 6, children: [
@@ -8940,7 +9036,7 @@ class _StockPageState extends State<StockPage> {
                       child: Panel(
                         padding: const EdgeInsets.all(16),
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          mat.Text(L('مستوى المخزون', 'Stock levels'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+                          mat.Text(L('مستوى المخزون', 'Stock levels'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
                           const SizedBox(height: 10),
                           for (final it in items)
                             Builder(builder: (_) {
@@ -8950,7 +9046,7 @@ class _StockPageState extends State<StockPage> {
                               return Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: Row(children: [
-                                  SizedBox(width: 90, child: mat.Text(txt(it['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: kMuted))),
+                                  SizedBox(width: 90, child: mat.Text(txt(it['name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: kMuted))),
                                   Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(minHeight: 10, value: (q / mx).clamp(0.0, 1.0), backgroundColor: kLine, color: isLow ? const Color(0xFFDC2626) : kPrimary))),
                                   const SizedBox(width: 8),
                                   mat.Text(num2(q), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: isLow ? const Color(0xFFDC2626) : kInk)),
@@ -8967,12 +9063,12 @@ class _StockPageState extends State<StockPage> {
                         child: Row(children: [
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              mat.Text(txt(it['name']), style: const TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+                              mat.Text(txt(it['name']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
                               mat.Text(num2(it['qty']) + ' ' + txt(it['unit']) + (amt(it['min_qty']) > 0 ? L('  •  الحد الأدنى ${num2(it['min_qty'])}', '  •  min ${num2(it['min_qty'])}') : ''),
                                   style: TextStyle(color: amt(it['min_qty']) > 0 && amt(it['qty']) <= amt(it['min_qty']) ? const Color(0xFFDC2626) : kMuted, fontWeight: FontWeight.w600, fontSize: 13)),
                             ]),
                           ),
-                          IconButton(onPressed: () => adjust(it as Map, -1), icon: const Icon(Icons.remove_circle_outline_rounded, color: kMuted)),
+                          IconButton(onPressed: () => adjust(it as Map, -1), icon: Icon(Icons.remove_circle_outline_rounded, color: kMuted)),
                           IconButton(onPressed: () => adjust(it as Map, 1), icon: const Icon(Icons.add_circle_rounded, color: kPrimary)),
                           IconButton(onPressed: () => deleteItem(it as Map), icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626), size: 20)),
                         ]),
@@ -8985,15 +9081,15 @@ class _StockPageState extends State<StockPage> {
                     child: Row(children: [
                       const Icon(Icons.shopping_bag_rounded, color: kPrimary),
                       const SizedBox(width: 10),
-                      Expanded(child: mat.Text(L('مشتريات الشهر ده', 'Purchases this month'), style: const TextStyle(color: kMuted))),
-                      mat.Text(money(monthTotal), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: kInk)),
+                      Expanded(child: mat.Text(L('مشتريات الشهر ده', 'Purchases this month'), style: TextStyle(color: kMuted))),
+                      mat.Text(money(monthTotal), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: kInk)),
                     ]),
                   ),
                   const SizedBox(height: 10),
                   Panel(
                     padding: const EdgeInsets.all(16),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      mat.Text(L('المشتريات بالشهور (آخر 6)', 'Purchases by month (last 6)'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+                      mat.Text(L('المشتريات بالشهور (آخر 6)', 'Purchases by month (last 6)'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
                       const SizedBox(height: 10),
                       TapBars(
                         key: ValueKey('pm' + purch.length.toString()),
@@ -9018,8 +9114,8 @@ class _StockPageState extends State<StockPage> {
                         child: Row(children: [
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              mat.Text(txt(p['title']) + (amt(p['qty']) > 0 ? '  ×' + num2(p['qty']) : ''), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-                              mat.Text(fmtDay(p['bought_on']) + (txt(p['supplier']).isEmpty ? '' : '  •  ' + txt(p['supplier'])), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                              mat.Text(txt(p['title']) + (amt(p['qty']) > 0 ? '  ×' + num2(p['qty']) : ''), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                              mat.Text(fmtDay(p['bought_on']) + (txt(p['supplier']).isEmpty ? '' : '  •  ' + txt(p['supplier'])), style: TextStyle(color: kMuted, fontSize: 12.5)),
                             ]),
                           ),
                           mat.Text(money(p['amount']), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFB45309))),
@@ -9055,7 +9151,7 @@ class _StockPageState extends State<StockPage> {
                     Panel(
                       padding: const EdgeInsets.all(16),
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        mat.Text(L('الاستهلاك آخر 7 أيام (عدد الوحدات)', 'Usage, last 7 days (units)'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+                        mat.Text(L('الاستهلاك آخر 7 أيام (عدد الوحدات)', 'Usage, last 7 days (units)'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
                         const SizedBox(height: 10),
                         TapBars(key: ValueKey('uw' + usage.length.toString()), values: week, labels: [for (int k = 0; k < 7; k++) DateFormat('d/M', loc).format(DateTime(today.year, today.month, today.day - 6 + k))]),
                       ]),
@@ -9066,7 +9162,7 @@ class _StockPageState extends State<StockPage> {
                         Padding(
                           padding: const EdgeInsets.only(bottom: 6),
                           child: Row(children: [
-                            SizedBox(width: 90, child: mat.Text(e.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: kMuted))),
+                            SizedBox(width: 90, child: mat.Text(e.key, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: kMuted))),
                             Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(minHeight: 10, value: (e.value / top.first.value).clamp(0.0, 1.0), backgroundColor: kLine, color: const Color(0xFF8B7CF6)))),
                             const SizedBox(width: 8),
                             mat.Text(num2(e.value), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
@@ -9082,8 +9178,8 @@ class _StockPageState extends State<StockPage> {
                           child: Row(children: [
                             Expanded(
                               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                mat.Text((items.where((x) => x['id'] == u['item_id']).map((x) => txt(x['name'])).firstOrNull ?? '-') + '  ×' + num2(u['qty']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-                                mat.Text(fmtDay(u['used_on']) + (txt(u['note']).isEmpty ? '' : '  •  ' + txt(u['note'])), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                                mat.Text((items.where((x) => x['id'] == u['item_id']).map((x) => txt(x['name'])).firstOrNull ?? '-') + '  ×' + num2(u['qty']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                                mat.Text(fmtDay(u['used_on']) + (txt(u['note']).isEmpty ? '' : '  •  ' + txt(u['note'])), style: TextStyle(color: kMuted, fontSize: 12.5)),
                               ]),
                             ),
                             IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)), onPressed: () => deleteUsage(u as Map, items)),
@@ -9226,23 +9322,23 @@ class CmpChart extends StatelessWidget {
           ),
         ]),
         const SizedBox(height: 4),
-        mat.Text('${p.curName}: ${money(curT)}   •   ${p.prevName}${p.isCurrent ? L(' (لحد نفس الوقت)', ' (same point)') : ''}: ${money(prevT)}', style: const TextStyle(color: kMuted, fontSize: 12.5)),
+        mat.Text('${p.curName}: ${money(curT)}   •   ${p.prevName}${p.isCurrent ? L(' (لحد نفس الوقت)', ' (same point)') : ''}: ${money(prevT)}', style: TextStyle(color: kMuted, fontSize: 12.5)),
         const SizedBox(height: 12),
         SizedBox(height: 130, width: double.infinity, child: Directionality(textDirection: TextDirection.ltr, child: CustomPaint(painter: _CmpPainter(cc, pc, cut)))),
         const SizedBox(height: 6),
         Directionality(
           textDirection: TextDirection.ltr,
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [for (final i in {0, lab.length ~/ 2, lab.length - 1}) mat.Text(lab[i], style: const TextStyle(color: kMuted, fontSize: 11))]),
+          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [for (final i in {0, lab.length ~/ 2, lab.length - 1}) mat.Text(lab[i], style: TextStyle(color: kMuted, fontSize: 11))]),
         ),
         const SizedBox(height: 8),
         Row(children: [
           Container(width: 14, height: 4, decoration: BoxDecoration(color: const Color(0xFF8B7CF6), borderRadius: BorderRadius.circular(2))),
           const SizedBox(width: 6),
-          mat.Text(p.curName, style: const TextStyle(color: kMuted, fontSize: 12)),
+          mat.Text(p.curName, style: TextStyle(color: kMuted, fontSize: 12)),
           const SizedBox(width: 16),
           Container(width: 14, height: 4, decoration: BoxDecoration(color: const Color(0xFFC3C8DD), borderRadius: BorderRadius.circular(2))),
           const SizedBox(width: 6),
-          mat.Text(p.prevName, style: const TextStyle(color: kMuted, fontSize: 12)),
+          mat.Text(p.prevName, style: TextStyle(color: kMuted, fontSize: 12)),
         ]),
       ]),
     );
@@ -9304,15 +9400,15 @@ class _AccIncomePageState extends State<AccIncomePage> {
             }
             final unpaidTotal = unpaid.fold<double>(0, (a, x) => a + amt(x['owed']));
             return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
-              mat.Text(pLabelOf(p), style: const TextStyle(color: kMuted)),
-              mat.Text(money(total), style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: kInk)),
+              mat.Text(pLabelOf(p), style: TextStyle(color: kMuted)),
+              mat.Text(money(total), style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: kInk)),
               const SizedBox(height: 10),
               CmpChart(cur: cur, prev: prev, p: p, what: L('الإيراد', 'Revenue')),
               const SizedBox(height: 12),
               Panel(
                 padding: const EdgeInsets.all(16),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  mat.Text(p.mode == 'day' ? L('الإيراد بالساعة', 'By hour') : p.mode == 'year' ? L('الإيراد بالشهور', 'By month') : L('الإيراد بالأيام', 'By day'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+                  mat.Text(p.mode == 'day' ? L('الإيراد بالساعة', 'By hour') : p.mode == 'year' ? L('الإيراد بالشهور', 'By month') : L('الإيراد بالأيام', 'By day'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
                   const SizedBox(height: 10),
                   TapBars(key: ValueKey(p.mode + total.toString()), values: cur, labels: p.labels),
                 ]),
@@ -9330,7 +9426,7 @@ class _AccIncomePageState extends State<AccIncomePage> {
                           child: Row(children: [
                             Container(width: 9, height: 9, decoration: BoxDecoration(color: e[2] as Color, shape: BoxShape.circle)),
                             const SizedBox(width: 8),
-                            Expanded(child: mat.Text(e[0] as String, style: const TextStyle(color: kMuted, fontSize: 13))),
+                            Expanded(child: mat.Text(e[0] as String, style: TextStyle(color: kMuted, fontSize: 13))),
                             mat.Text(money(e[1]), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                           ]),
                         ),
@@ -9348,7 +9444,7 @@ class _AccIncomePageState extends State<AccIncomePage> {
                     child: Row(children: [
                       Avatar(txt(x['name'])),
                       const SizedBox(width: 10),
-                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [mat.Text(txt(x['name']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)), mat.Text(txt(x['what']), style: const TextStyle(color: kMuted, fontSize: 12.5))])),
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [mat.Text(txt(x['name']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)), mat.Text(txt(x['what']), style: TextStyle(color: kMuted, fontSize: 12.5))])),
                       mat.Text(money(x['owed']), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFDC2626))),
                     ]),
                   ),
@@ -9441,7 +9537,7 @@ class _AccExpensesPageState extends State<AccExpensesPage> {
               }
             }
             return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
-              mat.Text(pLabelOf(p), style: const TextStyle(color: kMuted)),
+              mat.Text(pLabelOf(p), style: TextStyle(color: kMuted)),
               mat.Text(money(total), style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: Color(0xFFB45309))),
               const SizedBox(height: 10),
               if (!dayMode) CmpChart(cur: cur, prev: prev, p: p, what: L('المصاريف', 'Expenses')),
@@ -9449,7 +9545,7 @@ class _AccExpensesPageState extends State<AccExpensesPage> {
                 Panel(
                   padding: const EdgeInsets.all(16),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    mat.Text(L('مصاريف آخر 7 أيام', 'Expenses, last 7 days'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+                    mat.Text(L('مصاريف آخر 7 أيام', 'Expenses, last 7 days'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
                     const SizedBox(height: 10),
                     TapBars(values: week, labels: [for (int i = 0; i < 7; i++) DateFormat('d/M', loc).format(DateTime(p.a.year, p.a.month, p.a.day - 6 + i))]),
                   ]),
@@ -9463,8 +9559,8 @@ class _AccExpensesPageState extends State<AccExpensesPage> {
                     child: Row(children: [
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          mat.Text(txt(x['title']), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
-                          mat.Text(fmtDay(x['spent_on']) + (txt(x['note']).isEmpty ? '' : '  •  ' + txt(x['note'])), style: const TextStyle(color: kMuted, fontSize: 12.5)),
+                          mat.Text(txt(x['title']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                          mat.Text(fmtDay(x['spent_on']) + (txt(x['note']).isEmpty ? '' : '  •  ' + txt(x['note'])), style: TextStyle(color: kMuted, fontSize: 12.5)),
                         ]),
                       ),
                       mat.Text(money(x['amount']), style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFB45309))),
@@ -9653,7 +9749,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
     return Scaffold(
       appBar: pageBar(context, L('أسئلة قبل أول كشف', 'Before your first visit')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 30), children: [
-        mat.Text(L('بتتسأل مرة واحدة بس. دي لسلامتك.', 'Asked once only. This is for your safety.'), style: const TextStyle(color: kMuted)),
+        mat.Text(L('بتتسأل مرة واحدة بس. دي لسلامتك.', 'Asked once only. This is for your safety.'), style: TextStyle(color: kMuted)),
         if (legacy)
           Container(
             margin: const EdgeInsets.only(top: 8),
@@ -9664,7 +9760,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
         const SizedBox(height: 10),
         Panel(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            mat.Text(L('النوع والعمر', 'Sex and age'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+            mat.Text(L('النوع والعمر', 'Sex and age'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
             const SizedBox(height: 8),
             Row(children: [sexBtn('male', L('ذكر', 'Male')), const SizedBox(width: 8), sexBtn('female', L('أنثى', 'Female'))]),
             const SizedBox(height: 12),
@@ -9677,7 +9773,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
               padding: const EdgeInsets.only(top: 10),
               child: Panel(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  mat.Text('${++n}. ' + L(q[1], q[2]), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk, height: 1.4)),
+                  mat.Text('${++n}. ' + L(q[1], q[2]), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, height: 1.4)),
                   const SizedBox(height: 10),
                   yn(q[0]),
                   if (ans[q[0]] == true && q[3].isNotEmpty) ...[
@@ -9691,7 +9787,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
           padding: const EdgeInsets.only(top: 10),
           child: Panel(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              mat.Text('${++n}. ' + L('إيه شكواك النهاردة؟', 'What brings you in today?'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+              mat.Text('${++n}. ' + L('إيه شكواك النهاردة؟', 'What brings you in today?'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
               const SizedBox(height: 10),
               TextField(controller: complaint, minLines: 2, maxLines: 4, decoration: deco(L('اكتب هنا...', 'Type here...'), Icons.edit_outlined)),
             ]),
@@ -9743,9 +9839,9 @@ class _IntakeCardState extends State<IntakeCard> {
               padding: const EdgeInsets.only(top: 10),
               child: Panel(
                 child: Row(children: [
-                  const Icon(Icons.assignment_outlined, color: kMuted),
+                  Icon(Icons.assignment_outlined, color: kMuted),
                   const SizedBox(width: 10),
-                  Expanded(child: mat.Text(L('التاريخ المرضي: المريض لسه ما جاوبش', 'Medical history: not filled yet'), style: const TextStyle(color: kMuted))),
+                  Expanded(child: mat.Text(L('التاريخ المرضي: المريض لسه ما جاوبش', 'Medical history: not filled yet'), style: TextStyle(color: kMuted))),
                   TextButton(
                     onPressed: () async {
                       final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => IntakeFormPage(clinicId: widget.clinicId, patientId: widget.patientId)));
@@ -9770,7 +9866,7 @@ class _IntakeCardState extends State<IntakeCard> {
                 Row(children: [
                   const Icon(Icons.assignment_rounded, color: kPrimary),
                   const SizedBox(width: 8),
-                  Expanded(child: mat.Text(L('التاريخ المرضي', 'Medical history'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+                  Expanded(child: mat.Text(L('التاريخ المرضي', 'Medical history'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.edit_outlined),
@@ -9780,7 +9876,7 @@ class _IntakeCardState extends State<IntakeCard> {
                     },
                   ),
                 ]),
-                if (txt(row['age']).isNotEmpty || txt(row['sex']).isNotEmpty) mat.Text(L('العمر: ', 'Age: ') + (txt(row['age']).isEmpty ? '-' : txt(row['age'])) + '  •  ' + (txt(row['sex']) == 'female' ? L('أنثى', 'Female') : L('ذكر', 'Male')), style: const TextStyle(color: kMuted)),
+                if (txt(row['age']).isNotEmpty || txt(row['sex']).isNotEmpty) mat.Text(L('العمر: ', 'Age: ') + (txt(row['age']).isEmpty ? '-' : txt(row['age'])) + '  •  ' + (txt(row['sex']) == 'female' ? L('أنثى', 'Female') : L('ذكر', 'Male')), style: TextStyle(color: kMuted)),
                 const SizedBox(height: 6),
                 for (final a in alerts)
                   Container(
@@ -9791,7 +9887,7 @@ class _IntakeCardState extends State<IntakeCard> {
                     child: mat.Text('⚠ ' + a, style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w800, fontSize: 13.5)),
                   ),
                 if (alerts.isEmpty) mat.Text(L('مفيش تنبيهات طبية.', 'No medical alerts.'), style: const TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.w700)),
-                if (neutralYes.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: mat.Text(neutralYes.join('، '), style: const TextStyle(color: kInk))),
+                if (neutralYes.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: mat.Text(neutralYes.join('، '), style: TextStyle(color: kInk))),
                 if (legacyRow)
                   Container(
                     width: double.infinity,
@@ -9808,8 +9904,8 @@ class _IntakeCardState extends State<IntakeCard> {
                     decoration: BoxDecoration(color: const Color(0xFFEAF7EF), borderRadius: BorderRadius.circular(12)),
                     child: mat.Text(L('لا: ', 'No: ') + noList.join('، '), style: const TextStyle(color: Color(0xFF15803D), fontSize: 12.5)),
                   ),
-                if (txt(row['complaint']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('الشكوى: ', 'Complaint: ') + txt(row['complaint']), style: const TextStyle(color: kInk))),
-                Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('اتملّت في أول حجز • ', 'Filled at first booking • ') + fmtDay(row['created_at']), style: const TextStyle(color: kMuted, fontSize: 12))),
+                if (txt(row['complaint']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('الشكوى: ', 'Complaint: ') + txt(row['complaint']), style: TextStyle(color: kInk))),
+                Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('اتملّت في أول حجز • ', 'Filled at first booking • ') + fmtDay(row['created_at']), style: TextStyle(color: kMuted, fontSize: 12))),
               ]),
             ),
           );
@@ -9878,7 +9974,7 @@ class _PatientQuickRowState extends State<PatientQuickRow> {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
               child: Row(children: [
-                Expanded(child: mat.Text(L('الحسابات: ', 'Accounts: ') + txt(pm['full_name']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk))),
+                Expanded(child: mat.Text(L('الحسابات: ', 'Accounts: ') + txt(pm['full_name']), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk))),
                 IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
               ]),
             ),
@@ -9905,7 +10001,7 @@ class _PatientQuickRowState extends State<PatientQuickRow> {
               if (dot) Positioned(top: 5, left: 5, child: Container(width: 10, height: 10, decoration: const BoxDecoration(color: Color(0xFFDC2626), shape: BoxShape.circle))),
             ]),
             const SizedBox(height: 4),
-            mat.Text(label, style: const TextStyle(fontSize: 12, color: kMuted)),
+            mat.Text(label, style: TextStyle(fontSize: 12, color: kMuted)),
           ]),
         ),
       );
@@ -10024,8 +10120,8 @@ class PatientIntakeTile extends StatelessWidget {
           child: Row(children: [
             const Icon(Icons.assignment_rounded, color: kPrimary),
             const SizedBox(width: 10),
-            Expanded(child: mat.Text(L('بياناتي الطبية (املأها أو عدّلها)', 'My medical info (fill or edit)'), style: const TextStyle(fontWeight: FontWeight.w700, color: kInk))),
-            const Icon(Icons.chevron_left_rounded, color: kMuted),
+            Expanded(child: mat.Text(L('بياناتي الطبية (املأها أو عدّلها)', 'My medical info (fill or edit)'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk))),
+            Icon(Icons.chevron_left_rounded, color: kMuted),
           ]),
         ),
       );
