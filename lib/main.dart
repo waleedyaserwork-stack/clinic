@@ -401,7 +401,7 @@ class HomeTopBar extends StatelessWidget {
           child: Row(children: [
             Container(
               decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
-              child: const ClipOval(child: LogoMark(size: 42)),
+              child: const ClipOval(child: ClinicLogo(size: 42)),
             ),
             const SizedBox(width: 10),
             const LangToggle(),
@@ -508,6 +508,22 @@ class _NotchPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_NotchPainter o) => o.x != x;
+}
+
+// Clinic logo: the clinic's own photo when set, otherwise the generic mark.
+String gClinicLogo = '';
+
+class ClinicLogo extends StatelessWidget {
+  final double size;
+  const ClinicLogo({super.key, this.size = 40});
+  @override
+  Widget build(BuildContext context) {
+    if (gClinicLogo.isEmpty) return LogoMark(size: size);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.26),
+      child: Image.network(gClinicLogo, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, __, ___) => LogoMark(size: size)),
+    );
+  }
 }
 
 // Doctor photo with a neutral placeholder until he uploads his own.
@@ -812,7 +828,7 @@ Widget logoutButton(BuildContext context) => IconButton(
 
 AppBar pageBar(BuildContext context, String title, {List<Widget> extra = const []}) => AppBar(
       title: Row(mainAxisSize: MainAxisSize.min, children: [
-        const LogoMark(size: 32),
+        const ClinicLogo(size: 32),
         const SizedBox(width: 10),
         Flexible(child: Text(title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800))),
       ]),
@@ -1364,6 +1380,7 @@ class _RoleRouterState extends State<RoleRouter> {
     final clinic = await sb.from('clinics').select().limit(1).maybeSingle();
     if (clinic == null) throw 'مفيش عيادة متسجلة. شغل ملف setup الخاص بالعيادة في Supabase.';
     gClinicName = txt(clinic['name']);
+    gClinicLogo = txt(clinic['photo_url']);
     gClinicAddress = txt(clinic['address']);
     gClinicPhone = txt(clinic['phone']);
     gDefaultFee = amt(clinic['default_fee']);
@@ -3619,7 +3636,7 @@ class _DoctorShellState extends State<DoctorShell> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                   child: Row(children: [
-                    const ClipOval(child: LogoMark(size: 44)),
+                    const ClipOval(child: ClinicLogo(size: 44)),
                     const SizedBox(width: 10),
                     Expanded(child: mat.Text(txt(widget.clinic['name']).isEmpty ? L('العيادة', 'Clinic') : txt(widget.clinic['name']), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
                     if (overlay) IconButton(onPressed: () => setState(() => open = false), icon: const Icon(Icons.close_rounded)),
@@ -6885,6 +6902,7 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       final url = sb.storage.from('clinic-photos').getPublicUrl(path) + '?v=' + DateTime.now().millisecondsSinceEpoch.toString();
       await sb.from('clinics').update({'photo_url': url}).eq('id', widget.clinic['id']);
       widget.clinic['photo_url'] = url;
+      gClinicLogo = url;
       if (mounted) {
         setState(() => photo = url);
         toast(context, L('تم رفع الصورة ✅', 'Photo uploaded ✅'));
