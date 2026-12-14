@@ -1343,8 +1343,22 @@ class _AuthPageState extends State<AuthPage> {
 }
 
 // ---------------- doctor or patient ----------------
-class RoleRouter extends StatelessWidget {
+class RoleRouter extends StatefulWidget {
   const RoleRouter({super.key});
+  @override
+  State<RoleRouter> createState() => _RoleRouterState();
+}
+
+class _RoleRouterState extends State<RoleRouter> {
+  Future<Map<String, dynamic>>? _f;
+
+  @override
+  void initState() {
+    super.initState();
+    _f = load();
+  }
+
+  void _reload() => setState(() { _f = load(); });
 
   Future<Map<String, dynamic>> load() async {
     final clinic = await sb.from('clinics').select().limit(1).maybeSingle();
@@ -1356,12 +1370,18 @@ class RoleRouter extends StatelessWidget {
     final me = sb.auth.currentUser!.id;
     final member = await sb.from('clinic_members').select().eq('clinic_id', clinic['id']).eq('user_id', me).maybeSingle();
     final doc = await sb.from('clinic_members').select().eq('clinic_id', clinic['id']).eq('role', 'doctor').limit(1).maybeSingle();
+    try {
+      final sub = await sb.from('clinic_subscription').select('paid_until').eq('clinic_id', clinic['id']).maybeSingle();
+      gPaidUntil = sub == null ? null : DateTime.tryParse(txt(sub['paid_until']));
+    } catch (_) {
+      gPaidUntil = null; // table not created yet: no lock
+    }
     return {'clinic': clinic, 'member': member, 'doctor': doc};
   }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<Map<String, dynamic>>(
-        future: load(),
+        future: _f,
         builder: (c, s) {
           if (s.connectionState != ConnectionState.done) {
             return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -1374,13 +1394,21 @@ class RoleRouter extends StatelessWidget {
           }
           final d = s.data!;
           if (d['member'] != null && d['member']['role'] == 'staff') return StaffShell(clinic: d['clinic']);
-          if (d['member'] != null) return DoctorShell(clinic: d['clinic']);
+          if (d['member'] != null) {
+            if (gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now())) {
+              return SubscriptionLock(clinic: d['clinic'], onPaid: _reload);
+            }
+            return DoctorShell(clinic: d['clinic']);
+          }
           return PatientShell(clinic: d['clinic'], doctor: d['doctor']);
         },
       );
 }
 
 double gDefaultFee = 0;
+// Subscription: the clinic's paid-until date (null = not set up / no lock).
+DateTime? gPaidUntil;
+int get gDaysLeft => gPaidUntil == null ? 999 : gPaidUntil!.difference(DateTime.now()).inDays + (gPaidUntil!.isAfter(DateTime.now()) ? 1 : 0);
 // =================== NEW IN v9: accounts (التحصيل) ===================
 String methodLabel(String m) => m == 'vodafone_cash' ? L('فودافون كاش', 'Vodafone Cash') : (m == 'instapay' ? L('انستاباي', 'InstaPay') : L('كاش', 'Cash'));
 double amt(dynamic v) => (v is num) ? v.toDouble() : (double.tryParse(txt(v)) ?? 0);
@@ -3468,6 +3496,67 @@ const kSideItems = <SideItem>[
   SideItem('secretary', Icons.badge_rounded, 'حساب السكرتيرة', 'Secretary account', soon: true),
 ];
 
+// =================== Subscription lock (paid-until date, doctor renews) ===================
+class SubscriptionLock extends StatefulWidget {
+  final Map clinic;
+  final VoidCallback onPaid;
+  const SubscriptionLock({super.key, required this.clinic, required this.onPaid});
+  @override
+  State<SubscriptionLock> createState() => _SubscriptionLockState();
+}
+
+class _SubscriptionLockState extends State<SubscriptionLock> {
+  bool busy = false;
+
+  Future<void> pay() async {
+    setState(() => busy = true);
+    try {
+      await sb.rpc('mark_subscription_paid', params: {'p_clinic': widget.clinic['id'], 'p_days': 30});
+      if (!mounted) return;
+      toast(context, L('تم التجديد ✅ الاشتراك شغال 30 يوم', 'Renewed ✅ 30 days added'));
+      widget.onPaid();
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أسجل الدفع: ', "Couldn't record the payment: ") + e.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Panel(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.lock_clock_rounded, size: 56, color: kAmber),
+                  const SizedBox(height: 14),
+                  mat.Text(L('الاشتراك خلص', 'Subscription expired'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: kInk)),
+                  const SizedBox(height: 8),
+                  mat.Text(L('الاشتراك كان لحد ', 'It ran until ') + (gPaidUntil == null ? '' : gPaidUntil!.toIso8601String().split('T').first), style: TextStyle(color: kMuted, fontSize: 13.5), textAlign: TextAlign.center),
+                  const SizedBox(height: 6),
+                  mat.Text(L('لو دفعت، اضغط الزرار وهيرجع الشغل 30 يوم على طول.', 'If you paid, tap the button and you get 30 more days right away.'), style: TextStyle(color: kMuted, fontSize: 13), textAlign: TextAlign.center),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: busy ? null : pay,
+                      icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.check_circle_rounded),
+                      label: mat.Text(L('دفعت ✅ جدّد 30 يوم', 'I paid ✅ renew 30 days')),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextButton(onPressed: () => sb.auth.signOut(), child: mat.Text(L('خروج', 'Sign out'), style: TextStyle(color: kMuted))),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
 class DoctorShell extends StatefulWidget {
   final Map clinic;
   const DoctorShell({super.key, required this.clinic});
@@ -3536,6 +3625,17 @@ class _DoctorShellState extends State<DoctorShell> {
                     if (overlay) IconButton(onPressed: () => setState(() => open = false), icon: const Icon(Icons.close_rounded)),
                   ]),
                 ),
+                if (gPaidUntil != null && gDaysLeft <= 5)
+                  Container(
+                    margin: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFFDBA74))),
+                    child: Row(children: [
+                      const Icon(Icons.workspace_premium_rounded, size: 18, color: kAmber),
+                      const SizedBox(width: 8),
+                      Expanded(child: mat.Text(gDaysLeft <= 0 ? L('الاشتراك خلص', 'Subscription expired') : L('باقي $gDaysLeft أيام على الاشتراك', 'Subscription ends in $gDaysLeft days'), style: const TextStyle(fontSize: 12, color: kAmber, fontWeight: FontWeight.w700))),
+                    ]),
+                  ),
                 const Divider(height: 1),
                 Expanded(
                   child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10), children: [
