@@ -1724,12 +1724,62 @@ class StaffShell extends StatefulWidget {
 
 class _StaffShellState extends State<StaffShell> {
   int i = 0;
+
+  // Secretary adds a patient (name + phone). Patients are the only record a
+  // secretary may create; medical files stay doctor-only by RLS.
+  Future<void> addPatient() async {
+    final name = TextEditingController();
+    final phone = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('مريض جديد'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: name, decoration: deco('الاسم', Icons.person_outline)),
+          const SizedBox(height: 12),
+          TextField(
+            controller: phone,
+            keyboardType: TextInputType.phone,
+            maxLength: 11,
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9٠-٩]'))],
+            decoration: deco('رقم الموبايل (11 رقم)', Icons.phone_outlined).copyWith(counterText: ''),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ')),
+        ],
+      ),
+    );
+    if (ok != true || name.text.trim().isEmpty) return;
+    if (!isValidPhone(phone.text)) {
+      if (mounted) toast(context, 'رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
+      return;
+    }
+    try {
+      await sb.from('patients').insert({
+        'clinic_id': widget.clinic['id'].toString(),
+        'full_name': name.text.trim(),
+        'phone': normPhone(phone.text),
+      });
+      if (mounted) toast(context, 'تمت إضافة المريض');
+    } catch (e) {
+      if (mounted) toast(context, 'مش قادر أضيف المريض: $e');
+    }
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final cid = widget.clinic['id'].toString();
     final pages = <Widget>[StaffToday(clinicId: cid), StaffNewPayment(clinicId: cid), MyPayments(clinicId: cid)];
     return Scaffold(
       body: pages[i],
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: addPatient,
+        icon: const Icon(Icons.person_add_alt_1_rounded),
+        label: const Text('مريض جديد'),
+      ),
       bottomNavigationBar: NotchNav(
         index: i,
         onTap: (v) => setState(() => i = v),
