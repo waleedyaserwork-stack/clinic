@@ -28,13 +28,13 @@ void setDark(bool v) {
   gDark.value = v;
   lsSet('theme', v ? 'dark' : 'light');
 }
-Color get kBg => isDark ? const Color(0xFF0B0F15) : kChip;
+Color get kBg => const Color(0xFFF6F7FA);
 Color get kInk => isDark ? const Color(0xFFE9EDF5) : const Color(0xFF0F172A);
 Color get kMuted => isDark ? const Color(0xFF98A2B3) : const Color(0xFF64748B);
 Color get kCard => isDark ? const Color(0xFF161B24) : Colors.white;
 Color get kSurface => isDark ? const Color(0xFF161B24) : Colors.white;      // cards and sheets
-Color get kSoft => isDark ? const Color(0xFF1F2532) : kSoft;   // tinted inner blocks
-Color get kChip => isDark ? const Color(0xFF232838) : kChip;   // neutral chips
+Color get kSoft => const Color(0xFFEFF4FF);   // tinted inner blocks
+Color get kChip => const Color(0xFFF1F5F9);   // neutral chips
 const kLine = Color(0xFFE2E8F0);
 const kAmber = Color(0xFFB45309);
 
@@ -1177,10 +1177,38 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
             },
             ),
             const SizedBox(height: 20),
-            const VoltixWordmark(),
+            const VoltixLockup(),
           ]),
         ),
       ]),
+    );
+  }
+}
+
+// Full Voltix lockup (word + the swirl around it): a transparent PNG named
+// voltix_lockup.png next to index.html (same place as logo.png, no pubspec change).
+// Until the file exists it falls back to the animated wordmark.
+class VoltixLockup extends StatelessWidget {
+  final double maxWidth;   // widest it may get (logical px)
+  final double fraction;   // share of the screen width it takes
+  const VoltixLockup({super.key, this.maxWidth = 320, this.fraction = 0.7});
+  @override
+  Widget build(BuildContext context) {
+    final w = (MediaQuery.of(context).size.width * fraction).clamp(60.0, maxWidth);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 750),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.scale(scale: 0.94 + 0.06 * t, child: child),
+      ),
+      child: Image.network(
+        Uri.base.resolve('voltix_lockup.png').toString(),
+        width: w,
+        fit: BoxFit.contain,
+        errorBuilder: (_, __, ___) => const VoltixWordmark(),
+      ),
     );
   }
 }
@@ -3796,7 +3824,7 @@ class _RenewalRequestsPageState extends State<RenewalRequestsPage> {
       context: context,
       builder: (dx) => Dialog(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          InteractiveViewer(child: Image.network(url, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Padding(padding: EdgeInsets.all(24), child: Icon(Icons.broken_image_rounded)))),
+          Flexible(child: InteractiveViewer(child: Image.network(url, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Padding(padding: EdgeInsets.all(24), child: Icon(Icons.broken_image_rounded))))),
           Padding(
             padding: const EdgeInsets.all(12),
             child: Row(children: [
@@ -7182,11 +7210,12 @@ class VoltixFooter extends StatelessWidget {
   Widget build(BuildContext context) => Center(
         child: Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
-            Flexible(child: Text(L('تم التطوير بواسطة ', 'Developed by '), style: TextStyle(color: kMuted, fontSize: 12.5), overflow: TextOverflow.ellipsis)),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const VoltixLockup(maxWidth: 150, fraction: 0.42),
+            const SizedBox(height: 6),
             const Directionality(
               textDirection: TextDirection.ltr,
-              child: Text('Voltix', style: TextStyle(color: Color(0xFF22D3EE), fontSize: 13, fontWeight: FontWeight.w900, letterSpacing: 0.8)),
+              child: Text('Developed by Voltix', style: TextStyle(color: Color(0xFF22D3EE), fontSize: 12.5, fontWeight: FontWeight.w700, letterSpacing: 0.4)),
             ),
           ]),
         ),

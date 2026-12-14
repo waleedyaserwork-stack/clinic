@@ -7,10 +7,10 @@
 <style>
 :root{--pri:#6C5CE7;--priD:#4B3FC4;--ink:#0F172A;--muted:#64748B;--line:#E2E8F0}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;overflow:hidden;background:#E9EDF5;color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif}
-#stage{position:fixed;inset:0}
-canvas{display:block;width:100%;height:100%;touch-action:none}
-#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+html,body{min-height:100%;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;background:#E9EDF5;color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif}
+#stage{position:relative;width:100%;height:100vh;min-height:520px}
+canvas{display:block;width:100%;height:100%;touch-action:pan-y}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .lbl{position:absolute;transform:translate(-50%,-50%);pointer-events:auto;cursor:pointer;display:flex;align-items:center;gap:4px;background:#fff;border:1.5px solid #C7D2FE;border-radius:999px;padding:2px 7px 2px 5px;font-size:12.5px;font-weight:800;color:var(--priD);box-shadow:0 3px 9px rgba(15,23,42,.18);white-space:nowrap}
 @media (max-width:860px){.lbl{font-size:var(--lfs,9.5px);padding:1px 2px 1px 2px;gap:1px;border-width:1px;min-width:var(--lw,22px);justify-content:center}.lbl .dot{width:3px;height:3px}}
 .lbl .dot{width:7px;height:7px;border-radius:50%;background:#E2E8F0;box-shadow:inset 0 0 0 1px rgba(15,23,42,.14)}
@@ -60709,9 +60709,23 @@ controls.enableDamping = !SHOT; controls.dampingFactor = .08;
 controls.minDistance = 1.5; controls.maxDistance = 40;
 controls.minPolarAngle = .55; controls.maxPolarAngle = 2.3;
 controls.enablePan = false; controls.rotateSpeed = .8;
-controls.enableZoom = true; controls.zoomSpeed = 1.1;
-controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+// The mouse wheel belongs to the page: OrbitControls must not swallow it.
+controls.enableZoom = false;
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PINCH };
 controls.update();
+
+// Ctrl + wheel (desktop) and pinch (touch) zoom the camera; a plain wheel scrolls the page.
+function dolly(factor){
+  const dir = camera.position.clone().sub(controls.target);
+  const len = Math.min(controls.maxDistance, Math.max(controls.minDistance, dir.length() * factor));
+  camera.position.copy(controls.target).addScaledVector(dir.normalize(), len);
+  controls.update();
+}
+canvas.addEventListener('wheel', e => {
+  if(!e.ctrlKey && !e.metaKey) return;   // plain wheel: let the page scroll
+  e.preventDefault();
+  dolly(e.deltaY > 0 ? 1.09 : 0.92);
+}, { passive: false });
 
 function fitCamera(){
   if(!model) return;
@@ -61046,6 +61060,23 @@ let lastTap = 0, lastTapXY = null;
 let camAnim = null;
 
 // Fly the camera onto one tooth (used by double tap / double click).
+function pinchDist(t){ return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); }
+let pinchStart = null;
+canvas.addEventListener('touchstart', e => {
+  if(e.touches.length === 2){ pinchStart = pinchDist(e.touches); }
+}, { passive: true });
+canvas.addEventListener('touchmove', e => {
+  if(e.touches.length === 2 && pinchStart){
+    const d = pinchDist(e.touches);
+    if(d > 0 && Math.abs(d - pinchStart) > 3){
+      dolly(pinchStart / d);
+      pinchStart = d;
+    }
+    e.preventDefault();
+  }
+}, { passive: false });
+canvas.addEventListener('touchend', () => { pinchStart = null; }, { passive: true });
+
 function zoomToTooth(a){
   if(!a) return;
   const dir = camera.position.clone().sub(controls.target).normalize();
