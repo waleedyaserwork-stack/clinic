@@ -516,6 +516,81 @@ class _NotchPainter extends CustomPainter {
 // Clinic logo: the clinic's own photo when set, otherwise the generic mark.
 String gClinicLogo = '';
 
+// clinic-photos is a PRIVATE bucket: a stored photo_url is a public-style link
+// that no longer loads. Turn it into a short-lived signed URL (10 min) and reuse
+// it from memory until it is about to expire.
+final Map<String, String> _signedCache = {};
+final Map<String, DateTime> _signedExpiry = {};
+
+String clinicPhotoPath(String raw) {
+  var u = raw.trim();
+  if (u.isEmpty) return '';
+  const marker = '/storage/v1/object/public/clinic-photos/';
+  final i = u.indexOf(marker);
+  if (i >= 0) u = u.substring(i + marker.length);
+  final q = u.indexOf('?');
+  if (q >= 0) u = u.substring(0, q);
+  return u;
+}
+
+bool isClinicPhoto(String raw) => raw.contains('clinic-photos');
+
+Future<String> clinicPhotoUrl(String raw) async {
+  final path = clinicPhotoPath(raw);
+  if (path.isEmpty) return '';
+  final cached = _signedCache[path];
+  final exp = _signedExpiry[path];
+  if (cached != null && exp != null && exp.isAfter(DateTime.now())) return cached;
+  try {
+    final s = await sb.storage.from('clinic-photos').createSignedUrl(path, 600);
+    _signedCache[path] = s;
+    _signedExpiry[path] = DateTime.now().add(const Duration(minutes: 9));
+    return s;
+  } catch (_) {
+    return '';
+  }
+}
+
+// Shows a private clinic photo through a signed URL; falls back to the clinic
+// mark while it resolves or if the bucket refuses.
+class ClinicPhoto extends StatefulWidget {
+  final String raw;
+  final double? width, height;
+  final BoxFit fit;
+  final Widget Function() fallback;
+  const ClinicPhoto(this.raw, {super.key, this.width, this.height, this.fit = BoxFit.cover, required this.fallback});
+  @override
+  State<ClinicPhoto> createState() => _ClinicPhotoState();
+}
+
+class _ClinicPhotoState extends State<ClinicPhoto> {
+  String url = '';
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final u = await clinicPhotoUrl(widget.raw);
+    if (mounted && u != url) setState(() => url = u);
+  }
+
+  @override
+  void didUpdateWidget(covariant ClinicPhoto old) {
+    super.didUpdateWidget(old);
+    if (old.raw != widget.raw) {
+      url = '';
+      _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => url.isEmpty
+      ? widget.fallback()
+      : Image.network(url, width: widget.width, height: widget.height, fit: widget.fit, errorBuilder: (_, __, ___) => widget.fallback());
+}
+
 class ClinicLogo extends StatelessWidget {
   final double size;
   const ClinicLogo({super.key, this.size = 40});
@@ -524,7 +599,7 @@ class ClinicLogo extends StatelessWidget {
     if (gClinicLogo.isEmpty) return LogoMark(size: size);
     return ClipRRect(
       borderRadius: BorderRadius.circular(size * 0.26),
-      child: Image.network(gClinicLogo, width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, __, ___) => LogoMark(size: size)),
+      child: ClinicPhoto(gClinicLogo, width: size, height: size, fallback: () => LogoMark(size: size)),
     );
   }
 }
@@ -544,7 +619,9 @@ class DoctorPhoto extends StatelessWidget {
   @override
   Widget build(BuildContext context) => url.isEmpty
       ? placeholder()
-      : Image.network(url, width: width, height: height, fit: BoxFit.cover, alignment: Alignment.topCenter, errorBuilder: (_, __, ___) => placeholder());
+      : isClinicPhoto(url)
+          ? ClinicPhoto(url, width: width, height: height, fallback: placeholder)
+          : Image.network(url, width: width, height: height, fit: BoxFit.cover, alignment: Alignment.topCenter, errorBuilder: (_, __, ___) => placeholder());
 }
 
 // Clinic / doctor profile fields (Arabic and English versions, with fallbacks).
@@ -7394,6 +7471,8 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       final path = widget.clinic['id'].toString() + '/doctor.jpg';
       await sb.storage.from('clinic-photos').uploadBinary(path, bytes, fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
       final url = sb.storage.from('clinic-photos').getPublicUrl(path) + '?v=' + DateTime.now().millisecondsSinceEpoch.toString();
+      _signedCache.clear();
+      _signedExpiry.clear();
       await sb.from('clinics').update({'photo_url': url}).eq('id', widget.clinic['id']);
       widget.clinic['photo_url'] = url;
       gClinicLogo = url;
