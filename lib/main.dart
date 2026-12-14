@@ -3559,8 +3559,17 @@ class _SubscriptionLockState extends State<SubscriptionLock> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
+                      onPressed: () => openRenewalSheet(context, widget.clinic, onChanged: widget.onPaid),
+                      icon: const Icon(Icons.upload_file_rounded),
+                      label: mat.Text(L('ارفع صورة التحويل', 'Upload the transfer photo')),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
                       onPressed: busy ? null : pay,
-                      icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.check_circle_rounded),
+                      icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check_circle_rounded),
                       label: mat.Text(L('دفعت ✅ جدّد 30 يوم', 'I paid ✅ renew 30 days')),
                     ),
                   ),
@@ -3570,6 +3579,222 @@ class _SubscriptionLockState extends State<SubscriptionLock> {
               ),
             ),
           ),
+        ),
+      );
+}
+
+
+// =================== Subscription renewal: transfer screenshot + owner approval ===================
+Future<void> openRenewalSheet(BuildContext context, Map clinic, {VoidCallback? onChanged}) async {
+  final cid = txt(clinic['id']);
+  Map? row;
+  try {
+    row = await sb.from('clinics').select('wallet_number, wallet_name, subscription_price').eq('id', cid).maybeSingle();
+  } catch (_) {}
+  if (!context.mounted) return;
+  final wallet = txt(row?['wallet_number']);
+  final walletName = txt(row?['wallet_name']);
+  final price = amt(row?['subscription_price']);
+
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: kCard,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (cx) {
+      bool busy = false;
+      String method = 'vodafone_cash';
+      return StatefulBuilder(builder: (cx, setS) {
+        Future<void> pick() async {
+          setS(() => busy = true);
+          try {
+            final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1200, imageQuality: 80);
+            if (x == null) {
+              setS(() => busy = false);
+              return;
+            }
+            final bytes = await x.readAsBytes();
+            final path = cid + '/' + DateTime.now().millisecondsSinceEpoch.toString() + '.jpg';
+            await sb.storage.from('subscription-proofs').uploadBinary(path, bytes, fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
+            await sb.from('subscription_payments').insert({
+              'clinic_id': cid,
+              'amount': price > 0 ? price : null,
+              'method': method,
+              'proof_url': path,
+              'status': 'pending',
+            });
+            if (cx.mounted) Navigator.pop(cx);
+            toast(context, L('وصل طلب التجديد ✅ هنراجعه ونفعّله', 'Renewal request sent ✅'));
+            onChanged?.call();
+          } catch (e) {
+            if (cx.mounted) {
+              setS(() => busy = false);
+              toast(context, L('مقدرتش أرفع الصورة: ', "Couldn't upload the photo: ") + e.toString());
+            }
+          }
+        }
+
+        return Padding(
+          padding: EdgeInsets.only(left: 20, right: 20, top: 18, bottom: 20 + MediaQuery.of(cx).viewInsets.bottom),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              const Icon(Icons.workspace_premium_rounded, color: kAmber),
+              const SizedBox(width: 8),
+              Expanded(child: mat.Text(L('تجديد الاشتراك', 'Renew the subscription'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: kInk))),
+              IconButton(onPressed: () => Navigator.pop(cx), icon: const Icon(Icons.close_rounded)),
+            ]),
+            const SizedBox(height: 8),
+            Panel(child: Column(children: [
+              Row(children: [
+                Expanded(child: mat.Text(L('المحفظة', 'Wallet'), style: TextStyle(color: kMuted, fontSize: 13))),
+                Expanded(child: mat.Text(wallet.isEmpty ? L('لسه مش متحدد', 'Not set yet') : wallet, style: TextStyle(color: kInk, fontWeight: FontWeight.w800))),
+              ]),
+              if (walletName.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Row(children: [
+                  Expanded(child: mat.Text(L('الاسم', 'Name'), style: TextStyle(color: kMuted, fontSize: 13))),
+                  Expanded(child: mat.Text(walletName, style: TextStyle(color: kInk, fontWeight: FontWeight.w700))),
+                ]),
+              ],
+              const SizedBox(height: 6),
+              Row(children: [
+                Expanded(child: mat.Text(L('المبلغ', 'Amount'), style: TextStyle(color: kMuted, fontSize: 13))),
+                Expanded(child: mat.Text(price > 0 ? money(price) : L('حسب الاتفاق', 'As agreed'), style: TextStyle(color: kInk, fontWeight: FontWeight.w800))),
+              ]),
+            ])),
+            const SizedBox(height: 12),
+            mat.Text(L('حوّل المبلغ على الرقم ده فودافون كاش أو إنستاباي (نفس الرقم)، وبعدها ارفع صورة التحويل وهنفعّل الاشتراك بعد المراجعة.', 'Transfer the amount to this number by Vodafone Cash or InstaPay (same number), then upload the transfer photo and we activate it after review.'), style: TextStyle(color: kMuted, fontSize: 13, height: 1.5)),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(child: OutlinedButton(
+                onPressed: () => setS(() => method = 'vodafone_cash'),
+                style: OutlinedButton.styleFrom(backgroundColor: method == 'vodafone_cash' ? kPrimary.withAlpha(24) : null, side: BorderSide(color: method == 'vodafone_cash' ? kPrimary : kLine)),
+                child: mat.Text(L('فودافون كاش', 'Vodafone Cash'), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: method == 'vodafone_cash' ? kPrimary : kMuted)),
+              )),
+              const SizedBox(width: 8),
+              Expanded(child: OutlinedButton(
+                onPressed: () => setS(() => method = 'instapay'),
+                style: OutlinedButton.styleFrom(backgroundColor: method == 'instapay' ? kPrimary.withAlpha(24) : null, side: BorderSide(color: method == 'instapay' ? kPrimary : kLine)),
+                child: mat.Text(L('إنستاباي', 'InstaPay'), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: method == 'instapay' ? kPrimary : kMuted)),
+              )),
+            ]),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: busy ? null : pick,
+              icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.upload_file_rounded),
+              label: mat.Text(L('ارفع صورة التحويل', 'Upload the transfer photo')),
+            ),
+          ]),
+        );
+      });
+    },
+  );
+}
+
+class RenewalRequestsPage extends StatefulWidget {
+  final Map clinic;
+  const RenewalRequestsPage({super.key, required this.clinic});
+  @override
+  State<RenewalRequestsPage> createState() => _RenewalRequestsPageState();
+}
+
+class _RenewalRequestsPageState extends State<RenewalRequestsPage> {
+  late Future<List<dynamic>> f;
+  String get cid => txt(widget.clinic['id']);
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<List<dynamic>> load() async => List<dynamic>.from(
+      await sb.from('subscription_payments').select().eq('clinic_id', cid).order('created_at', ascending: false));
+
+  Color statusColor(String s) => s == 'approved' ? const Color(0xFF16A34A) : (s == 'rejected' ? const Color(0xFFDC2626) : kAmber);
+  String statusLabel(String s) => s == 'approved' ? L('مقبول', 'Approved') : (s == 'rejected' ? L('مرفوض', 'Rejected') : L('مستني المراجعة', 'Pending'));
+
+  Future<void> review(Map row, bool approve) async {
+    final id = txt(row['id']);
+    try {
+      if (approve) {
+        final r = await sb.rpc('approve_subscription_payment', params: {'p_payment': id, 'p_days': 30});
+        gPaidUntil = DateTime.tryParse(txt(r)) ?? DateTime.now().add(const Duration(days: 30));
+        if (mounted) toast(context, L('اتقبل ✅ الاشتراك شغال 30 يوم', 'Approved ✅ 30 days added'));
+      } else {
+        await sb.rpc('reject_subscription_payment', params: {'p_payment': id});
+        if (mounted) toast(context, L('اترفض', 'Rejected'));
+      }
+    } catch (e) {
+      if (mounted) toast(context, L('حصل خطأ: ', 'Error: ') + e.toString());
+    }
+    if (mounted) setState(() => f = load());
+  }
+
+  Future<void> openProof(Map row) async {
+    final path = txt(row['proof_url']);
+    if (path.isEmpty) return;
+    String url = '';
+    try {
+      url = await sb.storage.from('subscription-proofs').createSignedUrl(path, 3600);
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أفتح الصورة: ', "Couldn't open the photo: ") + e.toString());
+      return;
+    }
+    if (!mounted) return;
+    final pending = txt(row['status']) == 'pending';
+    await showDialog(
+      context: context,
+      builder: (dx) => Dialog(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          InteractiveViewer(child: Image.network(url, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const Padding(padding: EdgeInsets.all(24), child: Icon(Icons.broken_image_rounded)))),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(children: [
+              if (pending) ...[
+                Expanded(child: OutlinedButton(onPressed: () { Navigator.pop(dx); review(row, false); }, child: mat.Text(L('رفض', 'Reject'), style: const TextStyle(color: Color(0xFFDC2626))))),
+                const SizedBox(width: 10),
+                Expanded(child: FilledButton(onPressed: () { Navigator.pop(dx); review(row, true); }, child: mat.Text(L('تأكيد', 'Confirm')))),
+              ] else
+                Expanded(child: TextButton(onPressed: () => Navigator.pop(dx), child: mat.Text(L('إغلاق', 'Close'), style: TextStyle(color: kMuted)))),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: Text(L('طلبات التجديد', 'Renewal requests'), style: const TextStyle(fontWeight: FontWeight.w700)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
+        body: FutureBuilder<List<dynamic>>(
+          future: f,
+          builder: (c, s) {
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            if (s.hasError) return Empty(Icons.error_outline, L('الشاشة مش جاهزة. شغّل ملف SQL بتاع النسخة دي الأول.', "Not ready. Run this version's SQL file first."));
+            final rows = s.data!;
+            if (rows.isEmpty) return Empty(Icons.receipt_long_outlined, L('مفيش طلبات تجديد لسه', 'No renewal requests yet'));
+            return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 100), children: [
+              for (final r in rows)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Panel(
+                    onTap: () => openProof(r),
+                    child: Row(children: [
+                      Icon(Icons.receipt_long_rounded, color: statusColor(txt(r['status']))),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          mat.Text((amt(r['amount']) > 0 ? money(r['amount']) : L('مبلغ غير محدد', 'Amount not set')) + '  •  ' + (txt(r['method']) == 'instapay' ? L('إنستاباي', 'InstaPay') : L('فودافون كاش', 'Vodafone Cash')) + '  •  ' + txt(r['created_at']).split('T').first, style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+                          const SizedBox(height: 3),
+                          mat.Text(statusLabel(txt(r['status'])), style: TextStyle(color: statusColor(txt(r['status'])), fontSize: 12.5, fontWeight: FontWeight.w700)),
+                        ]),
+                      ),
+                      Icon(Icons.chevron_left_rounded, color: kMuted),
+                    ]),
+                  ),
+                ),
+            ]);
+          },
         ),
       );
 }
@@ -3668,7 +3893,7 @@ class _DoctorShellState extends State<DoctorShell> {
                       Expanded(child: mat.Text(gDaysLeft <= 0 ? L('الاشتراك خلص', 'Subscription expired') : L('باقي $gDaysLeft أيام على الاشتراك', 'Subscription ends in $gDaysLeft days'), style: const TextStyle(fontSize: 12, color: kAmber, fontWeight: FontWeight.w700))),
                       const SizedBox(width: 6),
                       TextButton(
-                        onPressed: payBusy ? null : paySubscription,
+                        onPressed: () => openRenewalSheet(context, widget.clinic, onChanged: () => setState(() {})),
                         style: TextButton.styleFrom(
                           backgroundColor: kAmber,
                           foregroundColor: Colors.white,
@@ -6853,6 +7078,7 @@ class DoctorSettingsPage extends StatelessWidget {
           item(context, Icons.badge_outlined, L('بيانات الدكتور والعيادة', 'Doctor and clinic profile'), L('الاسم، الصورة، العنوان، سنين الخبرة', 'Name, photo, address, experience'), () => ProfileEditPage(clinic: clinic)),
           item(context, Icons.event_available_outlined, L('أيام وساعات الشغل', 'Working days and hours'), L('حدد أيام الشغل والإجازات في أي وقت', 'Set working days and days off any time'), () => ScheduleEditPage(clinic: clinic)),
           item(context, Icons.badge_rounded, L('السكرتارية', 'Secretaries'), L('إضافة وحذف حسابات السكرتارية', 'Add or remove secretary accounts'), () => StaffPage(clinic: clinic)),
+          item(context, Icons.workspace_premium_rounded, L('طلبات التجديد', 'Renewal requests'), L('تأكيد تحويلات الاشتراك', 'Confirm subscription transfers'), () => RenewalRequestsPage(clinic: clinic)),
           item(context, Icons.alarm_rounded, L('تذكيراتي', 'Reminders'), L('تذكيرات الأدوية والإشعارات', 'Medicine reminders and notifications'), () => const RemindersPage()),
           Panel(
             child: Row(children: [
@@ -6924,6 +7150,9 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
     ['default_fee', 'سعر الكشف الافتراضي (جنيه)', 'Default visit fee (EGP)'],
     ['hours_text', 'مواعيد العمل للعرض (عربي)', 'Hours text (Arabic)'],
     ['hours_text_en', 'مواعيد العمل للعرض (إنجليزي)', 'Hours text (English)'],
+    ['wallet_number', 'رقم المحفظة اللي بيتحوّل عليه', 'Wallet number for transfers'],
+    ['wallet_name', 'اسم صاحب المحفظة', 'Wallet holder name'],
+    ['subscription_price', 'سعر الاشتراك (جنيه)', 'Subscription price (EGP)'],
   ];
   @override
   void initState() {
@@ -6965,7 +7194,7 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
         final v = c[f[0]]!.text.trim();
         if (f[0] == 'years_experience') {
           upd[f[0]] = int.tryParse(v);
-        } else if (f[0] == 'default_fee') {
+        } else if (f[0] == 'default_fee' || f[0] == 'subscription_price') {
           upd[f[0]] = double.tryParse(_latin(v).replaceAll(',', '.'));
         } else if (f[0] == 'name') {
           if (v.isNotEmpty) upd[f[0]] = v;
