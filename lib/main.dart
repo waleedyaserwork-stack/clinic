@@ -1597,17 +1597,48 @@ class _LoadFailedError implements Exception {
   const _LoadFailedError();
 }
 
+// أسباب فشل الربط التلقائي (بترجع من link_me_as_patient على السيرفر)
+class _StaffNoClinicError implements Exception {
+  const _StaffNoClinicError();
+}
+
+class _OtherClinicError implements Exception {
+  const _OtherClinicError();
+}
+
+class _NoPhoneError implements Exception {
+  const _NoPhoneError();
+}
+
 // الحساب موجود بس مش مربوط بأي عيادة (مش عضو ولا مريض مربوط).
 // المريض يقدر يعمل ملف لنفسه هنا (مش بياخد ملف حد تاني: الملف بيتعمل باسمه هو).
 class _NoClinicScreen extends StatefulWidget {
   final VoidCallback onRetry;
-  const _NoClinicScreen({super.key, required this.onRetry});
+  final String reason; // '' مؤقت | staff | other_clinic | no_phone
+  const _NoClinicScreen({super.key, required this.onRetry, this.reason = ''});
   @override
   State<_NoClinicScreen> createState() => _NoClinicScreenState();
 }
 
 class _NoClinicScreenState extends State<_NoClinicScreen> {
   bool busy = false;
+
+  String get _msg {
+    switch (widget.reason) {
+      case 'staff':
+        return L('الحساب ده حساب من فريق العيادة ومش مربوط بعضوية عيادة.\nسجّل خروج وادخل بحساب العيادة، أو كلّم مدير النظام.',
+            'This is a staff account with no clinic membership.\nSign out and use the clinic account, or contact the admin.');
+      case 'other_clinic':
+        return L('حسابك مربوط بعيادة تانية، ومينفعش ينقل من هنا.\nسجّل خروج وادخل بحساب العيادة الصح.',
+            "Your account is linked to another clinic and can't be moved here.\nSign out and use the right clinic account.");
+      case 'no_phone':
+        return L('مفيش رقم موبايل على حسابك، فمقدرناش نعملك ملف في العيادة.\nسجّل حساب جديد برقم موبايلك، أو كلّم العيادة.',
+            "Your account has no phone number, so a clinic file couldn't be created.\nSign up again with your phone number, or contact the clinic.");
+      default:
+        return L('مقدرناش نربط حسابك بالعيادة دلوقتي.\nجرّب تاني، ولو المشكلة كملت كلّم العيادة.',
+            "We couldn't link your account to the clinic right now.\nTry again, and contact the clinic if it keeps happening.");
+    }
+  }
 
   Future<void> linkMe() async {
     setState(() => busy = true);
@@ -1646,13 +1677,9 @@ class _NoClinicScreenState extends State<_NoClinicScreen> {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               const Icon(Icons.link_off_rounded, size: 44, color: Color(0xFF9AA3AE)),
               const SizedBox(height: 12),
-              Text(
-                  L('الحساب اللي فاتح دلوقتي مش مربوط بأي عيادة.\nلو انت مريض في العيادة دي، اضغط الزرار اللي تحت وهيتعملك ملف باسمك.\nولو انت من فريق العيادة، سجّل خروج وادخل بحساب العيادة.',
-                      "This account isn't linked to any clinic.\nIf you're a patient here, tap the button below and a file will be created for you.\nIf you're clinic staff, sign out and use the clinic account."),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: kMuted, fontSize: 13.5, height: 1.6)),
+              Text(_msg, textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 13.5, height: 1.6)),
               const SizedBox(height: 16),
-              FilledButton.icon(
+              if (widget.reason.isEmpty) FilledButton.icon(
                 onPressed: busy ? null : linkMe,
                 icon: busy
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
@@ -1704,7 +1731,25 @@ class _RoleRouterState extends State<RoleRouter> {
     } catch (_) {
       throw const _LoadFailedError();
     }
-    if (clinic == null) throw const _NoClinicError();
+    if (clinic == null) {
+      // مفيش عيادة ظاهرة للحساب ده: بنحاول نربطه أوتوماتيك (المريض اللي لسه مسجل).
+      // لو الحساب حساب فريق أو مربوط بعيادة تانية، السيرفر بيرفض وبينزل على شاشة بالسبب.
+      try {
+        await sb.rpc('link_me_as_patient');
+      } catch (e) {
+        final s = e.toString();
+        if (s.contains('staff_account')) throw const _StaffNoClinicError();
+        if (s.contains('other_clinic')) throw const _OtherClinicError();
+        if (s.contains('no_phone') || s.contains('bad_phone')) throw const _NoPhoneError();
+        throw const _NoClinicError(); // خطأ مؤقت: الشاشة بتدي زرار محاولة تاني
+      }
+      try {
+        clinic = await sb.from('clinics').select().limit(1).maybeSingle();
+      } catch (_) {
+        throw const _LoadFailedError();
+      }
+      if (clinic == null) throw const _NoClinicError();
+    }
     gClinicName = txt(clinic['name']);
     gClinicLogo = txt(clinic['photo_url']);
     gClinicAddress = txt(clinic['address']);
@@ -1748,6 +1793,9 @@ class _RoleRouterState extends State<RoleRouter> {
           if (s.hasError) {
             final e = s.error;
             if (e is _NoSessionError) return const AuthPage();
+            if (e is _StaffNoClinicError) return _NoClinicScreen(onRetry: _reload, reason: 'staff');
+            if (e is _OtherClinicError) return _NoClinicScreen(onRetry: _reload, reason: 'other_clinic');
+            if (e is _NoPhoneError) return _NoClinicScreen(onRetry: _reload, reason: 'no_phone');
             if (e is _NoClinicError) return _NoClinicScreen(onRetry: _reload);
             return Scaffold(
               appBar: pageBar(context, 'العيادة'),
