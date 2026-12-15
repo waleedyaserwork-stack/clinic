@@ -1640,7 +1640,17 @@ class _RoleRouterState extends State<RoleRouter> {
     gDefaultFee = amt(clinic['default_fee']);
     final me = sb.auth.currentUser!.id;
     final member = await sb.from('clinic_members').select().eq('clinic_id', clinic['id']).eq('user_id', me).maybeSingle();
-    final doc = await sb.from('clinic_members').select().eq('clinic_id', clinic['id']).eq('role', 'doctor').limit(1).maybeSingle();
+    // الدكتور بنقراه من دالة clinic_doctor (مش من الجدول) عشان الجدول يتقفل على الأعضاء بس.
+    Map? doc;
+    try {
+      final r = await sb.rpc('clinic_doctor', params: {'p_clinic': clinic['id']});
+      final list = r is List ? r : (r is Map ? [r] : const []);
+      if (list.isNotEmpty && list.first is Map) doc = Map<String, dynamic>.from(list.first as Map);
+    } catch (_) {
+      try {
+        doc = await sb.from('clinic_members').select().eq('clinic_id', clinic['id']).eq('role', 'doctor').limit(1).maybeSingle();
+      } catch (_) {}
+    }
     try {
       final pa = await sb.from('platform_admins').select('user_id').eq('user_id', me).maybeSingle();
       gIsPlatformAdmin = pa != null;
