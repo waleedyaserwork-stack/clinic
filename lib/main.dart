@@ -5972,18 +5972,38 @@ class _PatientDetailState extends State<PatientDetail> {
             ),
           ],
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('كشف جديد'),
-          onPressed: () async {
-            await Navigator.push(context, MaterialPageRoute(builder: (_) => AddVisit(
-                  clinicId: widget.clinicId,
-                  patientId: p['id'].toString(),
-                  patientName: txt(p['full_name']),
-                )));
-            reloadAll();
-          },
-        ),
+        floatingActionButton: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+          FloatingActionButton.extended(
+            heroTag: 'chartVisit',
+            backgroundColor: kSurface,
+            foregroundColor: kPrimary,
+            icon: const Icon(Icons.healing_rounded),
+            label: mat.Text('زيارة بالشارت'),
+            onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => AddVisit(
+                    clinicId: widget.clinicId,
+                    patientId: p['id'].toString(),
+                    patientName: txt(p['full_name']),
+                    withChart: true,
+                  )));
+              reloadAll();
+            },
+          ),
+          const SizedBox(height: 10),
+          FloatingActionButton.extended(
+            heroTag: 'plainVisit',
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('كشف جديد'),
+            onPressed: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => AddVisit(
+                    clinicId: widget.clinicId,
+                    patientId: p['id'].toString(),
+                    patientName: txt(p['full_name']),
+                  )));
+              reloadAll();
+            },
+          ),
+        ]),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 100), children: [
           Panel(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -6209,10 +6229,66 @@ class _Med {
   Map<String, String> slotNotes() => {for (final t in times) if (slotNote(t).text.trim().isNotEmpty) t: slotNote(t).text.trim()};
 }
 
+
+// =================== the 3D chart as a block inside a page ===================
+class ChartBlock extends StatefulWidget {
+  final String clinicId;
+  final String patientId;
+  final Map patient;
+  const ChartBlock({super.key, required this.clinicId, required this.patientId, required this.patient});
+  @override
+  State<ChartBlock> createState() => _ChartBlockState();
+}
+
+class _ChartBlockState extends State<ChartBlock> {
+  StreamSubscription? _sub;
+  double h = 430;
+
+  @override
+  void initState() {
+    super.initState();
+    try {
+      final tok = sb.auth.currentSession?.accessToken ?? '';
+      jsu.setProperty(html.window, 'clinicCtx', jsu.jsify({
+        'token': tok,
+        'patientId': widget.patientId,
+        'clinicId': widget.clinicId,
+        'supabaseUrl': supabaseUrl,
+        'anonKey': supabaseAnonKey,
+      }));
+    } catch (_) {}
+    _sub = html.window.onMessage.listen((e) {
+      final data = e.data;
+      if (data is! String) return;
+      try {
+        final m = jsonDecode(data) as Map;
+        if (m['type'] == 'teeth-height') {
+          final v = (m['h'] as num).toDouble();
+          if (v > 200 && v < 1400 && (h - v).abs() > 8 && mounted) setState(() => h = v);
+        }
+      } catch (_) {}
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: SizedBox(height: h, child: const HtmlElementView(viewType: 'teeth-chart-3d')),
+      );
+}
+
 class AddVisit extends StatefulWidget {
   final String clinicId, patientId, patientName;
   final String? appointmentId;
-  const AddVisit({super.key, required this.clinicId, required this.patientId, required this.patientName, this.appointmentId});
+  // "زيارة بالشارت": the tooth chart sits on top of the same visit form.
+  final bool withChart;
+  const AddVisit({super.key, required this.clinicId, required this.patientId, required this.patientName, this.appointmentId, this.withChart = false});
   @override
   State<AddVisit> createState() => _AddVisitState();
 }
@@ -6232,6 +6308,62 @@ class _AddVisitState extends State<AddVisit> {
   Timer? draftTimer;
   bool saved = false;
   bool restored = false;
+  bool _diagSeeded = false;
+
+  // التشخيص بيتولد من حالات الشارت — كل سن بيتكتب في حالته، والدكتور يعدله براحته.
+  static const List<String> _diagOrder = ['cavity', 'root_canal', 'extraction', 'filling', 'crown', 'implant', 'missing'];
+
+  Future<void> seedDiagnosisFromChart() async {
+    if (!widget.withChart || _diagSeeded) return;
+    _diagSeeded = true;
+    try {
+      final rows = List<dynamic>.from(await sb.from('tooth_status').select('tooth, status, surfaces').eq('patient_id', widget.patientId));
+      if (rows.isEmpty) return;
+      final byStatus = <String, Set<String>>{};
+      void add(String st, String tooth) {
+        if (st.isEmpty || st == 'healthy' || tooth.isEmpty) return;
+        if (!kToothStatus.containsKey(st)) return;
+        byStatus.putIfAbsent(st, () => <String>{}).add(tooth);
+      }
+
+      for (final r in rows) {
+        final tooth = txt(r['tooth']);
+        add(txt(r['status']), tooth);
+        // الأسطح: السن ممكن يكون حالته سليم والأسطح عليها تسوس/حشو.
+        final sf = r['surfaces'];
+        Map? sm;
+        if (sf is Map) {
+          sm = sf;
+        } else if (sf is String && sf.trim().startsWith('{')) {
+          try {
+            final d = jsonDecode(sf);
+            if (d is Map) sm = d;
+          } catch (_) {}
+        }
+        sm?.forEach((k, v) {
+          if (v is String) add(v, tooth);
+        });
+      }
+      if (byStatus.isEmpty) return;
+      final keys = byStatus.keys.toList()
+        ..sort((a, b) {
+          final ia = _diagOrder.indexOf(a), ib = _diagOrder.indexOf(b);
+          return (ia < 0 ? 99 : ia).compareTo(ib < 0 ? 99 : ib);
+        });
+      final parts = <String>[];
+      for (final k in keys) {
+        final teeth = byStatus[k]!.toList()..sort((a, b) => (int.tryParse(a) ?? 0).compareTo(int.tryParse(b) ?? 0));
+        final label = L(kToothStatus[k]?[0] as String? ?? k, kToothStatus[k]?[1] as String? ?? k);
+        parts.add(label + ': ' + teeth.join('، '));
+      }
+      final text = parts.join('  ·  ');
+      if (!mounted) return;
+      if (diagnosis.text.trim().isEmpty) {
+        setState(() => diagnosis.text = text);
+        saveDraft();
+      }
+    } catch (_) {}
+  }
 
   String get dkey => 'visit_draft|' + widget.patientId + '|' + (widget.appointmentId ?? '');
 
@@ -6310,6 +6442,7 @@ class _AddVisitState extends State<AddVisit> {
   void initState() {
     super.initState();
     restoreDraft();
+    Future.microtask(seedDiagnosisFromChart);
     draftTimer = Timer.periodic(const Duration(seconds: 2), (_) => saveDraft());
     if (restored) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -6452,9 +6585,15 @@ class _AddVisitState extends State<AddVisit> {
           ),
         ),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-          PatientQuickRow(key: ValueKey('vqr' + widget.patientId), clinicId: widget.clinicId, patientId: widget.patientId),
-          IntakeCard(key: ValueKey('vic' + widget.patientId), clinicId: widget.clinicId, patientId: widget.patientId),
-          const SectionTitle('التفاصيل'),
+          if (widget.withChart) ...[
+            const SectionTitle('خريطة الأسنان'),
+            ChartBlock(clinicId: widget.clinicId, patientId: widget.patientId, patient: {'id': widget.patientId, 'full_name': widget.patientName}),
+            const SectionTitle('التفاصيل'),
+          ] else ...[
+            PatientQuickRow(key: ValueKey('vqr' + widget.patientId), clinicId: widget.clinicId, patientId: widget.patientId),
+            IntakeCard(key: ValueKey('vic' + widget.patientId), clinicId: widget.clinicId, patientId: widget.patientId),
+            const SectionTitle('التفاصيل'),
+          ],
           Panel(
             child: Column(children: [
               field(complaint, 'الشكوى', Icons.sick_outlined, lines: 2),
