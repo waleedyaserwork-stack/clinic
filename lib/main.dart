@@ -42,6 +42,10 @@ final sb = Supabase.instance.client;
 // Phones must lay the page out at their real width, not the 980px desktop width.
 bool gPhoneScreen = false;
 
+// بيقولنا إمتى حوار/شيت اتفتح فوق الصفحة، عشان الشارت (iframe) يتقفل مؤقتاً
+// ويبطل ياخد الضغطات اللي المفروض تروح للحوار اللي فوقه.
+final RouteObserver<ModalRoute<void>> gRouteObs = RouteObserver<ModalRoute<void>>();
+
 // Visit drafts: kept in memory and in the device's local storage until the visit is saved.
 final Map<String, String> gVisitDrafts = {};
 String? lsGet(String k) => storeGet(k);
@@ -712,6 +716,7 @@ class ClinicApp extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<String>(valueListenable: gLang, builder: (context, lang, _) => Builder(builder: (context) { const dark = false; return MaterialApp(
         title: 'العيادة',
         debugShowCheckedModeBanner: false,
+        navigatorObservers: [gRouteObs],
         locale: Locale(lang),
         supportedLocales: const [Locale('ar'), Locale('en')],
         localizationsDelegates: const [
@@ -3988,7 +3993,7 @@ class TeethPage extends StatefulWidget {
   State<TeethPage> createState() => _TeethPageState();
 }
 
-class _TeethPageState extends State<TeethPage> {
+class _TeethPageState extends State<TeethPage> with RouteAware {
   // The 3D chart page reads this through window.parent.clinicCtx (same origin).
   void _publishCtx() {
     setClinicCtx({
@@ -4073,7 +4078,23 @@ class _TeethPageState extends State<TeethPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final r = ModalRoute.of(context);
+    if (r is PageRoute) gRouteObs.subscribe(this, r);
+  }
+
+  // أي حوار أو شيت بيفتح فوق الصفحة: الشارت بيبطل يستقبل ضغطات.
+  @override
+  void didPushNext() => chartPointer(false);
+
+  @override
+  void didPopNext() => chartPointer(true);
+
+  @override
   void dispose() {
+    gRouteObs.unsubscribe(this);
+    chartPointer(true);
     _chartMsg?.cancel();
     _domKeys?.cancel();
     _keyFocus.dispose();
@@ -4447,8 +4468,36 @@ class _TeethPageState extends State<TeethPage> {
   String mode = 'adult'; // adult, kids, both
   bool modeSet = false;
   DateTime? birth;
+  // السن اللي الدكتور بيكتبه بإيده (من غير تاريخ ميلاد). مش بيتحفظ في الداتابيز.
+  int? ageTyped;
 
-  double? get ageYears => birth == null ? null : DateTime.now().difference(birth!).inDays / 365.25;
+  // السن المكتوب بإيده بيغلب تاريخ الميلاد لحد ما يتقفل الصفحة.
+  double? get ageYears => ageTyped != null
+      ? ageTyped!.toDouble()
+      : (birth == null ? null : DateTime.now().difference(birth!).inDays / 365.25);
+
+  Future<void> typeAge() async {
+    final c = TextEditingController(text: ageYears == null ? '' : '${ageYears!.floor()}');
+    final v = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('اكتب سن المريض', "Type the patient's age")),
+        content: TextField(controller: c, keyboardType: TextInputType.number, autofocus: true, decoration: deco(L('السن بالسنين', 'Age in years'), Icons.cake_rounded)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: mat.Text(L('إلغاء', 'Cancel'))),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, int.tryParse(c.text.trim().replaceAll(RegExp(r'[^0-9]'), ''))),
+            child: mat.Text(L('تمام', 'OK')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      if (v != null && v >= 0 && v <= 120) ageTyped = v;
+      autoMode();
+    });
+  }
 
   // Chart type follows the patient's age: under 6 children's teeth, 6 to 12 both (mixed), older adult teeth.
   // Marks already saved on a type of tooth keep that type visible.
@@ -4474,6 +4523,7 @@ class _TeethPageState extends State<TeethPage> {
     }
     setState(() {
       birth = d;
+      ageTyped = null;
       autoMode();
     });
   }
@@ -4498,6 +4548,31 @@ class _TeethPageState extends State<TeethPage> {
         borderRadius: BorderRadius.circular(18),
         child: chartSurface(),
       );
+
+  // الشارت اللي بيتعرض: المجسم للكبار، وخريطة الأطفال لما السن يقول كده.
+  Widget chartArea(Set<String> planned, double avail, {bool fill = false}) {
+    if (mode != 'adult') {
+      return ListView(padding: EdgeInsets.zero, children: [
+        Panel(
+          child: Row(children: [
+            const Icon(Icons.child_care_rounded, color: Color(0xFF6C5CE7)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: mat.Text(
+                L('المجسم ثلاثي الأبعاد لأسنان الكبار بس. السن المكتوب (${ageYears?.floor() ?? '-'} سنة) بياخد خريطة الأطفال اللبنية.', 'The 3D model is adult teeth only. The age entered (${ageYears?.floor() ?? '-'}) uses the children chart.'),
+                style: TextStyle(color: kMuted, fontSize: 12.5),
+              ),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 10),
+        if (mode != 'kids') chartSet(planned, avail, false),
+        if (mode == 'both') const SizedBox(height: 14),
+        if (mode != 'adult') chartSet(planned, avail, true),
+      ]);
+    }
+    return fill ? chart3dFill() : chart3d(avail);
+  }
 
   Widget chart3d(double avail) => SizedBox(
         height: chartH > 0 ? chartH : (gPhoneScreen ? 520 : 620),
@@ -4718,6 +4793,7 @@ class _TeethPageState extends State<TeethPage> {
                       Icon(Icons.cake_rounded, size: 18, color: kMuted),
                       const SizedBox(width: 6),
                       Expanded(child: mat.Text(ageYears == null ? L('تاريخ الميلاد مش متسجل (نوع الخريطة بيتحدد بالسن لما تسجله)', 'Birth date not set (chart type follows age once set)') : L('العمر: ${ageYears!.floor()} سنة', 'Age: ${ageYears!.floor()} years'), style: TextStyle(color: kMuted, fontSize: 12.5))),
+                      TextButton(onPressed: typeAge, child: mat.Text(L('اكتب السن', 'Type age'))),
                       TextButton(onPressed: pickBirth, child: mat.Text(ageYears == null ? L('سجّل تاريخ الميلاد', 'Set birth date') : L('تعديل', 'Edit'))),
                     ]),
                   ]),
@@ -4733,7 +4809,12 @@ class _TeethPageState extends State<TeethPage> {
                 // الشارت بياخد عمود كامل بطول الصفحة من أول سطر، وكل الكلام
                 // (العنوان + المفتاح + لوحة التفاصيل + خطط العلاج) في العمود الجانبي.
                 return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Expanded(child: Padding(padding: const EdgeInsets.fromLTRB(16, 4, 0, 12), child: chart3dFill())),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 0, 12),
+                      child: LayoutBuilder(builder: (_, cc) => chartArea(planned, cc.maxWidth, fill: true)),
+                    ),
+                  ),
                   const SizedBox(width: 16),
                   SizedBox(width: 400, child: ListView(padding: const EdgeInsets.fromLTRB(0, 4, 16, 100), children: [
                     head(),
@@ -4749,7 +4830,7 @@ class _TeethPageState extends State<TeethPage> {
                 if (sel != null) ...[detailPanel(sel!, planned), const SizedBox(height: 12)],
                 head(),
                 const SizedBox(height: 12),
-                chart3d(w),
+                LayoutBuilder(builder: (_, cc) => chartArea(planned, cc.maxWidth)),
                 plansList(),
               ]);
             });
@@ -6573,7 +6654,9 @@ class _MonthVisitsPageState extends State<MonthVisitsPage> {
     final monthStart = DateTime(n.year, n.month, 1);
     final r = await sb
         .from('visits')
-        .select('*, prescription_items(*), visit_private_notes(note), patients(id, full_name, phone)')
+        .select(gStaffMode
+            ? '*, prescription_items(*), patients(id, full_name, phone)'
+            : '*, prescription_items(*), visit_private_notes(note), patients(id, full_name, phone)')
         .gte('visit_date', monthStart.toUtc().toIso8601String())
         .order('visit_date', ascending: false);
     return List<dynamic>.from(r);
@@ -6624,7 +6707,7 @@ class _MonthVisitsPageState extends State<MonthVisitsPage> {
                       ),
                     VisitCard(
                       v: v,
-                      showPrivate: true,
+                      showPrivate: !gStaffMode,
                       patientName: v['patients'] is Map ? txt(v['patients']['full_name']) : '',
                       onPayAmount: (a) async {
                         await sb.from('visits').update({'paid_amount': a, 'paid': a >= amt(v['fee'])}).eq('id', v['id']);
@@ -7544,7 +7627,7 @@ class _PatientDetailState extends State<PatientDetail> {
   Future<List<dynamic>> load() async {
     final r = await sb
         .from('visits')
-        .select('*, prescription_items(*), visit_private_notes(note)')
+        .select(gStaffMode ? '*, prescription_items(*)' : '*, prescription_items(*), visit_private_notes(note)')
         .eq('patient_id', p['id'])
         .order('visit_date', ascending: false);
     return List<dynamic>.from(r);
@@ -7761,7 +7844,9 @@ class _PatientDetailState extends State<PatientDetail> {
             ]),
           ),
           PatientQuickRow(key: ValueKey('qr' + p['id'].toString()), clinicId: widget.clinicId, patientId: p['id'].toString(), patient: p),
-          if (!gStaffMode) IntakeCard(key: ValueKey('ic' + p['id'].toString()), clinicId: widget.clinicId, patientId: p['id'].toString()),
+          // التاريخ المرضي والملاحظات الخاصة للدكتور بس. السكرتيرة ليها المواعيد والفلوس.
+          if (!gStaffMode)
+            IntakeCard(key: ValueKey('ic' + p['id'].toString()), clinicId: widget.clinicId, patientId: p['id'].toString()),
           DoctorRemindersList(key: ValueKey(f), patientId: p['id'].toString()),
           const SectionTitle('سجل الزيارات'),
           FutureBuilder<List<Map<String, dynamic>>>(
@@ -11379,7 +11464,7 @@ class _VisitDetailPageState extends State<VisitDetailPage> {
           ],
           VisitCard(
             v: v,
-            showPrivate: true,
+            showPrivate: !gStaffMode,
             patientName: txt(widget.patient['full_name']),
             onPayAmount: (a) async {
               await widget.onPay(a);
@@ -13388,7 +13473,7 @@ class _IntakeCardState extends State<IntakeCard> {
 
   // بند ١: الضغط على التاريخ المرضي بيفتح تاريخ المريض في كل الزيارات.
   void openHistory() {
-    if (gStaffMode || !widget.linkHistory) return;
+    if (!widget.linkHistory || gStaffMode) return;
     Navigator.push(context, MaterialPageRoute(
       builder: (_) => PatientHistoryPage(clinicId: widget.clinicId, patientId: widget.patientId),
     ));
@@ -13416,7 +13501,7 @@ class _IntakeCardState extends State<IntakeCard> {
               padding: const EdgeInsets.only(top: 10),
               child: InkWell(
                 borderRadius: BorderRadius.circular(18),
-                onTap: (!gStaffMode && widget.linkHistory) ? openHistory : null,
+                onTap: openHistory,
                 child: Panel(
                 child: Row(children: [
                   Icon(Icons.assignment_outlined, color: kMuted),
@@ -13444,7 +13529,7 @@ class _IntakeCardState extends State<IntakeCard> {
             padding: const EdgeInsets.only(top: 10),
             child: InkWell(
             borderRadius: BorderRadius.circular(18),
-            onTap: (!gStaffMode && widget.linkHistory) ? openHistory : null,
+            onTap: openHistory,
             child: Panel(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
@@ -13490,16 +13575,15 @@ class _IntakeCardState extends State<IntakeCard> {
                   ),
                 if (txt(row['complaint']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('الشكوى: ', 'Complaint: ') + txt(row['complaint']), style: TextStyle(color: kInk))),
                 Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('اتملّت في أول حجز • ', 'Filled at first booking • ') + fmtDay(row['created_at']), style: TextStyle(color: kMuted, fontSize: 12))),
-                if (widget.linkHistory && !gStaffMode)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Row(children: [
-                      const Icon(Icons.history_rounded, size: 16, color: Color(0xFF9AA3B2)),
-                      const SizedBox(width: 6),
-                      Expanded(child: mat.Text(L('اضغط تشوف تاريخ المريض في كل الزيارات', 'Tap to see this patient history across every visit'), style: TextStyle(color: kMuted, fontSize: 12))),
-                      const Icon(Icons.chevron_left_rounded, size: 18, color: Color(0xFF9AA3B2)),
-                    ]),
-                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(children: [
+                    const Icon(Icons.history_rounded, size: 16, color: Color(0xFF9AA3B2)),
+                    const SizedBox(width: 6),
+                    Expanded(child: mat.Text(L('اضغط تشوف تاريخ المريض في كل الزيارات', 'Tap to see this patient history across every visit'), style: TextStyle(color: kMuted, fontSize: 12))),
+                    const Icon(Icons.chevron_left_rounded, size: 18, color: Color(0xFF9AA3B2)),
+                  ]),
+                ),
               ]),
             ),
             ),
@@ -13525,7 +13609,7 @@ class _PatientHistoryPageState extends State<PatientHistoryPage> {
   }
 
   Future<Map<String, dynamic>> load() async {
-    if (gStaffMode) return {'visits': <dynamic>[], 'teeth': <String, List<dynamic>>{}, 'plans': <dynamic>[], 'patient': null};
+    if (gStaffMode) return {'blocked': true, 'visits': <dynamic>[], 'teeth': <String, List<dynamic>>{}, 'plans': <dynamic>[], 'patient': null};
     List<dynamic> vis = [];
     try {
       vis = List<dynamic>.from(await sb
@@ -13573,9 +13657,7 @@ class _PatientHistoryPageState extends State<PatientHistoryPage> {
   }
 
   @override
-  Widget build(BuildContext context) => gStaffMode
-      ? const StaffBlocked()
-      : Scaffold(
+  Widget build(BuildContext context) => Scaffold(
         appBar: pageBar(context, 'تاريخ المريض'),
         body: FutureBuilder<Map<String, dynamic>>(
           future: f,
@@ -13586,6 +13668,7 @@ class _PatientHistoryPageState extends State<PatientHistoryPage> {
             final vis = d['visits'] as List<dynamic>;
             final byVisit = d['teeth'] as Map<String, List<dynamic>>;
             final plans = d['plans'] as List<dynamic>;
+            if (d['blocked'] == true) return const Empty(Icons.lock_outline_rounded, 'التاريخ المرضي والملاحظات الخاصة للدكتور بس.');
             final pat = d['patient'] as Map?;
             final name = pat == null ? '' : txt(pat['full_name']);
             return RefreshIndicator(
