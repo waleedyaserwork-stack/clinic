@@ -1470,6 +1470,12 @@ class _AuthPageState extends State<AuthPage> {
           password: pass.text,
           data: {'full_name': name.text.trim(), 'phone': ph},
         );
+        // مريض جديد بيسجل من نسخة العيادة: نربط حسابه بالعيادة على طول.
+        if (sb.auth.currentSession != null) {
+          try {
+            await sb.rpc('link_me_as_patient');
+          } catch (_) {}
+        }
         if (sb.auth.currentSession == null && mounted) {
           toast(context, 'الحساب اتعمل، سجل دخول');
         }
@@ -1578,6 +1584,100 @@ class _AuthPageState extends State<AuthPage> {
       );
 }
 
+// ---------------- states while loading the clinic ----------------
+class _NoSessionError implements Exception {
+  const _NoSessionError();
+}
+
+class _NoClinicError implements Exception {
+  const _NoClinicError();
+}
+
+class _LoadFailedError implements Exception {
+  const _LoadFailedError();
+}
+
+// الحساب موجود بس مش مربوط بأي عيادة (مش عضو ولا مريض مربوط).
+// المريض يقدر يعمل ملف لنفسه هنا (مش بياخد ملف حد تاني: الملف بيتعمل باسمه هو).
+class _NoClinicScreen extends StatefulWidget {
+  final VoidCallback onRetry;
+  const _NoClinicScreen({super.key, required this.onRetry});
+  @override
+  State<_NoClinicScreen> createState() => _NoClinicScreenState();
+}
+
+class _NoClinicScreenState extends State<_NoClinicScreen> {
+  bool busy = false;
+
+  Future<void> linkMe() async {
+    setState(() => busy = true);
+    try {
+      await sb.rpc('link_me_as_patient');
+      if (!mounted) return;
+      widget.onRetry();
+    } catch (e) {
+      if (!mounted) return;
+      final s = e.toString();
+      String m;
+      if (s.contains('staff_account')) {
+        m = L('الحساب ده حساب فريق عيادة ومش مربوط بعضوية. كلّم مدير النظام.',
+            'This is a staff account with no clinic membership. Contact the admin.');
+      } else if (s.contains('other_clinic')) {
+        m = L('حسابك مربوط بعيادة تانية، ومينفعش ينقل من هنا.',
+            "Your account is linked to another clinic and can't be moved here.");
+      } else if (s.contains('not_signed_in')) {
+        m = L('سجّل دخول تاني.', 'Please sign in again.');
+      } else {
+        m = L('الربط مش متاح دلوقتي. جرّب تاني أو كلّم العيادة.',
+            "Linking isn't available right now. Try again or contact the clinic.");
+      }
+      toast(context, m);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: pageBar(context, 'العيادة'),
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.link_off_rounded, size: 44, color: Color(0xFF9AA3AE)),
+              const SizedBox(height: 12),
+              Text(
+                  L('الحساب اللي فاتح دلوقتي مش مربوط بأي عيادة.\nلو انت مريض في العيادة دي، اضغط الزرار اللي تحت وهيتعملك ملف باسمك.\nولو انت من فريق العيادة، سجّل خروج وادخل بحساب العيادة.',
+                      "This account isn't linked to any clinic.\nIf you're a patient here, tap the button below and a file will be created for you.\nIf you're clinic staff, sign out and use the clinic account."),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: kMuted, fontSize: 13.5, height: 1.6)),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: busy ? null : linkMe,
+                icon: busy
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                label: Text(L('أنا مريض في العيادة دي — اربط حسابي', "I'm a patient here — link my account")),
+                style: FilledButton.styleFrom(backgroundColor: kPrimary, padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14)),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: busy ? null : widget.onRetry,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(L('إعادة المحاولة', 'Retry')),
+              ),
+              const SizedBox(height: 4),
+              TextButton.icon(
+                onPressed: () => sb.auth.signOut(),
+                icon: const Icon(Icons.logout_rounded, size: 18),
+                label: Text(L('تسجيل الخروج', 'Sign out')),
+              ),
+            ]),
+          ),
+        ),
+      );
+}
+
 // ---------------- doctor or patient ----------------
 class RoleRouter extends StatefulWidget {
   const RoleRouter({super.key});
@@ -1597,8 +1697,14 @@ class _RoleRouterState extends State<RoleRouter> {
   void _reload() => setState(() { _f = load(); });
 
   Future<Map<String, dynamic>> load() async {
-    final clinic = await sb.from('clinics').select().limit(1).maybeSingle();
-    if (clinic == null) throw 'مفيش عيادة متسجلة. شغل ملف setup الخاص بالعيادة في Supabase.';
+    if (sb.auth.currentUser == null) throw const _NoSessionError();
+    Map<String, dynamic>? clinic;
+    try {
+      clinic = await sb.from('clinics').select().limit(1).maybeSingle();
+    } catch (_) {
+      throw const _LoadFailedError();
+    }
+    if (clinic == null) throw const _NoClinicError();
     gClinicName = txt(clinic['name']);
     gClinicLogo = txt(clinic['photo_url']);
     gClinicAddress = txt(clinic['address']);
@@ -1640,9 +1746,12 @@ class _RoleRouterState extends State<RoleRouter> {
             return const Scaffold(body: Center(child: CircularProgressIndicator()));
           }
           if (s.hasError) {
+            final e = s.error;
+            if (e is _NoSessionError) return const AuthPage();
+            if (e is _NoClinicError) return _NoClinicScreen(onRetry: _reload);
             return Scaffold(
               appBar: pageBar(context, 'العيادة'),
-              body: Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(s.error.toString(), textAlign: TextAlign.center))),
+              body: LoadError(onRetry: _reload),
             );
           }
           final d = s.data!;
@@ -2360,7 +2469,7 @@ class _SecretaryHomeState extends State<SecretaryHome> {
                 const SizedBox(height: 12),
                 Panel(
                   padding: const EdgeInsets.all(16),
-                  onTap: () => go(DebtsPage(clinicId: cid)),
+                  onTap: () => go(RouteScaffold(child: DebtsPage(clinicId: cid))),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
                       Expanded(child: Text(L('الأقساط والمتأخرات', 'Instalments & debts'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
@@ -2477,8 +2586,8 @@ class _StaffShellState extends State<StaffShell> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const SizedBox(height: 8),
             it(Icons.add_card_rounded, 'تحصيل جديد', 'New payment', StaffNewPayment(clinicId: cid)),
-            it(Icons.account_balance_wallet_rounded, 'المديونيات والأقساط', 'Debts', DebtsPage(clinicId: cid)),
-            it(Icons.receipt_long_rounded, 'قائمة الأسعار', 'Price list', ProceduresPage(clinic: widget.clinic)),
+            it(Icons.account_balance_wallet_rounded, 'المديونيات والأقساط', 'Debts', RouteScaffold(child: DebtsPage(clinicId: cid))),
+            it(Icons.receipt_long_rounded, 'قائمة الأسعار', 'Price list', RouteScaffold(child: ProceduresPage(clinic: widget.clinic))),
             it(Icons.inventory_2_outlined, 'المخزون', 'Inventory', StockPage(clinicId: cid)),
             const Divider(height: 1),
             Padding(padding: const EdgeInsets.all(8), child: Row(children: [const LangToggle(), const Spacer(), logoutButton(context)])),
@@ -5270,6 +5379,8 @@ class DoctorShell extends StatefulWidget {
 class _DoctorShellState extends State<DoctorShell> {
   String cur = 'today';
   bool open = false;
+  // تاريخ بسيط عشان زرار الرجوع يرجع للشاشة اللي جيت منها.
+  final List<String> hist = <String>['today'];
 
   @override
   void initState() {
@@ -5321,7 +5432,18 @@ class _DoctorShellState extends State<DoctorShell> {
   }
 
   void pick(String id) => setState(() {
+        if (id != cur) {
+          hist.add(id);
+          if (hist.length > 30) hist.removeAt(0);
+        }
         cur = id;
+        open = false;
+      });
+
+  void goBack() => setState(() {
+        if (hist.isNotEmpty && hist.last == cur) hist.removeLast();
+        if (hist.isEmpty) hist.add('today');
+        cur = hist.last;
         open = false;
       });
 
@@ -5438,10 +5560,17 @@ class _DoctorShellState extends State<DoctorShell> {
           ),
         );
       }
-      final navIndex = navIds.contains(cur) ? navIds.indexOf(cur) : 4;
+      final isMainTab = navIds.contains(cur);
+      final navIndex = isMainTab ? navIds.indexOf(cur) : 4;
+      final shown = isMainTab
+          ? content
+          : Column(children: [
+              ShellBackBar(onTap: goBack),
+              Expanded(child: MediaQuery.removePadding(context: context, removeTop: true, child: content)),
+            ]);
       return Scaffold(
         body: Stack(children: [
-          Positioned.fill(child: content),
+          Positioned.fill(child: shown),
           if (open) Positioned.fill(child: GestureDetector(onTap: () => setState(() => open = false), child: Container(color: Colors.black38))),
           AnimatedPositioned(
             duration: const Duration(milliseconds: 220),
@@ -5485,6 +5614,59 @@ Widget pageHeader(String title, {List<Widget> actions = const []}) => SafeArea(
         ]),
       ),
     );
+
+// سهم رجوع للشاشات الفرعية اللي بتتفتح من القائمة الجانبية (مش التابات الرئيسية).
+// بيرجع للشاشة اللي جيت منها، ولو مفيش بيرجع للوحة التحكم.
+class ShellBackBar extends StatelessWidget {
+  final VoidCallback onTap;
+  const ShellBackBar({super.key, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+        child: Row(children: [
+          Material(
+            color: kPrimary.withAlpha(18),
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(rtl ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded, size: 18, color: kPrimaryDark),
+                  const SizedBox(width: 5),
+                  mat.Text(L('رجوع', 'Back'), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: kPrimaryDark)),
+                ]),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+// صفحة بتتفتح كراوت من غير AppBar خاص بيها: الشريط ده بيضيف سهم رجوع بس.
+class RouteScaffold extends StatelessWidget {
+  final Widget child;
+  const RouteScaffold({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          foregroundColor: kInk,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          toolbarHeight: 52,
+          title: const SizedBox.shrink(),
+        ),
+        body: child,
+      );
+}
 
 class SoonPage extends StatelessWidget {
   final SideItem item;
@@ -9471,8 +9653,8 @@ class DoctorSettingsPage extends StatelessWidget {
           item(context, Icons.event_available_outlined, L('أيام وساعات الشغل', 'Working days and hours'), L('حدد أيام الشغل والإجازات في أي وقت', 'Set working days and days off any time'), () => ScheduleEditPage(clinic: clinic)),
           item(context, Icons.badge_rounded, L('السكرتارية', 'Secretaries'), L('إضافة وحذف حسابات السكرتارية', 'Add or remove secretary accounts'), () => StaffPage(clinic: clinic)),
           item(context, Icons.badge_rounded, L('حساب السكرتيرة', 'Secretary account'), L('صلاحيات وبيانات السكرتيرة', 'Secretary access and details'), () => StaffPage(clinic: clinic)),
-          item(context, Icons.history_rounded, L('سجل التعديلات', 'Audit log'), L('كل تعديل ووقت حدوثه ومين عمله', 'Every change, when and by whom'), () => AuditPage(clinicId: clinic['id'].toString())),
-          item(context, Icons.bar_chart_rounded, L('التقارير وتصدير Excel', 'Reports & Excel'), L('تقارير الشهر وتصديرها', 'Monthly reports and export'), () => ReportsPage(clinicId: clinic['id'].toString())),
+          item(context, Icons.history_rounded, L('سجل التعديلات', 'Audit log'), L('كل تعديل ووقت حدوثه ومين عمله', 'Every change, when and by whom'), () => RouteScaffold(child: AuditPage(clinicId: clinic['id'].toString()))),
+          item(context, Icons.bar_chart_rounded, L('التقارير وتصدير Excel', 'Reports & Excel'), L('تقارير الشهر وتصديرها', 'Monthly reports and export'), () => RouteScaffold(child: ReportsPage(clinicId: clinic['id'].toString()))),
           item(context, Icons.manage_accounts_rounded, L('المرضى والباسوردات', 'Patients & passwords'), L('إنشاء حساب مريض أو باسورد جديد', 'Create a patient login or reset a password'), () => PatientPasswordsPage(clinicId: clinic['id'].toString())),
           if (gIsPlatformAdmin)
             item(context, Icons.shield_moon_rounded, 'لوحة فولتكس', 'العيادات والاشتراكات والطلبات والفلوس', () => VoltixDashboard(clinic: clinic)),
