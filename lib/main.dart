@@ -1245,17 +1245,22 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
               return Opacity(
                 opacity: o,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Image.asset(
+                    'assets/automex-logo-mark.png',
+                    width: lockW,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
+                  SizedBox(height: ref * 0.016),
                   Text(
-                    'Developed by',
+                    'أوتوميكس',
                     style: TextStyle(
-                      color: const Color(0xFF6B7280),
-                      fontSize: (ref * 0.034).clamp(10.0, 30.0),
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.2,
+                      color: const Color(0xFF12283A),
+                      fontSize: (ref * 0.05).clamp(13.0, 38.0),
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.2,
                     ),
                   ),
-                  SizedBox(height: ref * 0.022),
-                  VoltixLockup(fraction: 0.68, maxWidth: lockW, delay: const Duration(milliseconds: 600)),
                 ]),
               );
             },
@@ -2467,6 +2472,7 @@ class _StaffShellState extends State<StaffShell> {
             it(Icons.add_card_rounded, 'تحصيل جديد', 'New payment', StaffNewPayment(clinicId: cid)),
             it(Icons.account_balance_wallet_rounded, 'المديونيات والأقساط', 'Debts', DebtsPage(clinicId: cid)),
             it(Icons.receipt_long_rounded, 'قائمة الأسعار', 'Price list', ProceduresPage(clinic: widget.clinic)),
+            const AutomexFooter(),
             const Divider(height: 1),
             Padding(padding: const EdgeInsets.all(8), child: Row(children: [const LangToggle(), const Spacer(), logoutButton(context)])),
           ]),
@@ -4861,6 +4867,7 @@ class _VoltixLockScreenState extends State<VoltixLockScreen> {
               label: Text(L('تحقق من الحالة', 'Check status')),
             ),
           ),
+          const AutomexFooter(),
         ]),
       );
 
@@ -4972,6 +4979,7 @@ class _VoltixLockScreenState extends State<VoltixLockScreen> {
               ),
             ),
           ]),
+          const AutomexFooter(),
         ]),
       );
 }
@@ -9404,26 +9412,22 @@ class DoctorSettingsPage extends StatelessWidget {
             ]),
           ),
           const SizedBox(height: 22),
-          const VoltixFooter(),
+          const AutomexFooter(),
         ]),
       );
 }
 
-// Small credit line at the end of settings.
-class VoltixFooter extends StatelessWidget {
-  const VoltixFooter({super.key});
+// سطر الاعتماد الصغير في آخر شاشات الإعدادات: «تطوير أوتوميكس».
+class AutomexFooter extends StatelessWidget {
+  const AutomexFooter({super.key});
   @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Directionality(
-              textDirection: TextDirection.ltr,
-              child: Text('Developed by', style: TextStyle(color: Color(0xFF6B7280), fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.2)),
-            ),
-            const SizedBox(height: 4),
-            const VoltixLockup(maxWidth: 160, fraction: 0.44),
-          ]),
+  Widget build(BuildContext context) => const Padding(
+        padding: EdgeInsets.only(top: 18, bottom: 10),
+        child: Center(
+          child: Text(
+            'تطوير أوتوميكس',
+            style: TextStyle(color: Color(0xFFA0A7B2), fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 0.3),
+          ),
         ),
       );
 }
@@ -9892,6 +9896,7 @@ class PatientSettingsPage extends StatelessWidget {
               Icon(Icons.chevron_left_rounded, color: kMuted),
             ]),
           ),
+          const AutomexFooter(),
         ]),
       );
 }
