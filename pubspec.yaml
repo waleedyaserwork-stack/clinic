@@ -20,5 +20,5 @@ dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/automex-logo-mark.png
+    - assets/automix-mark.png
     - assets/automex-icon-512.png

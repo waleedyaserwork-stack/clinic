@@ -1130,7 +1130,7 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderStateMixin {
-  late final AnimationController run = AnimationController(vsync: this, duration: const Duration(milliseconds: 1700))..forward();
+  late final AnimationController run = AnimationController(vsync: this, duration: const Duration(milliseconds: 2000))..forward();
   @override
   void dispose() {
     run.dispose();
@@ -1186,7 +1186,6 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
     // window keeps the same proportions instead of stacking logo on lockup.
     final ref = [size.width, 780.0, size.height * 0.462].reduce((x, y) => x < y ? x : y).clamp(200.0, 780.0);
     final logoW = ref * 0.325;
-    final lockW = ref * 0.68;
     final bottomGap = ref * 0.151;
     final ringBox = logoW * 1.38;
     // Material ancestor: without it Flutter paints debug red text with yellow
@@ -1240,15 +1239,21 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
           child: AnimatedBuilder(
             animation: run,
             builder: (context, _) {
-              final k = ((run.value - 0.42) / 0.58).clamp(0.0, 1.0);
-              final o = Curves.easeOut.transform(k);
+              // 0.42-0.55: العلامة والاسم بيظهروا · 0.55-0.95: السطر بيتكتب حرف حرف
+              // (~800ms) · 0.95-1.0: العلامة الصغيرة بتظهر. الكل بيخلص عند 2 ثانية.
+              final o = Curves.easeOut.transform(((run.value - 0.42) / 0.13).clamp(0.0, 1.0));
+              final typed = ((run.value - 0.55) / 0.40).clamp(0.0, 1.0);
+              final logoA = Curves.easeOut.transform(((run.value - 0.95) / 0.05).clamp(0.0, 1.0));
+              const credit = 'Developed by Automix';
+              final shown = credit.substring(0, (credit.length * typed).round());
               return Opacity(
                 opacity: o,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Image.asset(
-                    'assets/automex-logo-mark.png',
-                    width: lockW,
+                    'assets/automix-mark.png',
+                    width: ref * 0.42,
                     fit: BoxFit.contain,
+                    filterQuality: FilterQuality.high,
                     errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                   ),
                   SizedBox(height: ref * 0.016),
@@ -1260,6 +1265,32 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                       fontWeight: FontWeight.w800,
                       letterSpacing: 1.2,
                     ),
+                  ),
+                  SizedBox(height: ref * 0.026),
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Opacity(
+                        opacity: logoA,
+                        child: Image.asset(
+                          'assets/automix-mark.png',
+                          height: 18,
+                          fit: BoxFit.contain,
+                          filterQuality: FilterQuality.high,
+                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        shown,
+                        style: TextStyle(
+                          color: const Color(0xFFA0A7B2),
+                          fontSize: (ref * 0.017).clamp(10.0, 13.0),
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                    ]),
                   ),
                 ]),
               );
@@ -2484,13 +2515,18 @@ class _StaffShellState extends State<StaffShell> {
   @override
   Widget build(BuildContext context) {
     final cid = widget.clinic['id'].toString();
-    final pages = <Widget>[SecretaryHome(clinic: widget.clinic), const DoctorAppointments(), PatientsTab(clinicId: cid), AccountsPage(clinic: widget.clinic)];
+    // الحسابات (النظرة المالية الواسعة) بتاعة الدكتور لوحده. السكرتيرة بتحصّل من قائمتها.
+    final pages = <Widget>[
+      SecretaryHome(clinic: widget.clinic),
+      DoctorAppointments(clinic: widget.clinic),
+      PatientsTab(clinicId: cid),
+    ];
     return Scaffold(
       body: KeyedSubtree(key: ValueKey(i), child: pages[i]),
       bottomNavigationBar: NotchNav(
         index: i,
         onTap: (v) {
-          if (v == 4) {
+          if (v == 3) {
             openMenu();
           } else {
             setState(() => i = v);
@@ -2500,7 +2536,6 @@ class _StaffShellState extends State<StaffShell> {
           NavItem(Icons.dashboard_rounded, L('لوحة التحكم', 'Dashboard')),
           NavItem(Icons.calendar_month_rounded, L('المواعيد', 'Appts')),
           NavItem(Icons.groups_rounded, L('المرضى', 'Patients')),
-          NavItem(Icons.account_balance_wallet_rounded, L('الحسابات', 'Accounts')),
           NavItem(Icons.menu_rounded, L('القائمة', 'Menu')),
         ],
       ),
@@ -6556,7 +6591,8 @@ class _DoctorTodayState extends State<DoctorToday> {
 
 
 class DoctorAppointments extends StatefulWidget {
-  const DoctorAppointments({super.key});
+  final Map? clinic;
+  const DoctorAppointments({super.key, this.clinic});
   @override
   State<DoctorAppointments> createState() => _DoctorAppointmentsState();
 }
@@ -6622,9 +6658,34 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
         child: ChoiceChip(label: mat.Text(label), selected: mode == m, onSelected: (_) => m == 'pick' ? pickDay() : setMode(m)),
       );
 
+  // السكرتيرة بتحجز: بنجيب دكتور العيادة من العضوية (مش من الجلسة).
+  Future<void> bookNew() async {
+    final cid = widget.clinic == null ? '' : txt(widget.clinic!['id']);
+    if (cid.isEmpty) return;
+    String? docId;
+    try {
+      final r = await sb.from('clinic_members').select('user_id').eq('clinic_id', cid).eq('role', 'doctor').limit(1).maybeSingle();
+      docId = r == null ? null : txt(r['user_id']);
+    } catch (_) {}
+    if (!mounted) return;
+    if (docId == null || docId.isEmpty) {
+      toast(context, L('مفيش دكتور متسجل للعيادة', 'No doctor on this clinic yet'));
+      return;
+    }
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => BookPage(clinicId: cid, doctorId: docId!, onBooked: () {})));
+    if (mounted) setState(() => f = load());
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: pageBar(context, 'المواعيد'),
+        floatingActionButton: gStaffMode
+            ? FloatingActionButton.extended(
+                onPressed: bookNew,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('حجز موعد جديد'),
+              )
+            : null,
         body: Column(children: [
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -6700,7 +6761,26 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
                         a: a,
                         showPatient: true,
                         actions: a['status'] == 'booked'
-                            ? Wrap(spacing: 8, runSpacing: 8, children: apptActionBar(context, a, () => setState(() => f = load())))
+                            ? Wrap(spacing: 8, runSpacing: 8, children: [
+                                if (!gStaffMode && p is Map)
+                                  FilledButton.icon(
+                                    icon: const Icon(Icons.edit_note_rounded),
+                                    label: const Text('ابدأ الكشف'),
+                                    onPressed: () async {
+                                      await Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                              builder: (_) => AddVisit(
+                                                    clinicId: txt(a['clinic_id']),
+                                                    patientId: txt(p['id']),
+                                                    patientName: txt(p['full_name']),
+                                                    appointmentId: txt(a['id']),
+                                                  )));
+                                      if (mounted) setState(() => f = load());
+                                    },
+                                  ),
+                                ...apptActionBar(context, a, () => setState(() => f = load())),
+                              ])
                             : null,
                       ),
                     ),
@@ -9417,18 +9497,31 @@ class DoctorSettingsPage extends StatelessWidget {
       );
 }
 
-// سطر الاعتماد الصغير في آخر شاشات الإعدادات: «تطوير أوتوميكس».
+// سطر الاعتماد الصغير في آخر شاشات الإعدادات: علامة أوتوميكس + الاسم.
 class AutomexFooter extends StatelessWidget {
   final bool dense;
   const AutomexFooter({super.key, this.dense = false});
   @override
   Widget build(BuildContext context) => Padding(
         padding: EdgeInsets.only(top: dense ? 4 : 18, bottom: dense ? 12 : 10),
-        child: const Center(
-          child: Text(
-            'تطوير أوتوميكس',
-            style: TextStyle(color: Color(0xFFA0A7B2), fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 0.3),
-          ),
+        child: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Image.asset(
+              'assets/automix-mark.png',
+              height: 56,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.high,
+              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+            ),
+            const SizedBox(height: 6),
+            const Directionality(
+              textDirection: TextDirection.ltr,
+              child: Text(
+                'Developed by Automix',
+                style: TextStyle(color: Color(0xFFA0A7B2), fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 0.2),
+              ),
+            ),
+          ]),
         ),
       );
 }
