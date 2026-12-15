@@ -28,6 +28,13 @@ android {
         versionName = flutter.versionName
     }
 
+    // lint على release بيفشل بسبب باج في نسخة lint نفسها مع بعض البلاجنز
+    // (java.util.List.removeLast) — مش بيأثر على الكود، فبنقفله للبناء ده.
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
