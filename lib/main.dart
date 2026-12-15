@@ -1243,7 +1243,6 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
               // (~800ms) · 0.95-1.0: العلامة الصغيرة بتظهر. الكل بيخلص عند 2 ثانية.
               final o = Curves.easeOut.transform(((run.value - 0.42) / 0.13).clamp(0.0, 1.0));
               final typed = ((run.value - 0.55) / 0.40).clamp(0.0, 1.0);
-              final logoA = Curves.easeOut.transform(((run.value - 0.95) / 0.05).clamp(0.0, 1.0));
               const credit = 'Developed by Automix';
               final shown = credit.substring(0, (credit.length * typed).round());
               return Opacity(
@@ -1251,46 +1250,23 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Image.asset(
                     'assets/automix-mark.png',
-                    width: ref * 0.42,
+                    width: ref * 0.35,
                     fit: BoxFit.contain,
                     filterQuality: FilterQuality.high,
                     errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                   ),
-                  SizedBox(height: ref * 0.016),
-                  Text(
-                    'أوتوميكس',
-                    style: TextStyle(
-                      color: const Color(0xFF12283A),
-                      fontSize: (ref * 0.05).clamp(13.0, 38.0),
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.2,
-                    ),
-                  ),
-                  SizedBox(height: ref * 0.026),
+                  SizedBox(height: ref * 0.03),
                   Directionality(
                     textDirection: TextDirection.ltr,
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Opacity(
-                        opacity: logoA,
-                        child: Image.asset(
-                          'assets/automix-mark.png',
-                          height: 18,
-                          fit: BoxFit.contain,
-                          filterQuality: FilterQuality.high,
-                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                        ),
+                    child: Text(
+                      shown,
+                      style: TextStyle(
+                        color: const Color(0xFFA0A7B2),
+                        fontSize: (ref * 0.017).clamp(10.0, 13.0),
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.2,
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        shown,
-                        style: TextStyle(
-                          color: const Color(0xFFA0A7B2),
-                          fontSize: (ref * 0.017).clamp(10.0, 13.0),
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.2,
-                        ),
-                      ),
-                    ]),
+                    ),
                   ),
                 ]),
               );
@@ -6713,7 +6689,10 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
               future: f,
               builder: (c, s) {
                 if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-                if (s.hasError) return Empty(Icons.error_outline, s.error.toString());
+                if (s.hasError) {
+                  debugPrint('appointments load failed: ' + s.error.toString());
+                  return LoadError(onRetry: () => setState(() => f = load()));
+                }
                 final q = search.text.trim().toLowerCase();
                 final list = s.data!.where((a) {
                   if (q.isEmpty) return true;
@@ -6795,6 +6774,30 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
       );
 }
 
+// أي فشل تحميل بيظهر برسالة عربي قصيرة وزرار إعادة محاولة — التفاصيل في الـlog بس.
+class LoadError extends StatelessWidget {
+  final VoidCallback onRetry;
+  const LoadError({super.key, required this.onRetry});
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.cloud_off_rounded, size: 44, color: Color(0xFF9AA3AE)),
+            const SizedBox(height: 12),
+            Text(L('مقدرناش نحمّل البيانات، جرّب تاني', "Couldn't load the data, try again"),
+                textAlign: TextAlign.center, style: TextStyle(color: kMuted, fontSize: 13.5, height: 1.5)),
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(L('إعادة المحاولة', 'Retry')),
+            ),
+          ]),
+        ),
+      );
+}
+
 class PatientsTab extends StatefulWidget {
   final String clinicId;
   const PatientsTab({super.key, required this.clinicId});
@@ -6835,13 +6838,9 @@ class _PatientsTabState extends State<PatientsTab> {
     } catch (_) {
       hasDebt = {};
     }
+    // بنجيب كل المرضى مرة واحدة. البحث بقى فلتر محلي على اللي اتحمّل.
     Future<List<dynamic>> run(String cols) async {
-      final b = sb.from('patients').select(cols);
-      if (q.isNotEmpty) {
-        final r = await b.or('full_name.ilike.%' + q + '%,phone.ilike.%' + q + '%').order('full_name');
-        return List<dynamic>.from(r);
-      }
-      final r = await b.order('full_name');
+      final r = await sb.from('patients').select(cols).order('full_name');
       return List<dynamic>.from(r);
     }
 
@@ -6927,10 +6926,7 @@ class _PatientsTabState extends State<PatientsTab> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: TextField(
               decoration: deco('ابحث بالاسم أو الرقم', Icons.search_rounded),
-              onChanged: (v) {
-                q = v.trim().replaceAll(',', ' ');
-                setState(() => f = load());
-              },
+              onChanged: (v) => setState(() => q = v.trim()),
             ),
           ),
           Expanded(
@@ -6938,10 +6934,19 @@ class _PatientsTabState extends State<PatientsTab> {
               future: f,
               builder: (c, s) {
                 if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-                if (s.hasError) return Empty(Icons.error_outline, s.error.toString());
-                if (s.data!.isEmpty) return const Empty(Icons.groups_outlined, 'مفيش مرضى لسه');
+                if (s.hasError) {
+                  debugPrint('patients load failed: ' + s.error.toString());
+                  return LoadError(onRetry: () => setState(() => f = load()));
+                }
+                final all = s.data!;
+                final qq = q.toLowerCase();
+                final list = qq.isEmpty
+                    ? all
+                    : all.where((p) => txt(p['full_name']).toLowerCase().contains(qq) || txt(p['phone']).contains(qq)).toList();
+                if (all.isEmpty) return const Empty(Icons.groups_outlined, 'مفيش مرضى لسه');
+                if (list.isEmpty) return const Empty(Icons.search_off_rounded, 'مفيش نتيجة للبحث');
                 return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 90), children: [
-                  for (final p in s.data!)
+                  for (final p in list)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Panel(
