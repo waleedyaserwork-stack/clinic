@@ -2472,9 +2472,9 @@ class _StaffShellState extends State<StaffShell> {
             it(Icons.add_card_rounded, 'تحصيل جديد', 'New payment', StaffNewPayment(clinicId: cid)),
             it(Icons.account_balance_wallet_rounded, 'المديونيات والأقساط', 'Debts', DebtsPage(clinicId: cid)),
             it(Icons.receipt_long_rounded, 'قائمة الأسعار', 'Price list', ProceduresPage(clinic: widget.clinic)),
-            const AutomexFooter(),
             const Divider(height: 1),
             Padding(padding: const EdgeInsets.all(8), child: Row(children: [const LangToggle(), const Spacer(), logoutButton(context)])),
+            const AutomexFooter(dense: true),
           ]),
         );
       },
@@ -9419,11 +9419,12 @@ class DoctorSettingsPage extends StatelessWidget {
 
 // سطر الاعتماد الصغير في آخر شاشات الإعدادات: «تطوير أوتوميكس».
 class AutomexFooter extends StatelessWidget {
-  const AutomexFooter({super.key});
+  final bool dense;
+  const AutomexFooter({super.key, this.dense = false});
   @override
-  Widget build(BuildContext context) => const Padding(
-        padding: EdgeInsets.only(top: 18, bottom: 10),
-        child: Center(
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.only(top: dense ? 4 : 18, bottom: dense ? 12 : 10),
+        child: const Center(
           child: Text(
             'تطوير أوتوميكس',
             style: TextStyle(color: Color(0xFFA0A7B2), fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 0.3),
