@@ -132,7 +132,14 @@ function reportH(){
 addEventListener('load', reportH);
 addEventListener('resize', reportH);
 setTimeout(reportH, 400); setTimeout(reportH, 1500);
-addEventListener('pointerup', function(){ try{ parent.focus(); }catch(e){} });
+/* بند ٥: كان بيرجّع الفوكس للأب مع كل ضغطة، فالكتابة في خانات السن
+   كانت بتضيع (الفوكس يقفز من الخانة للتطبيق). بنسيب الفوكس في مكانه
+   لو الضغط كان على خانة كتابة أو زرار جوه اللوحة. */
+addEventListener('pointerup', function(e){
+  var t = e.target;
+  if(t && (t.tagName==='INPUT' || t.tagName==='TEXTAREA' || t.tagName==='SELECT' || t.tagName==='BUTTON' || t.isContentEditable)) return;
+  try{ parent.focus(); }catch(err){}
+});
 addEventListener('message', function(e){
   var d=e.data;
   try{ if(typeof d==='string') d=JSON.parse(d); }catch(err){ return; }
