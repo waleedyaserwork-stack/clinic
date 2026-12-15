@@ -21,7 +21,7 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="حجز وكشف ومتابعة عيادة د/ محمد العزب">
 
   <!--
     Uncomment the tag below to lay the app out underneath the parts of the
@@ -38,7 +38,6 @@
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="clinic_app">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
@@ -46,6 +45,10 @@
 
   <title>العيادة</title>
   <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#6C5CE7">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="العزب">
   <script src="push.js"></script>
 </head>
 <body>
@@ -58,5 +61,29 @@
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
   <script src="flutter_bootstrap.js" async></script>
+
+  <button id="fsBtn" style="display:none;position:fixed;z-index:99999;bottom:14px;left:14px;
+    font:600 13px system-ui,-apple-system,'Segoe UI',Tahoma,Arial;background:rgba(15,23,42,.86);color:#fff;
+    border:0;border-radius:999px;padding:9px 14px;box-shadow:0 6px 18px rgba(15,23,42,.3)">⛶ ملء الشاشة</button>
+  <script>
+  (function(){
+    var btn=document.getElementById('fsBtn'), tried=false, ok=false;
+    function go(){
+      var el=document.documentElement;
+      var p=el.requestFullscreen?el.requestFullscreen({navigationUI:'hide'}):Promise.reject();
+      p.then(function(){ ok=true; btn.style.display='none'; })
+       .catch(function(){ if(tried) btn.style.display='block'; });
+    }
+    function first(){ if(tried) return; tried=true; go(); }
+    ['pointerdown','click','touchstart','keydown'].forEach(function(ev){
+      window.addEventListener(ev, first, {passive:true});
+    });
+    btn.addEventListener('click', function(e){ e.stopPropagation(); go(); });
+    document.addEventListener('fullscreenchange', function(){
+      if(document.fullscreenElement){ ok=true; btn.style.display='none'; }
+      else if(tried){ btn.style.display='block'; }
+    });
+  })();
+  </script>
 </body>
 </html>
