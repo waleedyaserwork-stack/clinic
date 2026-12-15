@@ -46,10 +46,11 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .tm svg{width:13px;height:13px;display:block}
 .tm.t{background:#2E9E7C}
 .tm.m{background:#fff;border:2px dashed #98A2B3;box-shadow:none}
-.lgi .d.h{background:#EEF0F3;border:1px solid #E4E7EE}
-.lgi .d.p{background:#D0554B}
-.lgi .d.t{background:#2E9E7C}
-.lgi .d.m{background:#fff;border:1px dashed #98A2B3}
+.mk{width:15px;height:15px;border-radius:50%;flex:0 0 15px;box-sizing:border-box;display:flex;align-items:center;
+  justify-content:center;border:1.5px solid #fff;background:#D0554B;box-shadow:0 1px 2px rgba(15,23,42,.18)}
+.mk svg{width:9px;height:9px;display:block}
+.mk.t{background:#2E9E7C}
+.mk.m{background:#fff;border:1.5px dashed #98A2B3;box-shadow:none}
 #panel{position:absolute;left:14px;right:auto;bottom:14px;width:300px;max-height:78%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;
   background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 30px rgba(15,23,42,.13);
   padding:12px;display:flex;flex-direction:column;gap:9px;z-index:7}
@@ -63,7 +64,8 @@ main{flex:1;display:flex;min-height:0;position:relative}
   display:flex;align-items:center;justify-content:center;flex:0 0 42px}
 .selnm{font-size:12.5px;font-weight:800}
 .selsub{font-size:10px;color:var(--muted);margin-top:2px}
-.chipst{margin-inline-start:auto;font-size:10.5px;font-weight:800;padding:4px 9px;border-radius:999px}
+.chipst{margin-inline-start:auto;font-size:10.5px;font-weight:800;padding:4px 9px;border-radius:999px;
+  background:#F1F3F7;color:#475569;display:flex;align-items:center;gap:5px}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:9px}
 .det{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .det input{font:inherit;font-size:11.5px;border:1px solid var(--line);border-radius:9px;padding:8px 9px;background:#FBFCFE;color:#111827}
@@ -75,9 +77,8 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .acts button{font:inherit;font-size:10.5px;font-weight:700;border-radius:8px;padding:7px 3px;border:1px solid var(--line);
   background:#F8FAFC;color:#475569;cursor:pointer}
 .acts button.on{background:#EFEDFB;border-color:#D9D3F7;color:var(--priD);font-weight:800}
-.lg{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px}
+.lg{display:grid;grid-template-columns:1fr;gap:6px}
 .lgi{display:flex;align-items:center;gap:5px;font-size:10.5px;color:#475569}
-.lgi .d{width:9px;height:9px;border-radius:3px;flex:0 0 9px}
 .lgi b{margin-inline-start:auto;font-size:10.5px;color:#0F172A;font-weight:700}
 .note{font-size:9.5px;color:#A3AAB8;text-align:center}
 @media (max-width:940px){
@@ -158,8 +159,6 @@ var LOL=[48,47,46,45,44,43,42,41,31,32,33,34,35,36,37,38];
 var KIND = {1:'قاطع',2:'قاطع تاني',3:'ناب',4:'ضاحك أول',5:'ضاحك تاني',6:'ضرس أول',7:'ضرس تاني',8:'ضرس عقل'};
 var ST_AR = {healthy:'سليم',cavity:'تسوس',filling:'حشو',root_canal:'علاج عصب',crown:'تاج',implant:'زرعة',extraction:'يحتاج خلع',missing:'مفقود'};
 /* هادية وراقية — مطفية مش فاقعة */
-var ST_COL = {healthy:'#EEF0F3',cavity:'#C08A52',filling:'#6E8CB8',root_canal:'#8B7BB8',crown:'#6FA8A0',
-              implant:'#5E8C7E',extraction:'#C4796F',missing:'#B9BFC9'};
 /* كل الأسنان سليمة لحد ما تيجي الحالات من قاعدة البيانات.
    مفيش أي حالة تجريبية هنا — تطبيق طبي مينفعش يعرض تسوس أو زرعة وهمية. */
 var STATUS = {};
@@ -830,11 +829,12 @@ function counts(){
 }
 function layoutPanel(){
   var c=counts();
-  document.getElementById('lg').innerHTML=Object.keys(ST_AR).map(function(k){
-    var kind=markKind(k);
-    var cls=(kind==='p')?'p':(kind==='t')?'t':(kind==='m')?'m':'h';
-    return '<div class="lgi"><span class="d '+cls+'"></span>'+ST_AR[k]+'<b>'+(c[k]||0)+'</b></div>';
-  }).join('');
+  var tr=(c.filling||0)+(c.root_canal||0)+(c.crown||0)+(c.implant||0);
+  var pr=(c.cavity||0)+(c.extraction||0);
+  document.getElementById('lg').innerHTML=
+    '<div class="lgi"><span class="mk t">'+markSVG('t')+'</span>متعافي<b>'+tr+'</b></div>'+
+    '<div class="lgi"><span class="mk p">'+markSVG('p')+'</span>فيه مشكلة<b>'+pr+'</b></div>'+
+    '<div class="lgi"><span class="mk m">'+markSVG('m')+'</span>مفقود<b>'+(c.missing||0)+'</b></div>';
   renderSel();
 }
 function renderSel(){
@@ -849,7 +849,7 @@ function renderSel(){
     '<div class="selrow"><div class="selnum">'+selFdi+'</div>'+
     '<div><div class="selnm">'+KIND[selFdi%10]+' '+(upper?'علوي':'سفلي')+' '+((Math.floor(selFdi/10)===1||Math.floor(selFdi/10)===4)?'أيمن':'شمال')+'</div>'+
     '<div class="selsub">FDI '+selFdi+' · ربع '+Math.floor(selFdi/10)+'</div></div>'+
-    '<div class="chipst" style="background:'+ST_COL[st]+'22;color:#4B5563">'+ST_AR[st]+'</div></div>'+
+    '<div class="chipst">'+(markKind(st)? '<span class="mk '+(markKind(st)==='t'?'t':(markKind(st)==='m'?'m':'p'))+'">'+markSVG(markKind(st))+'</span>' : '')+ST_AR[st]+'</div></div>'+
     '<div class="acts" id="acts"></div>'+
     '<div class="det">'+
       '<input id="dC" placeholder="شكوى السن (الزيارة دي)" value="'+esc(detOf(selFdi).complaint)+'">'+
