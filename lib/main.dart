@@ -7572,9 +7572,11 @@ class PatientShell extends StatefulWidget {
 class _PatientShellState extends State<PatientShell> {
   int i = 0;
   late Future<dynamic> reg;
+  bool? mustChange;
   @override
   void initState() {
     super.initState();
+    loadMustChange();
     final m = sb.auth.currentUser!.userMetadata ?? {};
     reg = sb.rpc('register_as_patient', params: {
       'p_clinic': widget.clinic['id'],
@@ -7587,6 +7589,44 @@ class _PatientShellState extends State<PatientShell> {
       });
     }).catchError((_) {});
   }
+
+  // أول دخول: المريض لازم يغيّر الباسورد اللي اتعمله.
+  Future<void> loadMustChange() async {
+    try {
+      final uid = sb.auth.currentUser?.id;
+      if (uid == null) return;
+      final row = await sb.from('patients').select('must_change_password').eq('user_id', uid).maybeSingle();
+      if (mounted) setState(() => mustChange = row != null && row['must_change_password'] == true);
+    } catch (_) {
+      if (mounted) setState(() => mustChange = false);
+    }
+  }
+
+  Widget _pwBanner() => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+        color: const Color(0xFFFFF4E5),
+        child: Row(children: [
+          const Icon(Icons.lock_reset_rounded, color: Color(0xFFB45309)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: mat.Text(
+              L('غيّر باسوردك الأول عشان حسابك يبقى آمن.', 'Change your password first to keep your account safe.'),
+              style: const TextStyle(color: Color(0xFF92400E), fontSize: 13, fontWeight: FontWeight.w700, height: 1.4),
+            ),
+          ),
+          TextButton(
+            onPressed: () async {
+              final done = await changeMyPassword(context);
+              if (done && mounted) {
+                setState(() => mustChange = false);
+                toast(context, L('تم تغيير الباسورد ✅', 'Password changed ✅'));
+              }
+            },
+            child: mat.Text(L('تغيير', 'Change'), style: const TextStyle(color: Color(0xFF92400E), fontWeight: FontWeight.w900)),
+          ),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) => FutureBuilder<dynamic>(
@@ -7605,7 +7645,10 @@ class _PatientShellState extends State<PatientShell> {
             const MyVisits(),
           ];
           return Scaffold(
-            body: pages[i],
+            body: Column(children: [
+              if (mustChange == true) _pwBanner(),
+              Expanded(child: pages[i]),
+            ]),
             bottomNavigationBar: NotchNav(
               index: i,
               onTap: (v) => setState(() => i = v),
@@ -8793,6 +8836,60 @@ String _hhmm5(TimeOfDay t) => t.hour.toString().padLeft(2, '0') + ':' + t.minute
 String _show12(String t) => hm(t);
 
 // Patient settings: language, reminders. (Appearance is added next.)
+// المريض بيغيّر باسووره بنفسه: أول دخول أو في أي وقت من الإعدادات.
+Future<bool> changeMyPassword(BuildContext context) async {
+  final a = TextEditingController(), b2 = TextEditingController();
+  var busy = false;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) => AlertDialog(
+        title: mat.Text(L('تغيير الباسورد', 'Change password'), style: const TextStyle(fontWeight: FontWeight.w800)),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: a, obscureText: true, decoration: deco(L('الباسورد الجديد', 'New password'), Icons.lock_outline_rounded)),
+          const SizedBox(height: 12),
+          TextField(controller: b2, obscureText: true, decoration: deco(L('تأكيد الباسورد', 'Confirm password'), Icons.lock_outline_rounded)),
+          const SizedBox(height: 8),
+          mat.Text(L('٦ حروف أو أرقام على الأقل.', 'At least 6 characters.'), style: TextStyle(color: kMuted, fontSize: 12)),
+        ]),
+        actions: [
+          TextButton(onPressed: busy ? null : () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () async {
+                    final p = a.text.trim();
+                    if (p.length < 6) {
+                      toast(ctx, L('الباسورد لازم ٦ حروف على الأقل', 'At least 6 characters'));
+                      return;
+                    }
+                    if (p != b2.text.trim()) {
+                      toast(ctx, L('الباسوردين مش زي بعض', 'The two passwords do not match'));
+                      return;
+                    }
+                    setD(() => busy = true);
+                    try {
+                      await sb.auth.updateUser(UserAttributes(password: p));
+                      try {
+                        await sb.from('patients').update({'must_change_password': false}).eq('user_id', sb.auth.currentUser!.id);
+                      } catch (_) {}
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    } catch (e) {
+                      setD(() => busy = false);
+                      toast(ctx, L('مقدرتش أغيّر الباسورد، جرّب تاني.', 'Could not change the password, try again.'));
+                    }
+                  },
+            child: busy
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : mat.Text(L('حفظ', 'Save')),
+          ),
+        ],
+      ),
+    ),
+  );
+  return ok == true;
+}
+
 class PatientSettingsPage extends StatelessWidget {
   const PatientSettingsPage({super.key});
   @override
@@ -8817,6 +8914,24 @@ class PatientSettingsPage extends StatelessWidget {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(L('تذكيراتي', 'Reminders'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15)),
                   Text(L('تذكيرات الأدوية والإشعارات', 'Medicine reminders and notifications'), style: TextStyle(color: kMuted, fontSize: 12.5)),
+                ]),
+              ),
+              Icon(Icons.chevron_left_rounded, color: kMuted),
+            ]),
+          ),
+          const SizedBox(height: 10),
+          Panel(
+            onTap: () async {
+              final done = await changeMyPassword(context);
+              if (done && context.mounted) toast(context, L('تم تغيير الباسورد ✅', 'Password changed ✅'));
+            },
+            child: Row(children: [
+              Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: kPrimary.withAlpha(24), shape: BoxShape.circle), child: const Icon(Icons.lock_reset_rounded, color: kPrimary)),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(L('تغيير الباسورد', 'Change password'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 15)),
+                  Text(L('اختار باسورد جديد لحسابك', 'Pick a new password for your account'), style: TextStyle(color: kMuted, fontSize: 12.5)),
                 ]),
               ),
               Icon(Icons.chevron_left_rounded, color: kMuted),
@@ -11787,8 +11902,8 @@ class _PatientQuickRowState extends State<PatientQuickRow> {
         child: Panel(
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
           child: Row(children: [
-            item(null, L('تقويم الأسنان', 'Braces'), const Color(0xFF7C3AED), hasOrtho, 0),
-            item(null, L('الأسنان', 'Teeth'), kPrimary, hasTeeth, 1),
+            if (!gStaffMode) item(null, L('تقويم الأسنان', 'Braces'), const Color(0xFF7C3AED), hasOrtho, 0),
+            if (!gStaffMode) item(null, L('الأسنان', 'Teeth'), kPrimary, hasTeeth, 1),
             item(Icons.account_balance_wallet_rounded, L('الحسابات', 'Accounts'), kCoral, hasDebt, 2),
           ]),
         ),
