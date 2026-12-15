@@ -2515,6 +2515,7 @@ class _SecretaryHomeState extends State<SecretaryHome> {
                       () => go(MonthVisitsPage(clinic: widget.clinic, title: 'زيارات الشهر', mode: 'all'))),
                   tile(L('متابعات', 'Follow-ups'), L('عرض', 'View'), Icons.update_rounded, kCoral, () => go(const FollowUps())),
                 ),
+                InstallmentsCard(clinicId: cid),
                 Panel(
                   padding: const EdgeInsets.all(16),
                   onTap: () => go(ProceduresPage(clinic: widget.clinic)),
@@ -2615,6 +2616,17 @@ class _StaffShellState extends State<StaffShell> {
     if (ok != true || name.text.trim().isEmpty) return;
     if (!isValidPhone(phone.text)) {
       if (mounted) toast(context, 'رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
+      return;
+    }
+    Map? dup;
+    try {
+      dup = await findDuplicatePatient(widget.clinic['id'].toString(), name: name.text, phone: phone.text);
+    } catch (_) {
+      if (mounted) toast(context, L('فشل التحقق من تكرار الاسم أو الرقم. ما ضفتش المريض. جرّب تاني.', 'Could not check for a duplicate name or phone. The patient was not added. Please try again.'));
+      return;
+    }
+    if (dup != null) {
+      if (mounted) toast(context, duplicatePatientMsg(dup));
       return;
     }
     try {
@@ -4573,7 +4585,7 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
   // الشارت اللي بيتعرض: المجسم للكبار، وخريطة الأطفال لما السن يقول كده.
   Widget chartArea(Set<String> planned, double avail, {bool fill = false}) {
     if (mode != 'adult') {
-      return ListView(padding: EdgeInsets.zero, children: [
+      return ListView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), padding: EdgeInsets.zero, children: [
         Panel(
           child: Row(children: [
             const Icon(Icons.child_care_rounded, color: Color(0xFF6C5CE7)),
@@ -4592,22 +4604,20 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
         if (mode != 'adult') chartSet(planned, avail, true),
       ]);
     }
-    final Widget chart = hideChart
+    // Expanded بيتحط بس لما الارتفاع يكون محدود (مسار العرض الكبير).
+    // في مسار الموبايل اللي جوه ListView الارتفاع مش محدود، فبنستخدم الارتفاع الثابت.
+    final double fixedH = chartH > 0 ? chartH : (gPhoneScreen ? 520 : 620);
+    final Widget body = hideChart
         ? SizedBox(
-            height: chartH > 0 ? chartH : (gPhoneScreen ? 520.0 : 620.0),
-            child: Panel(
-              child: Center(child: mat.Text(L('الشارت مخفي لحد ما تقفل النافذة', 'Chart hidden while the dialog is open'), style: TextStyle(color: kMuted))),
-            ),
+            height: fixedH,
+            child: Panel(child: Center(child: mat.Text(L('الشارت مخفي لحد ما تقفل النافذة', 'Chart hidden while the dialog is open'), style: TextStyle(color: kMuted)))),
           )
         : (fill ? chart3dFill() : chart3d(avail));
-    return Column(
-      mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
-      children: [
-        jawRow(),
-        const SizedBox(height: 8),
-        if (fill) Expanded(child: chart) else chart,
-      ],
-    );
+    return Column(children: [
+      jawRow(),
+      const SizedBox(height: 8),
+      if (fill) Expanded(child: body) else body,
+    ]);
   }
 
   Widget chart3d(double avail) => SizedBox(
@@ -7380,6 +7390,17 @@ class _PatientsTabState extends State<PatientsTab> {
     if (ok == true && name.text.trim().isNotEmpty) {
       if (!isValidPhone(phone.text)) {
         if (mounted) toast(context, 'رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
+        return;
+      }
+      Map? dup;
+      try {
+        dup = await findDuplicatePatient(widget.clinicId, name: name.text, phone: phone.text);
+      } catch (_) {
+        if (mounted) toast(context, L('فشل التحقق من تكرار الاسم أو الرقم. ما ضفتش المريض. جرّب تاني.', 'Could not check for a duplicate name or phone. The patient was not added. Please try again.'));
+        return;
+      }
+      if (dup != null) {
+        if (mounted) toast(context, duplicatePatientMsg(dup));
         return;
       }
       final row = await sb.from('patients').insert({
@@ -11956,6 +11977,15 @@ Future<bool> deleteVisitDialog(BuildContext context, Map v) async {
 }
 
 // =================== v36: installment schedule + monthly alert ===================
+/// بند ٧: رسالة تأخير القسط — من غير أي مبلغ ومن غير إجمالي المديونية.
+String orthoLateMsg(String name) {
+  final clinic = gClinicName.trim().isEmpty ? '' : gClinicName.trim();
+  return 'السلام عليكم يا $name، أتمنى تكون بخير 🌷\n'
+      'بنفكرك بلطف إن قسط التقويم الشهري مستحق ومحتاج تحويله في أقرب وقت يناسبك.\n'
+      'ولو حوّلته فعلاً، ابعتلنا صورة التحويل علشان نسجّله.\n'
+      'شكراً لتعاونك وثقتك فينا 🙏' + (clinic.isEmpty ? '' : '\n' + clinic);
+}
+
 class InstPlan {
   final double total, paid, down, monthly;
   final DateTime start;
@@ -12027,10 +12057,16 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
   Future<List<Map<String, dynamic>>> load() async {
     final out = <Map<String, dynamic>>[];
     try {
-      final cs = List<dynamic>.from(await sb.from('ortho_cases').select('*, patients(*)').eq('clinic_id', widget.clinicId).neq('status', 'done'));
+      final cs = List<dynamic>.from(await sb
+          .from('ortho_cases')
+          .select(gStaffMode
+              ? 'id, clinic_id, patient_id, monthly_amount, start_date, down_amount, charge_id, patients(id, full_name, phone)'
+              : '*, patients(*)')
+          .eq('clinic_id', widget.clinicId)
+          .neq('status', 'done'));
       for (final c in cs) {
         if (amt(c['monthly_amount']) <= 0 || c['charge_id'] == null) continue;
-        final ch = await sb.from('patient_charges').select().eq('id', c['charge_id']).maybeSingle();
+        final ch = await sb.from('patient_charges').select(gStaffMode ? 'id, amount, paid_amount' : '*').eq('id', c['charge_id']).maybeSingle();
         if (ch == null) continue;
         double vp = 0;
         if (c['down_amount'] == null) {
@@ -12044,6 +12080,50 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
     } catch (_) {}
     out.sort((a, b) => (b['plan'] as InstPlan).behind.compareTo((a['plan'] as InstPlan).behind));
     return out;
+  }
+
+  // بند ٧: السكرتيرة بتشوف فلوس القسط بس — مفيش كشف ولا خطة علاج.
+  void staffSheet(Map<String, dynamic> e, InstPlan p, Map pt) {
+    final name = txt(pt['full_name']);
+    final left = p.n - p.covered;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: kSurface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(left: 18, right: 18, top: 18, bottom: MediaQuery.of(context).viewInsets.bottom + 18),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          mat.Text(name, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk)),
+          const SizedBox(height: 10),
+          Panel(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              mat.Text(L('متأخر: ${money(p.behind)}', 'Behind: ${money(p.behind)}'), style: const TextStyle(color: kCoral, fontWeight: FontWeight.w800, fontSize: 15)),
+              const SizedBox(height: 6),
+              mat.Text(L('القسط الشهري: ${money(p.monthly)}  •  باقي $left قسط', 'Monthly: ${money(p.monthly)}  •  $left left'), style: TextStyle(color: kInk, fontWeight: FontWeight.w700)),
+              if (p.overdueDays > 0) Padding(padding: const EdgeInsets.only(top: 4), child: mat.Text(L('من ${p.overdueDays} يوم', '${p.overdueDays} days late'), style: TextStyle(color: kMuted, fontSize: 12.5))),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              receive(e);
+            },
+            icon: const Icon(Icons.payments_rounded),
+            label: mat.Text(L('تحصيل القسط', 'Collect installment')),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: txt(pt['phone']).trim().isEmpty
+                ? null
+                : () => openUrl('https://wa.me/' + waPhone(txt(pt['phone'])) + '?text=' + Uri.encodeComponent(orthoLateMsg(name))),
+            icon: const Icon(Icons.chat_rounded, color: Color(0xFF16A34A)),
+            label: mat.Text(L('رسالة واتساب (من غير أي مبلغ)', 'WhatsApp message (no amounts)')),
+          ),
+        ]),
+      ),
+    );
   }
 
   Future<void> receive(Map<String, dynamic> e) async {
@@ -12087,7 +12167,7 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 InkWell(
                   borderRadius: BorderRadius.circular(12),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InstallmentsOverviewPage(clinicId: widget.clinicId))).then((_) => setState(() => f = load())),
+                  onTap: gStaffMode ? null : () => Navigator.push(context, MaterialPageRoute(builder: (_) => InstallmentsOverviewPage(clinicId: widget.clinicId))).then((_) => setState(() => f = load())),
                   child: Row(children: [
                   Container(
                     padding: const EdgeInsets.all(8),
@@ -12097,7 +12177,7 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
                   const SizedBox(width: 10),
                   Expanded(child: mat.Text(L('أقساط التقويم', 'Ortho installments'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
                   if (late.isNotEmpty) mat.Text(L('${late.length} مستحق', '${late.length} due'), style: const TextStyle(color: kCoral, fontWeight: FontWeight.w800)),
-                  Icon(Icons.chevron_left_rounded, color: kMuted),
+                  if (!gStaffMode) Icon(Icons.chevron_left_rounded, color: kMuted),
                 ])),
                 const SizedBox(height: 8),
                 if (late.isEmpty) mat.Text(L('كل المرضى دافعين أقساطهم ✓', 'Everyone is up to date ✓'), style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w700)),
@@ -12112,7 +12192,15 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
                       child: Row(children: [
                         Expanded(
                           child: InkWell(
-                            onTap: pt is Map ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: pt))).then((_) => setState(() => f = load())) : null,
+                            onTap: pt is Map
+                                ? () {
+                                    if (gStaffMode) {
+                                      staffSheet(e, p, pt);
+                                      return;
+                                    }
+                                    Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: pt))).then((_) => setState(() => f = load()));
+                                  }
+                                : null,
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               mat.Text(name, style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
                               mat.Text(
@@ -12124,14 +12212,7 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
                         if (pt is Map && txt(pt['phone']).trim().isNotEmpty)
                           IconButton(
                             tooltip: L('رسالة واتساب', 'WhatsApp message'),
-                            onPressed: () {
-                              final clinic = gClinicName.trim().isEmpty ? '' : gClinicName.trim();
-                              final msg = 'السلام عليكم يا $name، أتمنى تكون بخير 🌷\n'
-                                  'بنفكرك بلطف بقسط التقويم المستحق، وقيمته ${money(p.behind)}.\n'
-                                  'ممكن تحوّله في أقرب وقت يناسبك، ولو حوّلته فعلاً ابعتلنا صورة التحويل علشان نسجّله.\n'
-                                  'شكراً لتعاونك وثقتك فينا 🙏' + (clinic.isEmpty ? '' : '\n' + clinic);
-                              openUrl('https://wa.me/' + waPhone(txt(pt['phone'])) + '?text=' + Uri.encodeComponent(msg));
-                            },
+                            onPressed: () => openUrl('https://wa.me/' + waPhone(txt(pt['phone'])) + '?text=' + Uri.encodeComponent(orthoLateMsg(name))),
                             icon: const Icon(Icons.chat_rounded, color: Color(0xFF16A34A)),
                           ),
                         FilledButton(onPressed: () => receive(e), style: FilledButton.styleFrom(visualDensity: VisualDensity.compact), child: mat.Text(L('حوّل ✓', 'Paid ✓'))),
@@ -12150,10 +12231,16 @@ class _InstallmentsCardState extends State<InstallmentsCard> {
 Future<List<Map<String, dynamic>>> loadInstallments(String clinicId) async {
   final out = <Map<String, dynamic>>[];
   try {
-    final cs = List<dynamic>.from(await sb.from('ortho_cases').select('*, patients(*)').eq('clinic_id', clinicId).neq('status', 'done'));
+    final cs = List<dynamic>.from(await sb
+        .from('ortho_cases')
+        .select(gStaffMode
+            ? 'id, clinic_id, patient_id, monthly_amount, start_date, down_amount, charge_id, patients(id, full_name, phone)'
+            : '*, patients(*)')
+        .eq('clinic_id', clinicId)
+        .neq('status', 'done'));
     for (final c in cs) {
       if (amt(c['monthly_amount']) <= 0 || c['charge_id'] == null) continue;
-      final ch = await sb.from('patient_charges').select().eq('id', c['charge_id']).maybeSingle();
+      final ch = await sb.from('patient_charges').select(gStaffMode ? 'id, amount, paid_amount' : '*').eq('id', c['charge_id']).maybeSingle();
       if (ch == null) continue;
       double vp = 0;
       if (c['down_amount'] == null) {
@@ -13517,7 +13604,7 @@ class _IntakeCardState extends State<IntakeCard> {
   }
 
   Future<Map?> load() async {
-    if (gStaffMode) return null;
+    if (gStaffMode) return null;   // التاريخ المرضي للدكتور بس
     try {
       return await sb.from('patient_intake').select().eq('patient_id', widget.patientId).maybeSingle();
     } catch (_) {
@@ -13526,9 +13613,12 @@ class _IntakeCardState extends State<IntakeCard> {
   }
 
   @override
-  Widget build(BuildContext context) => gStaffMode
-      ? const SizedBox.shrink()
-      : FutureBuilder<Map?>(
+  Widget build(BuildContext context) {
+    if (gStaffMode) return const SizedBox.shrink();
+    return _buildCard(context);
+  }
+
+  Widget _buildCard(BuildContext context) => FutureBuilder<Map?>(
         future: f,
         builder: (c, s) {
           if (s.connectionState != ConnectionState.done) return const SizedBox.shrink();
@@ -14071,6 +14161,25 @@ class _PatientIntakeTileState extends State<PatientIntakeTile> {
     );
   }
 }
+
+// =================== بند ٦: منع تكرار المريض ===================
+/// بيرجّع المريض الموجود لو نفس الرقم أو نفس الاسم مسجل قبل كده في نفس العيادة.
+Future<Map?> findDuplicatePatient(String clinicId, {String name = '', String phone = ''}) async {
+  final nm = name.trim();
+  final ph = normPhone(phone);
+  if (ph.isNotEmpty) {
+    final r = List<dynamic>.from(await sb.from('patients').select('id, full_name, phone').eq('clinic_id', clinicId).eq('phone', ph).limit(1));
+    if (r.isNotEmpty) return Map<String, dynamic>.from(r.first as Map);
+  }
+  if (nm.isNotEmpty) {
+    final r = List<dynamic>.from(await sb.from('patients').select('id, full_name, phone').eq('clinic_id', clinicId).ilike('full_name', nm).limit(1));
+    if (r.isNotEmpty) return Map<String, dynamic>.from(r.first as Map);
+  }
+  return null;
+}
+
+String duplicatePatientMsg(Map dup) =>
+    'مريض مسجل بالفعل: ' + txt(dup['full_name']) + (txt(dup['phone']).isEmpty ? '' : ' — ' + txt(dup['phone']));
 
 // =================== نتيجة حساب المريض بعد "مريض جديد" ===================
 // شاشة واحدة بتعرض بيانات الدخول مرة واحدة (الموبايل + الباسورد) وبتنسخهم.
