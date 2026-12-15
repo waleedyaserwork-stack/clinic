@@ -24,14 +24,14 @@ header{display:none}
 main{flex:1;display:flex;min-height:0;position:relative}
 #stage{position:relative;flex:1;min-width:0;overflow:hidden;
   background:radial-gradient(115% 95% at 50% 6%,#FFFFFF 0%,#F3F5F9 44%,#E4E8F0 100%)}
-#c{display:block;width:100%;height:100%;touch-action:pan-y}
+#c{display:block;width:100%;height:100%;touch-action:none;overscroll-behavior:contain;-webkit-user-select:none;user-select:none}
 #loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
   background:rgba(246,247,251,.92);z-index:5;font-size:12.5px;color:#6B7280}
 .spin{width:26px;height:26px;border-radius:50%;border:2.5px solid #E3E6EE;border-top-color:var(--pri);animation:sp .8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 #hint{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:10.5px;color:#8A93A3;
   background:rgba(255,255,255,.85);border:1px solid var(--line);border-radius:999px;padding:4px 11px;pointer-events:none;white-space:nowrap}
-#panel{position:absolute;inset-inline-start:14px;bottom:14px;width:300px;max-height:78%;overflow-y:auto;
+#panel{position:absolute;inset-inline-start:14px;bottom:14px;width:300px;max-height:78%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;
   background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 30px rgba(15,23,42,.13);
   padding:12px;display:flex;flex-direction:column;gap:9px;z-index:7}
 #panel h2{font-size:14.5px;font-weight:800}
@@ -93,7 +93,13 @@ main{flex:1;display:flex;min-height:0;position:relative}
 var CTX=(function(){ try{ var c=window.parent&&window.parent.clinicCtx; return (c&&c.token&&c.patientId)?c:null; }catch(e){ return null; } })();
 var SB = CTX ? {url:CTX.supabaseUrl,key:CTX.anonKey,token:CTX.token,pid:CTX.patientId,cid:CTX.clinicId} : null;
 function post(o){ try{ parent.postMessage(JSON.stringify(o),'*'); }catch(e){} }
-function reportH(){ post({type:'teeth-height', h: document.documentElement.scrollHeight}); }
+var lastH=-1, rzT=null;
+function reportH(){
+  var h=Math.round(document.documentElement.scrollHeight);
+  if(Math.abs(h-lastH)<3) return;
+  lastH=h;
+  post({type:'teeth-height', h:h});
+}
 addEventListener('load', reportH);
 addEventListener('resize', reportH);
 setTimeout(reportH, 400); setTimeout(reportH, 1500);
@@ -454,6 +460,7 @@ function pick(clientX, clientY){
 }
 var down=null, dragged=false;
 canvas.addEventListener('pointerdown', function(e){
+  if(e.cancelable) e.preventDefault();
   down={x:e.clientX,y:e.clientY,az:az,el:el}; dragged=false;
   try{ canvas.setPointerCapture(e.pointerId); }catch(err){}
 });
@@ -480,7 +487,8 @@ function resize(){
   var r=wrap.getBoundingClientRect();
   renderer.setSize(Math.max(1,Math.round(r.width)), Math.max(1,Math.round(r.height)), false);
   camera.aspect=r.width/r.height; camera.updateProjectionMatrix();
-  fitRadius(); reportH();
+  fitRadius();
+  clearTimeout(rzT); rzT=setTimeout(reportH, 140);
 }
 function render(){ renderer.render(scene,camera); }
 window.addEventListener('resize', resize);
