@@ -2479,6 +2479,7 @@ class _StaffShellState extends State<StaffShell> {
             it(Icons.add_card_rounded, 'تحصيل جديد', 'New payment', StaffNewPayment(clinicId: cid)),
             it(Icons.account_balance_wallet_rounded, 'المديونيات والأقساط', 'Debts', DebtsPage(clinicId: cid)),
             it(Icons.receipt_long_rounded, 'قائمة الأسعار', 'Price list', ProceduresPage(clinic: widget.clinic)),
+            it(Icons.inventory_2_outlined, 'المخزون', 'Inventory', StockPage(clinicId: cid)),
             const Divider(height: 1),
             Padding(padding: const EdgeInsets.all(8), child: Row(children: [const LangToggle(), const Spacer(), logoutButton(context)])),
             const AutomexFooter(dense: true),
@@ -11894,6 +11895,26 @@ class _StockPageState extends State<StockPage> {
       return;
     }
     final have = amt(item!['qty']);
+    // التحذير قبل الحفظ، مش بعده.
+    if (q > have) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: mat.Text(L('الكمية أكبر من المتاح', 'Not enough in stock')),
+          content: mat.Text(
+              L('المتاح من «${txt(item!['name'])}» ${num2(have)} ${txt(item!['unit'])} بس، وانت بتسجل ${num2(q)}. لو كملت، المتاح هيتصفّر.',
+                  'Only ${num2(have)} ${txt(item!['unit'])} of "${txt(item!['name'])}" in stock, and you are recording ${num2(q)}. If you continue, stock will be set to zero.')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('رجوع', 'Back'))),
+            FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: mat.Text(L('كمّل وصفّر المتاح', 'Continue and zero it'))),
+          ],
+        ),
+      );
+      if (go != true) return;
+    }
     final left = have - q < 0 ? 0.0 : have - q;
     try {
       await sb.from('stock_usage').insert({'clinic_id': widget.clinicId, 'item_id': item!['id'], 'qty': q, 'note': note.text.trim().isEmpty ? null : note.text.trim(), 'used_on': isoDate(DateTime.now())});
@@ -11914,28 +11935,6 @@ class _StockPageState extends State<StockPage> {
     reload();
   }
 
-  Future<void> deleteUsage(Map u, List<dynamic> items) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: mat.Text(L('حذف التسجيل؟', 'Delete this record?')),
-        content: mat.Text(L('الكمية هترجع للمخزون.', 'The quantity goes back to stock.')),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لأ', 'No'))), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('احذف', 'Delete')))],
-      ),
-    );
-    if (ok != true) return;
-    try {
-      await sb.from('stock_usage').delete().eq('id', u['id']);
-      for (final it in items) {
-        if (it['id'] == u['item_id']) await sb.from('stock_items').update({'qty': amt(it['qty']) + amt(u['qty'])}).eq('id', it['id']);
-      }
-    } catch (e) {
-      err(e);
-    }
-    reload();
-  }
-
-  @override
   Widget build(BuildContext context) => DefaultTabController(
         length: 3,
         initialIndex: widget.tab,
@@ -12123,7 +12122,6 @@ class _StockPageState extends State<StockPage> {
                                 mat.Text(fmtDay(u['used_on']) + (txt(u['note']).isEmpty ? '' : '  •  ' + txt(u['note'])), style: TextStyle(color: kMuted, fontSize: 12.5)),
                               ]),
                             ),
-                            IconButton(visualDensity: VisualDensity.compact, icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)), onPressed: () => deleteUsage(u as Map, items)),
                           ]),
                         ),
                       ),
