@@ -50,7 +50,7 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .lgi .d.p{background:#D0554B}
 .lgi .d.t{background:#2E9E7C}
 .lgi .d.m{background:#fff;border:1px dashed #98A2B3}
-#panel{position:absolute;inset-inline-start:14px;bottom:14px;width:300px;max-height:78%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;
+#panel{position:absolute;left:14px;right:auto;bottom:14px;width:300px;max-height:78%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;
   background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 30px rgba(15,23,42,.13);
   padding:12px;display:flex;flex-direction:column;gap:9px;z-index:7}
 #panel h2{font-size:14.5px;font-weight:800}
@@ -755,19 +755,16 @@ function markSVG(k){
   if(k==='p') return '<svg viewBox="0 0 16 16"><path d="M5.2 5.2 L10.8 10.8 M10.8 5.2 L5.2 10.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>';
   return '<svg viewBox="0 0 16 16"><path d="M4.8 8 H11.2" fill="none" stroke="#98A2B3" stroke-width="2.2" stroke-linecap="round"/></svg>';
 }
-function anchorOf(t){
-  if(anchors[t.fdi]) return anchors[t.fdi];
-  var g=t.mesh.geometry; g.computeBoundingBox();
-  var bb=g.boundingBox.clone();
-  t.mesh.updateWorldMatrix(true,false);
-  bb.applyMatrix4(t.mesh.matrixWorld);
-  var c=bb.getCenter(new THREE.Vector3()), h=bb.max.y-bb.min.y;
-  var y=bb.max.y-h*0.42;
-  var rc=new THREE.Raycaster(new THREE.Vector3(c.x,y,bb.max.z+3), new THREE.Vector3(0,0,-1));
-  var hh=rc.intersectObject(t.mesh,false);
-  var p=hh.length? hh[0].point.clone() : new THREE.Vector3(c.x,y,bb.max.z);
-  p.z+=0.012;
-  anchors[t.fdi]=p; return p;
+/* مركز السن في العالم (بيتحسب مرة واحدة) */
+function centerOf(t){
+  if(!anchors[t.fdi]){
+    var g=t.mesh.geometry; g.computeBoundingBox();
+    var bb=g.boundingBox.clone();
+    t.mesh.updateWorldMatrix(true,false);
+    bb.applyMatrix4(t.mesh.matrixWorld);
+    anchors[t.fdi]=bb.getCenter(new THREE.Vector3());
+  }
+  return anchors[t.fdi];
 }
 function syncMarks(){
   if(!markLayer) return;
@@ -783,7 +780,7 @@ function syncMarks(){
       el.className='tm'+(k==='t'?' t':(k==='m'?' m':' p'));
       el.innerHTML=markSVG(k);
       markLayer.appendChild(el);
-      marks[t.fdi]={el:el, kind:k, world:anchorOf(t)};
+      marks[t.fdi]={el:el, kind:k, tooth:t};
     }
   });
   placeMarks();
@@ -791,7 +788,13 @@ function syncMarks(){
 function placeMarks(){
   var r=wrap.getBoundingClientRect();
   for(var f in marks){
-    var m=marks[f], p=m.world.clone().project(camera);
+    var m=marks[f], t=m.tooth, c=centerOf(t);
+    // العلامة بتتحسب من الكاميرا: أول نقطة على وش السن اللي قدام الكاميرا،
+    // فبتفضل على وش السن في المنظر العادي وفي منظر العضّ.
+    var dir=c.clone().sub(camera.position).normalize();
+    var rc=new THREE.Raycaster(camera.position.clone(), dir);
+    var hh=rc.intersectObject(t.mesh,false);
+    var p=(hh.length? hh[0].point : c).clone().project(camera);
     if(p.z>1){ m.el.style.display='none'; continue; }
     m.el.style.display='flex';
     m.el.style.left=Math.round((p.x*.5+.5)*r.width)+'px';
