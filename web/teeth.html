@@ -691,6 +691,15 @@ function splitToTeeth(src, root){
 function paintTeeth(){
   teeth.forEach(function(t){
     var st=stOf(t.fdi), m=t.mesh.material;
+    // السنة المفقودة مش بتترسم خالص: بتتشال من الرسم والضغط.
+    // التاريخ لسه محفوظ في الداتابيز — ده عرض بس.
+    if(st==='missing'){
+      t.mesh.visible=false;
+      t.mesh.raycast=function(){};
+      return;
+    }
+    t.mesh.visible=true;
+    t.mesh.raycast=THREE.Mesh.prototype.raycast;
     if(t.fdi===selFdi){
       m.color.set(st==='healthy' ? '#D8D2F6' : ST_COL[st]);
       if(m.emissive) m.emissive.set(ST_COL[st]).multiplyScalar(.16);
