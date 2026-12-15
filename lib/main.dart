@@ -8270,6 +8270,14 @@ class _AddVisitState extends State<AddVisit> {
           foregroundColor: kInk,
           elevation: 0,
           scrolledUnderElevation: 0,
+          actions: [
+            IconButton(
+              tooltip: 'استهلك من المخزون',
+              icon: const Icon(Icons.inventory_2_outlined),
+              onPressed: () => consumeStockQuick(context, widget.clinicId,
+                  patientName: widget.patientName, appointmentId: widget.appointmentId),
+            ),
+          ],
         ),
         bottomNavigationBar: SafeArea(
           child: Padding(
@@ -11684,6 +11692,102 @@ class _InstallmentsOverviewPageState extends State<InstallmentsOverviewPage> {
 }
 
 // =================== v38: inventory + purchases (inside Accounts) ===================
+// استهلاك سريع من شاشة الكشف: صنف + كمية، وبيتسجل مربوطة بالمريض/الموعد لو موجودين.
+Future<void> consumeStockQuick(BuildContext context, String clinicId,
+    {String? patientName, String? appointmentId}) async {
+  List<dynamic> items = [];
+  try {
+    items = List<dynamic>.from(await sb.from('stock_items').select().eq('clinic_id', clinicId).order('name'));
+  } catch (_) {}
+  if (!context.mounted) return;
+  if (items.isEmpty) {
+    toast(context, L('مفيش أصناف في المخزون. ضيفها من الإعدادات ← المخزون.', 'No items in stock. Add them in Settings → Inventory.'));
+    return;
+  }
+  Map? item;
+  final qty = TextEditingController(text: '1');
+  String fmt(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setD) => AlertDialog(
+        title: mat.Text(L('استهلك من المخزون', 'Use from stock')),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if ((patientName ?? '').isNotEmpty)
+              mat.Text(L('هيتسجل على: $patientName', 'Recorded for: $patientName'), style: TextStyle(color: kMuted, fontSize: 12.5)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final it in items)
+                ChoiceChip(
+                  label: mat.Text(txt(it['name']) + ' (' + fmt(amt(it['qty'])) + ')', style: const TextStyle(fontSize: 12)),
+                  selected: item != null && item!['id'] == it['id'],
+                  onSelected: (v) => setD(() => item = v ? it as Map : null),
+                ),
+            ]),
+            const SizedBox(height: 10),
+            TextField(controller: qty, keyboardType: TextInputType.number, decoration: deco(L('الكمية المستخدمة', 'Quantity used'), Icons.numbers_rounded)),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
+          FilledButton(onPressed: item == null ? null : () => Navigator.pop(ctx, true), child: mat.Text(L('خصم', 'Deduct'))),
+        ],
+      ),
+    ),
+  );
+  if (ok != true || item == null) return;
+  final q = double.tryParse(qty.text.trim().replaceAll(',', '.')) ?? 0;
+  if (q <= 0) {
+    if (context.mounted) toast(context, L('اكتب كمية صح', 'Enter a valid quantity'));
+    return;
+  }
+  final have = amt(item!['qty']);
+  if (q > have) {
+    if (!context.mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('الكمية أكبر من المتاح', 'Not enough in stock')),
+        content: mat.Text(L('المتاح ${fmt(have)} بس، وانت بتسجل ${fmt(q)}. لو كملت، المتاح هيتصفّر.',
+            'Only ${fmt(have)} in stock, and you are recording ${fmt(q)}. If you continue, stock will be set to zero.')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('رجوع', 'Back'))),
+          FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: mat.Text(L('كمّل وصفّر المتاح', 'Continue and zero it'))),
+        ],
+      ),
+    );
+    if (go != true) return;
+  }
+  final left = have - q < 0 ? 0.0 : have - q;
+  final bits = <String>['استهلاك من شاشة الكشف'];
+  if ((patientName ?? '').isNotEmpty) bits.add(patientName!);
+  if ((appointmentId ?? '').isNotEmpty) bits.add('موعد ' + appointmentId!);
+  try {
+    await sb.from('stock_usage').insert({
+      'clinic_id': clinicId,
+      'item_id': item!['id'],
+      'qty': q,
+      'note': bits.join(' • '),
+      'used_on': isoDate(DateTime.now()),
+    });
+    await sb.from('stock_items').update({'qty': left}).eq('id', item!['id']);
+    if (context.mounted) {
+      final mn = amt(item!['min_qty']);
+      toast(
+          context,
+          mn > 0 && left <= mn
+              ? L('⚠ ${txt(item!['name'])} قرّب يخلص: فاضل ${fmt(left)}', '⚠ ${txt(item!['name'])} running low: ${fmt(left)} left')
+              : L('اتخصم من المخزون ✅', 'Deducted from stock ✅'));
+    }
+  } catch (e) {
+    if (context.mounted) toast(context, L('مقدرناش نسجل الاستهلاك', "Couldn't record the usage"));
+  }
+}
+
 class StockPage extends StatefulWidget {
   final String clinicId;
   final int tab;
@@ -11720,6 +11824,24 @@ class _StockPageState extends State<StockPage> {
     if (mounted) toast(context, L('حصل خطأ. اتأكد إنك شغّلت ملف SQL بتاع النسخة دي.', 'Error. Make sure you ran this version\'s SQL file.'));
   }
 
+  // أصناف شائعة: ضغطة واحدة تملّي الاسم والوحدة.
+  static const kCommonItems = <List<String>>[
+    ['بنج / تخدير موضعي', 'أمبول'],
+    ['قفازات', 'علبة'],
+    ['كمامات', 'علبة'],
+    ['شاش', 'علبة'],
+    ['قطن', 'علبة'],
+    ['مواد حشو', 'علبة'],
+    ['إبر', 'علبة'],
+    ['أقماع ورقية', 'علبة'],
+    ['محلول تعقيم', 'زجاجة'],
+    ['مرايا', 'علبة'],
+    ['سنون / سِنّ صناعي', 'قطعة'],
+    ['خيوط جراحة', 'علبة'],
+    ['مخدر سطحي', 'أنبوبة'],
+    ['أكياس تعقيم', 'علبة'],
+  ];
+
   Future<void> addItem() async {
     final name = TextEditingController();
     final unit = TextEditingController();
@@ -11727,35 +11849,92 @@ class _StockPageState extends State<StockPage> {
     final min = TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: mat.Text(L('صنف جديد', 'New item')),
-        content: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: name, decoration: deco(L('اسم الصنف (مثلا: بنج، قفازات)', 'Item name'), Icons.inventory_2_outlined)),
-            const SizedBox(height: 10),
-            TextField(controller: unit, decoration: deco(L('الوحدة (علبة، قطعة...)', 'Unit'), Icons.straighten_rounded)),
-            const SizedBox(height: 10),
-            TextField(controller: qty, keyboardType: TextInputType.number, decoration: deco(L('الكمية الحالية', 'Current quantity'), Icons.numbers_rounded)),
-            const SizedBox(height: 10),
-            TextField(controller: min, keyboardType: TextInputType.number, decoration: deco(L('نبهني لو قلّ عن (اختياري)', 'Warn me below (optional)'), Icons.notifications_active_outlined)),
-          ]),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: mat.Text(L('صنف جديد', 'New item')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              mat.Text(L('ضغطة واحدة تملّي الصنف:', 'One tap fills it in:'), style: TextStyle(color: kMuted, fontSize: 12.5)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final c in kCommonItems)
+                  ActionChip(
+                    label: mat.Text(c[0], style: const TextStyle(fontSize: 12)),
+                    onPressed: () => setD(() {
+                      name.text = c[0];
+                      unit.text = c[1];
+                    }),
+                  ),
+              ]),
+              const SizedBox(height: 12),
+              TextField(controller: name, decoration: deco(L('اسم الصنف (مثلا: بنج، قفازات)', 'Item name'), Icons.inventory_2_outlined)),
+              const SizedBox(height: 10),
+              TextField(controller: unit, decoration: deco(L('الوحدة (علبة، قطعة...)', 'Unit'), Icons.straighten_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: qty, keyboardType: TextInputType.number, decoration: deco(L('الكمية الحالية', 'Current quantity'), Icons.numbers_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: min, keyboardType: TextInputType.number, decoration: deco(L('نبهني لو قلّ عن (سيبه فاضي = تلقائي)', 'Warn me below (empty = auto)'), Icons.notifications_active_outlined)),
+              const SizedBox(height: 4),
+              mat.Text(L('لو سيبته فاضي: ٢٠٪ من الكمية (بحد أدنى ١).', 'If left empty: 20% of the quantity (minimum 1).'),
+                  style: TextStyle(color: kMuted, fontSize: 11.5)),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('حفظ', 'Save')))],
         ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('حفظ', 'Save')))],
       ),
     );
     if (ok != true || name.text.trim().isEmpty) return;
+    final q0 = double.tryParse(qty.text.trim().replaceAll(',', '.')) ?? 0;
+    var mn0 = double.tryParse(min.text.trim().replaceAll(',', '.'));
+    var auto = false;
+    if (mn0 == null || mn0 <= 0) {
+      final calc = (q0 * 0.2).roundToDouble();
+      mn0 = q0 <= 0 ? 0 : (calc < 1 ? 1 : calc);
+      auto = mn0 > 0;
+    }
     try {
-      await sb.from('stock_items').insert({'clinic_id': widget.clinicId, 'name': name.text.trim(), 'unit': unit.text.trim(), 'qty': double.tryParse(qty.text.trim().replaceAll(',', '.')) ?? 0, 'min_qty': double.tryParse(min.text.trim().replaceAll(',', '.')) ?? 0});
+      await sb.from('stock_items').insert({'clinic_id': widget.clinicId, 'name': name.text.trim(), 'unit': unit.text.trim(), 'qty': q0, 'min_qty': mn0});
+      if (mounted && auto) {
+        toast(context, L('الحد الأدنى اتحسب تلقائيًا: ${num2(mn0)} — تقدر تغيّره', 'Minimum set automatically: ${num2(mn0)} — you can change it'));
+      }
     } catch (e) {
       err(e);
     }
     reload();
   }
 
+  // + و − في القايمة: بيعدّلوا الكمية **وبيسجلوا حركة** (زيادة = مشتريات سريعة، نقص = استهلاك سريع).
   Future<void> adjust(Map it, double delta) async {
-    final q = amt(it['qty']) + delta;
+    final have = amt(it['qty']);
+    if (delta < 0 && have + delta < 0) {
+      if (mounted) toast(context, L('الكمية المتاحة ${num2(have)} بس', 'Only ${num2(have)} in stock'));
+      return;
+    }
+    final q = have + delta < 0 ? 0.0 : have + delta;
     try {
-      await sb.from('stock_items').update({'qty': q < 0 ? 0 : q}).eq('id', it['id']);
+      await sb.from('stock_items').update({'qty': q}).eq('id', it['id']);
+      if (delta > 0) {
+        await sb.from('purchases').insert({
+          'clinic_id': widget.clinicId,
+          'item_id': it['id'],
+          'title': txt(it['name']),
+          'qty': delta,
+          'amount': 0,
+          'bought_on': isoDate(DateTime.now()),
+        });
+      } else if (delta < 0) {
+        await sb.from('stock_usage').insert({
+          'clinic_id': widget.clinicId,
+          'item_id': it['id'],
+          'qty': -delta,
+          'note': 'خصم سريع من قايمة المخزون',
+          'used_on': isoDate(DateTime.now()),
+        });
+      }
+      final mn = amt(it['min_qty']);
+      if (mounted && delta < 0 && mn > 0 && q <= mn) {
+        toast(context, L('⚠ ${txt(it['name'])} قرّب يخلص: فاضل ${num2(q)}', '⚠ ${txt(it['name'])} running low: ${num2(q)} left'));
+      }
     } catch (e) {
       err(e);
     }
@@ -12004,7 +12183,7 @@ class _StockPageState extends State<StockPage> {
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               mat.Text(txt(it['name']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
-                              mat.Text(num2(it['qty']) + ' ' + txt(it['unit']) + (amt(it['min_qty']) > 0 ? L('  •  الحد الأدنى ${num2(it['min_qty'])}', '  •  min ${num2(it['min_qty'])}') : ''),
+                              mat.Text(num2(it['qty']) + ' ' + txt(it['unit']) + (amt(it['min_qty']) > 0 ? L('  •  الحد الأدنى ${num2(it['min_qty'])}', '  •  min ${num2(it['min_qty'])}') + (amt(it['min_qty']) == ((amt(it['qty']) * 0.2).roundToDouble() < 1 ? 1 : (amt(it['qty']) * 0.2).roundToDouble()) ? L(' (تلقائي)', ' (auto)') : '') : ''),
                                   style: TextStyle(color: amt(it['min_qty']) > 0 && amt(it['qty']) <= amt(it['min_qty']) ? const Color(0xFFDC2626) : kMuted, fontWeight: FontWeight.w600, fontSize: 13)),
                             ]),
                           ),
