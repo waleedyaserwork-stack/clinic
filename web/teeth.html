@@ -8,7 +8,10 @@
 :root{--pri:#6C5CE7;--priD:#4B3FC4;--ink:#0F172A;--muted:#64748B;--line:#E4E7EE;--bg:#F5F6FA}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;background:var(--bg);color:var(--ink);
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
   font-family:"Noto Sans Arabic","Segoe UI",system-ui,-apple-system,Tahoma,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+/* الحقول بس هي اللي بتحدد نص */
+input,textarea,select{-webkit-user-select:text;user-select:text}
 #app{display:flex;flex-direction:column;min-height:100%}
 header{display:none}
 .av{width:34px;height:34px;border-radius:11px;background:#EFEDFB;color:var(--priD);display:flex;align-items:center;
@@ -89,7 +92,7 @@ main{flex:1;display:flex;min-height:0;position:relative}
       <div><h2>خريطة الأسنان</h2><div class="sub">اضغط على السن في المجسّم</div></div>
       <div class="card tint" id="selCard"><div class="empty">مفيش سن مختار<br>اضغط على أي سن في المجسّم</div></div>
       <div class="card"><div class="lg" id="lg"></div></div>
-      <div class="note">بيانات تجريبية · الحفظ تلقائي</div>
+      <div class="note">الحفظ تلقائي</div>
     </aside>
   </main>
 </div>
