@@ -4002,6 +4002,7 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
       'clinicId': widget.clinicId,
       'supabaseUrl': supabaseUrl,
       'anonKey': supabaseAnonKey,
+      'jaw': jaw,   // بند ٤: الفك اللي بيتعرض — الشارت بيقراه من نفس السياق
     });
   }
 
@@ -4085,16 +4086,17 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
   }
 
   // أي حوار أو شيت بيفتح فوق الصفحة: الشارت بيبطل يستقبل ضغطات.
+  // أي حوار/شيت بيفتح فوق الصفحة: الشارت بيتشال من الشجرة خالص، لأن الـiframe
+  // بيقعد فوق كانفس فلاتر وياخد الضغطات اللي المفروض تروح للحوار.
   @override
-  void didPushNext() => chartPointer(false);
+  void didPushNext() => setState(() => hideChart = true);
 
   @override
-  void didPopNext() => chartPointer(true);
+  void didPopNext() => setState(() => hideChart = false);
 
   @override
   void dispose() {
     gRouteObs.unsubscribe(this);
-    chartPointer(true);
     _chartMsg?.cancel();
     _domKeys?.cancel();
     _keyFocus.dispose();
@@ -4549,6 +4551,25 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
         child: chartSurface(),
       );
 
+  // الشارت بيتشال وهو فاتح أي حوار (شوف didPushNext).
+  bool hideChart = false;
+
+  // بند ٤: الفك اللي بيتعرض في المجسم — الاتنين / العلوي / السفلي.
+  String jaw = 'both';
+  void setJaw(String v) {
+    setState(() => jaw = v);
+    _publishCtx();
+  }
+
+  Widget jawRow() => Wrap(spacing: 8, runSpacing: 6, children: [
+        for (final j in [['both', 'الفكين', 'Both'], ['upper', 'الفك العلوي', 'Upper'], ['lower', 'الفك السفلي', 'Lower']])
+          ChoiceChip(
+            label: mat.Text(L(j[1], j[2])),
+            selected: jaw == j[0],
+            onSelected: (_) => setJaw(j[0]),
+          ),
+      ]);
+
   // الشارت اللي بيتعرض: المجسم للكبار، وخريطة الأطفال لما السن يقول كده.
   Widget chartArea(Set<String> planned, double avail, {bool fill = false}) {
     if (mode != 'adult') {
@@ -4571,7 +4592,22 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
         if (mode != 'adult') chartSet(planned, avail, true),
       ]);
     }
-    return fill ? chart3dFill() : chart3d(avail);
+    final Widget chart = hideChart
+        ? SizedBox(
+            height: chartH > 0 ? chartH : (gPhoneScreen ? 520.0 : 620.0),
+            child: Panel(
+              child: Center(child: mat.Text(L('الشارت مخفي لحد ما تقفل النافذة', 'Chart hidden while the dialog is open'), style: TextStyle(color: kMuted))),
+            ),
+          )
+        : (fill ? chart3dFill() : chart3d(avail));
+    return Column(
+      mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
+      children: [
+        jawRow(),
+        const SizedBox(height: 8),
+        if (fill) Expanded(child: chart) else chart,
+      ],
+    );
   }
 
   Widget chart3d(double avail) => SizedBox(
@@ -6654,6 +6690,7 @@ class _MonthVisitsPageState extends State<MonthVisitsPage> {
     final monthStart = DateTime(n.year, n.month, 1);
     final r = await sb
         .from('visits')
+        // الملاحظة الخاصة للدكتور بس: السكرتيرة مش بتقراها أصلاً من الداتابيز.
         .select(gStaffMode
             ? '*, prescription_items(*), patients(id, full_name, phone)'
             : '*, prescription_items(*), visit_private_notes(note), patients(id, full_name, phone)')
@@ -11459,7 +11496,7 @@ class _VisitDetailPageState extends State<VisitDetailPage> {
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
           if (txt(widget.patient['id']).isNotEmpty && (txt(widget.patient['clinic_id']).isNotEmpty || txt(v['clinic_id']).isNotEmpty)) ...[
             PatientQuickRow(key: ValueKey('dqr' + txt(widget.patient['id'])), clinicId: txt(widget.patient['clinic_id']).isNotEmpty ? txt(widget.patient['clinic_id']) : txt(v['clinic_id']), patientId: txt(widget.patient['id']), patient: widget.patient),
-            IntakeCard(key: ValueKey('dic' + txt(widget.patient['id'])), clinicId: txt(widget.patient['clinic_id']).isNotEmpty ? txt(widget.patient['clinic_id']) : txt(v['clinic_id']), patientId: txt(widget.patient['id'])),
+            if (!gStaffMode) IntakeCard(key: ValueKey('dic' + txt(widget.patient['id'])), clinicId: txt(widget.patient['clinic_id']).isNotEmpty ? txt(widget.patient['clinic_id']) : txt(v['clinic_id']), patientId: txt(widget.patient['id'])),
             const SizedBox(height: 10),
           ],
           VisitCard(
@@ -13614,7 +13651,7 @@ class _PatientHistoryPageState extends State<PatientHistoryPage> {
     try {
       vis = List<dynamic>.from(await sb
           .from('visits')
-          .select('*, prescription_items(*), visit_private_notes(note)')
+          .select(gStaffMode ? '*, prescription_items(*)' : '*, prescription_items(*), visit_private_notes(note)')
           .eq('patient_id', widget.patientId)
           .order('visit_date', ascending: false));
     } catch (_) {
