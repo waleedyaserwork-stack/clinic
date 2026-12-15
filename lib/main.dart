@@ -2049,13 +2049,11 @@ Future<String> chartDiagnosis(String patientId) async {
   final byStatus = <String, Set<String>>{};
   void add(String st, String tooth) {
     if (st.isEmpty || st == 'healthy' || tooth.isEmpty) return;
-    if (!kToothStatus.containsKey(st)) return;
     byStatus.putIfAbsent(st, () => <String>{}).add(tooth);
   }
 
   for (final r in rows) {
     final tooth = txt(r['tooth']);
-    add(txt(r['status']), tooth);
     final sf = r['surfaces'];
     Map? sm;
     if (sf is Map) {
@@ -2066,8 +2064,15 @@ Future<String> chartDiagnosis(String patientId) async {
         if (d is Map) sm = d;
       } catch (_) {}
     }
+    // المرض المخصص: حالته other والنص في surfaces._cond، فبنعرض النص نفسه
+    var st0 = txt(r['status']);
+    if (st0 == 'other') {
+      final c = sm != null ? txt(sm['_cond']) : '';
+      if (c.isNotEmpty) st0 = c;
+    }
+    add(st0, tooth);
     sm?.forEach((k, v) {
-      if (v is String) add(v, tooth);
+      if (v is String && kToothStatus.containsKey(v)) add(v, tooth);
     });
   }
   if (byStatus.isEmpty) return '';
@@ -3506,6 +3511,9 @@ const kToothStatus = <String, List<dynamic>>{
   'implant': ['زرعة', 'Implant', Color(0xFF0F766E)],
   'extraction': ['يحتاج خلع', 'Needs extraction', Color(0xFFEF4444)],
   'missing': ['مفقود', 'Missing', Color(0xFF94A3B8)],
+  // حالة السن لما الدكتور يكتب مرض مش في اللستة. النص نفسه بيتخزن في
+  // surfaces._cond، والقيمة دي هي اللي بتوصل للشارت زي أي مرض تاني.
+  'other': ['مرض تاني', 'Other', Color(0xFF8A94A6)],
 };
 
 const _upperTeeth = ['18', '17', '16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26', '27', '28'];
@@ -4247,7 +4255,19 @@ class _TeethPageState extends State<TeethPage> {
       }
       await sb.from('plan_sessions').update({'done': true, 'done_at': DateTime.now().toUtc().toIso8601String()}).eq('id', s['id']);
       final all = List<dynamic>.from(await sb.from('plan_sessions').select('done').eq('plan_id', plan['id']));
-      if (all.isNotEmpty && all.every((x) => x['done'] == true)) await sb.from('treatment_plans').update({'status': 'done'}).eq('id', plan['id']);
+      if (all.isNotEmpty && all.every((x) => x['done'] == true)) {
+        await sb.from('treatment_plans').update({'status': 'done'}).eq('id', plan['id']);
+        // الخطة خلصت: السن نفسه بيتحول لـ"تم علاجه" من غير أي خطوة زيادة من الدكتور.
+        // نفس العلامة اللي زرار «تم علاج السن ✓» بيكتبها، فمفيش حالة تانية للشارت يتعلمها.
+        final pt = txt(plan['tooth']);
+        if (pt.isNotEmpty) {
+          final s2 = surfOf(pt);
+          if (s2['_done'] != 'auto') {
+            s2['_done'] = 'auto';   // أوتوماتيك: بيتشال لو الخطة اتفتحت تاني أو اتلغت
+            await saveTooth(pt, surfaces: s2);
+          }
+        }
+      }
     } catch (e) {
       if (mounted) toast(context, L('حصل خطأ، جرّب تاني.', 'Something went wrong, try again.'));
     }
@@ -4259,6 +4279,7 @@ class _TeethPageState extends State<TeethPage> {
   String brush = 'cavity';
   Map<String, Map> tl = {};
   final noteCtl = TextEditingController();
+  final customCtl = TextEditingController();
 
   Map recOf(String t) => tl[t] ?? {};
   String statusOf(String t) => txt(recOf(t)['status']).isEmpty ? 'healthy' : txt(recOf(t)['status']);
@@ -4296,7 +4317,48 @@ class _TeethPageState extends State<TeethPage> {
     }
   }
 
-  bool doneOf(String t) => surfOf(t)['_done'] == '1';
+  // _done: '1' = الدكتور علّمه بإيده · 'auto' = خطة العلاج خلصت لوحدها.
+  // الاتنين معناهم "تم العلاج" (✓)، بس الاتوماتيك بس هو اللي بيتشال لوحده.
+  bool doneOf(String t) { final v = txt(surfOf(t)['_done']); return v == '1' || v == 'auto'; }
+
+  // بتشيل علامة ✓ الأوتوماتيك بس. علامة الدكتور بإيده مبتتشالش من النظام.
+  Future<void> clearAutoDone(String t) async {
+    if (t.isEmpty) return;
+    final s2 = surfOf(t);
+    if (txt(s2['_done']) != 'auto') return;
+    s2.remove('_done');
+    await saveTooth(t, surfaces: s2);
+  }
+
+  // مشكلة جديدة على السن معناها إنه مش متعالج خلاص: بنشيل علامة ✓ بالاتنين.
+  Future<void> clearDone(String t) async {
+    final s2 = surfOf(t);
+    if (s2['_done'] == null) return;
+    s2.remove('_done');
+    await saveTooth(t, surfaces: s2);
+  }
+
+  // المرض المخصص بيتخزن جوه نفس عمود surfaces بمفتاح _cond، فبيرجع مع السن
+  // في أي تحميل للصفحة من غير أي تغيير في الداتابيز.
+  Future<void> saveCustom(String t) async {
+    final v = customCtl.text.trim();
+    if (v.isEmpty) return;
+    final s2 = surfOf(t);
+    s2['_cond'] = v;
+    s2.remove('_done');   // مشكلة مكتوبة = مش متعالج خلاص
+    // status = other، يعني السن بيبقى "فيه مشكلة" على الشارت زي أي مرض من اللستة.
+    await saveTooth(t, status: 'other', surfaces: s2);
+    if (mounted) setState(() {});
+  }
+
+  // اختيار مرض من اللستة للسن كله: بيشيل المرض المخصص (بقى للسن حالة معروفة).
+  Future<void> saveWhole(String t, String st) async {
+    final s2 = surfOf(t);
+    s2.remove('_cond');
+    // مشكلة صريحة على السن كله = مش متعالج خلاص.
+    if (st == 'cavity' || st == 'extraction') s2.remove('_done');
+    await saveTooth(t, status: st, surfaces: s2);
+  }
 
   Color crownColor(String? st) => (st == null || st == 'healthy') ? Colors.white : (kToothStatus[st]![2] as Color);
 
@@ -4494,6 +4556,7 @@ class _TeethPageState extends State<TeethPage> {
             Column(children: [
               GestureDetector(
                 onTapDown: (d) {
+                  if (brush == '_custom') return; // المرض المخصص بيتسجل على السن كله، مش على وش
                   final z = zoneAt(d.localPosition, sz, left, right);
                   final s2 = surfOf(t);
                   if (s2[z] == brush) {
@@ -4518,22 +4581,63 @@ class _TeethPageState extends State<TeethPage> {
           ]),
         ),
         const SizedBox(height: 12),
-        mat.Text(L('اختار الحالة، وبعدين اضغط على الوش (أو "السن كله"):', 'Pick a condition, then tap a surface (or "whole tooth"):'), style: TextStyle(color: kMuted, fontSize: 12.5)),
+        mat.Text(brush == '_custom' ? L('اكتب اسم المرض، وبعدين اضغط "حفظ" — بيتسجل على السن كله.', 'Type the condition, then tap "Save" — it is saved on the whole tooth.') : L('اختار الحالة، وبعدين اضغط على الوش (أو "السن كله"):', 'Pick a condition, then tap a surface (or "whole tooth"):'), style: TextStyle(color: kMuted, fontSize: 12.5)),
         const SizedBox(height: 6),
+        if (txt(surfOf(t)['_cond']).isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              const Icon(Icons.edit_note_rounded, size: 18, color: Color(0xFF6C5CE7)),
+              const SizedBox(width: 6),
+              Expanded(child: mat.Text(L('مرض مخصص: ', 'Custom condition: ') + txt(surfOf(t)['_cond']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 13))),
+              IconButton(
+                tooltip: L('شيل المرض المخصص', 'Remove custom condition'),
+                onPressed: () {
+                  final s2 = surfOf(t);
+                  s2.remove('_cond');
+                  saveTooth(t, status: statusOf(t) == 'other' ? 'healthy' : statusOf(t), surfaces: s2);
+                },
+                icon: const Icon(Icons.close_rounded, size: 16),
+              ),
+            ]),
+          ),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final e in kToothStatus.entries)
+            if (e.key != 'other')
             ChoiceChip(
-              avatar: CircleAvatar(backgroundColor: e.value[2] as Color, radius: 7),
               label: mat.Text(L(e.value[0] as String, e.value[1] as String)),
               selected: brush == e.key,
               onSelected: (_) => setState(() => brush = e.key),
             ),
+          ChoiceChip(
+            avatar: const Icon(Icons.edit_note_rounded, size: 18),
+            label: mat.Text(L('مرض تاني (اكتبه)', 'Other (type it)')),
+            selected: brush == '_custom',
+            onSelected: (_) {
+              customCtl.text = txt(surfOf(t)['_cond']);
+              setState(() => brush = '_custom');
+            },
+          ),
         ]),
+        if (brush == '_custom') ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: customCtl,
+                decoration: deco(L('اكتب اسم المرض أو الحالة', 'Type the condition'), Icons.edit_note_rounded),
+                onSubmitted: (_) => saveCustom(t),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(onPressed: () => saveCustom(t), child: mat.Text(L('حفظ', 'Save'))),
+          ]),
+        ],
         const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          FilledButton.tonalIcon(onPressed: () => saveTooth(t, status: brush), icon: const Icon(Icons.format_color_fill_rounded, size: 18), label: mat.Text(L('السن كله: ', 'Whole tooth: ') + L(kToothStatus[brush]![0] as String, kToothStatus[brush]![1] as String))),
+          if (brush != '_custom')
+            FilledButton.tonalIcon(onPressed: () => saveWhole(t, brush), icon: const Icon(Icons.format_color_fill_rounded, size: 18), label: mat.Text(L('السن كله: ', 'Whole tooth: ') + L(kToothStatus[brush]![0] as String, kToothStatus[brush]![1] as String))),
           FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: doneOf(t) ? const Color(0xFF16A34A) : Colors.grey.shade500),
             onPressed: () {
               final s3 = surfOf(t);
               if (doneOf(t)) { s3.remove('_done'); } else { s3['_done'] = '1'; }
@@ -4605,22 +4709,11 @@ class _TeethPageState extends State<TeethPage> {
             for (final p in plans) {
               if (p['status'] == 'active' && txt(p['tooth']).isNotEmpty) planned.add(txt(p['tooth']));
             }
-            final legend = Wrap(spacing: 10, runSpacing: 4, children: [
-              for (final e in kToothStatus.entries)
-                Row(mainAxisSize: MainAxisSize.min, children: [
-                  CircleAvatar(backgroundColor: e.value[2] as Color, radius: 6),
-                  const SizedBox(width: 4),
-                  mat.Text(L(e.value[0] as String, e.value[1] as String), style: TextStyle(fontSize: 12, color: kMuted)),
-                ]),
-            ]);
             Widget head() => Panel(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     mat.Text(L('خريطة الأسنان (اضغط على أي سن لتفاصيله)', 'Tooth chart (tap a tooth for details)'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
                     const SizedBox(height: 6),
-                    mat.Text(L('أربع أرباع (الترقيم العالمي FDI، الكبار 11-48 والأطفال 51-85). كل سن بيظهر من 3 زوايا: الخد (من الجنب)، السطح اللي بنمضغ بيه (من فوق)، اللسان (من الجنب التاني). النقطة الحمرا = خطة علاج شغالة. النقطة الزرقا = علامات على أوجه السن أو ملاحظة.', 'Four quadrants (FDI numbering). Each tooth shows 3 views: cheek side, chewing surface (top) and tongue side. Coral dot = active plan. Blue dot = surface marks or a note.'), style: TextStyle(color: kMuted, fontSize: 12, height: 1.5)),
-                    const SizedBox(height: 8),
-                    legend,
-                    const SizedBox(height: 8),
+                    mat.Text(L('أربع أرباع (الترقيم العالمي FDI، الكبار 11-48 والأطفال 51-85). كل سن عليه علامة واحدة: ✓ اتعراله علاج، ✗ فيه مشكلة، وخط متقطع = سن مفقود. ولو المرض مش موجود في اللستة، اكتبه بنفسك من بانل السن.', 'Four quadrants (FDI numbering). Each tooth carries one mark: ✓ treated, ✗ has a problem, dashed line = missing. If a condition is not in the list, type it yourself in the tooth panel.'), style: TextStyle(color: kMuted, fontSize: 12, height: 1.5)),
                     Row(children: [
                       Icon(Icons.cake_rounded, size: 18, color: kMuted),
                       const SizedBox(width: 6),
@@ -4679,14 +4772,23 @@ class _TeethPageState extends State<TeethPage> {
             mat.Text(p['status'] == 'done' ? L('خلصت', 'Done') : p['status'] == 'cancelled' ? L('ملغية', 'Cancelled') : L('شغالة', 'Active'), style: TextStyle(color: col, fontWeight: FontWeight.w800, fontSize: 12.5)),
             PopupMenuButton<String>(
               onSelected: (v) async {
-                if (v == 'cancel') await sb.from('treatment_plans').update({'status': 'cancelled'}).eq('id', p['id']);
-                if (v == 'reopen') await sb.from('treatment_plans').update({'status': 'active'}).eq('id', p['id']);
+                if (v == 'cancel') {
+                  await sb.from('treatment_plans').update({'status': 'cancelled'}).eq('id', p['id']);
+                  await clearAutoDone(txt(p['tooth']));
+                }
+                if (v == 'reopen') {
+                  await sb.from('treatment_plans').update({'status': 'active'}).eq('id', p['id']);
+                  await clearAutoDone(txt(p['tooth']));
+                }
                 if (v == 'add') {
                   await sb.from('plan_sessions').insert({'plan_id': p['id'], 'clinic_id': widget.clinicId, 'patient_id': pid, 'session_no': ss.length + 1, 'title': L('جلسة ${ss.length + 1}', 'Session ${ss.length + 1}'), 'amount': 0});
                 }
                 if (v == 'del') {
                   final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(title: mat.Text(L('حذف الخطة؟', 'Delete plan?')), content: mat.Text(L('الجلسات اللي اتحسبت قبل كده فلوسها فضلت في الحسابات.', 'Charges already recorded stay in Accounts.')), actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لا', 'No'))), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('حذف', 'Delete')))]));
-                  if (ok == true) await sb.from('treatment_plans').delete().eq('id', p['id']);
+                  if (ok == true) {
+                    await sb.from('treatment_plans').delete().eq('id', p['id']);
+                    await clearAutoDone(txt(p['tooth']));
+                  }
                 }
                 reload();
               },
