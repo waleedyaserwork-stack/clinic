@@ -956,8 +956,10 @@ function loadHist(f){
      if(selFdi!==f) return;
      if(!rows.length){ box.innerHTML='<div class="hh">تاريخ السن</div><div class="hr">أول مرة يتسجل فيها السن ده</div>'; return; }
      box.innerHTML='<div class="hh">تاريخ السن ('+rows.length+')</div>'+rows.map(function(x){
-       var d=new Date(x.created_at), dt=d.getDate()+'/'+(d.getMonth()+1)+'/'+d.getFullYear();
-       var bits=[ST_AR[x.status]||x.status];
+       // التاريخ ممكن ييجي ناقص أو مش صالح، فبنكتب تاريخ بدل NaN/NaN/NaN
+       var d=x.created_at? new Date(x.created_at):null;
+       var dt=(d && !isNaN(d.getTime()))? (d.getDate()+'/'+(d.getMonth()+1)+'/'+d.getFullYear()) : 'بدون تاريخ';
+       var bits=[]; if(x.status) bits.push(ST_AR[x.status]||x.status);
        if(x.complaint) bits.push('شكوى: '+x.complaint);
        if(x.note) bits.push(x.note);
        if(x.plan) bits.push('خطة: '+x.plan);
