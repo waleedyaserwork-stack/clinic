@@ -1,9 +1,11 @@
 // تنفيذ الأندرويد: shared_preferences بدل localStorage، وبديل مؤقت للشارت.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 final Map<String, String> _cache = {};
@@ -45,28 +47,77 @@ void storeDel(String k) {
 }
 
 // ------------------------------ الشارت ثلاثي الأبعاد ------------------------------
-// لسه: الشارت على أندرويد هيتعمل بـWebView في الخطوة الجاية.
+// صفحة الشارت بتتحمّل في WebView من نفس العنوان اللايف، والجسر بينها وبين
+// التطبيق قناة JavaScriptChannel اسمها clinicHost.
+const String _chartUrl = 'https://waleedyaserwork-stack.github.io/clinic/teeth.html?v=6';
+
+final StreamController<Map<String, dynamic>> _msgCtrl = StreamController<Map<String, dynamic>>.broadcast();
+Map<String, String> _ctx = {};
+WebViewController? _ctl;
+bool _ctxPushed = false;
+
 void setupChartViewFactory() {}
 
-Widget chartSurface() => Container(
-      color: const Color(0xFFF1EFFA),
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(20),
-      child: const Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.view_in_ar_rounded, size: 44, color: Color(0xFF6C5CE7)),
-          SizedBox(height: 10),
-          Text('الشارت ثلاثي الأبعاد هيتفعّل في تحديث جاي',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: Color(0xFF6B6785))),
-        ],
-      ),
-    );
+Widget chartSurface() => const _ChartWebView();
 
-void setClinicCtx(Map<String, String> ctx) {}
+Stream<Map<String, dynamic>> chartMessages() => _msgCtrl.stream;
 
-Stream<Map<String, dynamic>> chartMessages() => const Stream.empty();
+void setClinicCtx(Map<String, String> ctx) {
+  _ctx = ctx;
+  final c = _ctl;
+  if (c != null) _pushCtx(c, reloadIfNeeded: true);
+}
+
+Future<void> _pushCtx(WebViewController c, {bool reloadIfNeeded = false}) async {
+  if (_ctx.isEmpty) return;
+  try {
+    await c.runJavaScript('window.clinicCtx=' + jsonEncode(_ctx) + ';');
+    // الشارت بيقرا السياق أول ما الصفحة تفتح، فبنعيد التحميل مرة واحدة بس.
+    if (reloadIfNeeded && !_ctxPushed) {
+      _ctxPushed = true;
+      await c.reload();
+    }
+  } catch (_) {}
+}
+
+class _ChartWebView extends StatefulWidget {
+  const _ChartWebView();
+  @override
+  State<_ChartWebView> createState() => _ChartWebViewState();
+}
+
+class _ChartWebViewState extends State<_ChartWebView> {
+  @override
+  void initState() {
+    super.initState();
+    late final WebViewController c;
+    c = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0xFFFFFFFF))
+      ..addJavaScriptChannel('clinicHost', onMessageReceived: (m) {
+        try {
+          final d = jsonDecode(m.message);
+          if (d is Map) _msgCtrl.add(Map<String, dynamic>.from(d));
+        } catch (_) {}
+      })
+      ..setNavigationDelegate(NavigationDelegate(
+        onPageFinished: (_) async {
+          if (!_ctxPushed) {
+            await _pushCtx(c, reloadIfNeeded: true);
+          }
+        },
+      ))
+      ..loadRequest(Uri.parse(_chartUrl));
+    _ctl = c;
+  }
+
+  @override
+  Widget build(BuildContext context) => WebViewWidget(controller: _ctl!);
+}
+
+
+
+
 
 Stream<String> chartKeys() => const Stream.empty();
 

@@ -106,9 +106,9 @@ main{flex:1;display:flex;min-height:0;position:relative}
 <script>
 (function(){
 "use strict";
-var CTX=(function(){ try{ var c=window.parent&&window.parent.clinicCtx; return (c&&c.token&&c.patientId)?c:null; }catch(e){ return null; } })();
+var CTX=(function(){ try{ var w=(window.parent&&window.parent!==window)?window.parent:window; var c=(w&&w.clinicCtx)||window.clinicCtx; return (c&&c.token&&c.patientId)?c:null; }catch(e){ return null; } })();
 var SB = CTX ? {url:CTX.supabaseUrl,key:CTX.anonKey,token:CTX.token,pid:CTX.patientId,cid:CTX.clinicId} : null;
-function post(o){ try{ parent.postMessage(JSON.stringify(o),'*'); }catch(e){} }
+function post(o){ var s; try{ s=JSON.stringify(o); }catch(e){ return; } try{ if(window.clinicHost&&window.clinicHost.postMessage){ window.clinicHost.postMessage(s); } }catch(e){} try{ if(window.parent&&window.parent!==window){ parent.postMessage(s,'*'); } }catch(e){} }
 var lastH=-1, rzT=null;
 function reportH(){
   var h=Math.round(document.documentElement.scrollHeight);
