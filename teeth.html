@@ -190,6 +190,8 @@ var rim=new THREE.DirectionalLight(0xffffff,1.1); rim.position.set(0.4,1.2,-3.4)
 var camera=new THREE.PerspectiveCamera(30,1,.01,80);
 var target=new THREE.Vector3(0,-0.01,0), radius=5.45, az=0.22, el=0.34;
 var teeth=[], gumMesh=null, selFdi=null, modelR=0;
+var RIM=0.020;   // عرض خط الضل الغامق على حدود كل سن (بوحدات الموديل)
+var RIMLO=0.52;  // أغمق درجة عند الحد نفسه
 function fitRadius(){ if(!modelR) return; var f=camera.fov*Math.PI/180; var v=modelR/Math.tan(f/2); var h=v/Math.max(.55, camera.aspect); radius=Math.max(v,h)*1.02; updateCam(); }
 
 function updateCam(){
@@ -668,6 +670,46 @@ function splitToTeeth(src, root){
       cents.push((bp[q]+bp[q+3]+bp[q+6])/3, (bp[q+1]+bp[q+4]+bp[q+7])/3, (bp[q+2]+bp[q+5]+bp[q+8])/3);
     }
     mesh.userData.cents=cents;
+    // خط ضل خفيف على حدود كل سن: بيدّي إحساس إن كل سن منفصل عن اللي جنبه
+    // من غير أي تغيير في مكان أو حجم الضرس (الموديل نفسه مش بيتلمس).
+    if(RIM>0){
+      var pa2=geo.attributes.position, emap={}, ecount={};
+      var kv=function(i){ return [pa2.getX(i).toFixed(4),pa2.getY(i).toFixed(4),pa2.getZ(i).toFixed(4)].join(','); };
+      for(var i7=0;i7+2<pa2.count;i7+=3){
+        var k1=kv(i7), k2=kv(i7+1), k3=kv(i7+2);
+        var es=[[k1,k2,i7,i7+1],[k2,k3,i7+1,i7+2],[k3,k1,i7+2,i7]];
+        for(var e2=0;e2<3;e2++){
+          var ee=es[e2], ek=(ee[0]<ee[1]? ee[0]+'|'+ee[1] : ee[1]+'|'+ee[0]);
+          ecount[ek]=(ecount[ek]||0)+1;
+          if(!emap[ek]) emap[ek]=[];
+          emap[ek].push([ee[2],ee[3]]);
+        }
+      }
+      var bset={};
+      for(var ek2 in ecount){
+        if(ecount[ek2]!==1) continue;
+        var pr=emap[ek2][0];
+        bset[pr[0]]=1; bset[pr[1]]=1;
+      }
+      var bIdx=Object.keys(bset).map(Number);
+      var cols=new Float32Array(pa2.count*3);
+      for(var v1=0;v1<pa2.count;v1++){
+        var x1=pa2.getX(v1), y1=pa2.getY(v1), z1=pa2.getZ(v1);
+        var best2=RIM;
+        for(var bi=0;bi<bIdx.length;bi++){
+          var j1=bIdx[bi];
+          var dx1=x1-pa2.getX(j1), dy1=y1-pa2.getY(j1), dz1=z1-pa2.getZ(j1);
+          var d1=Math.sqrt(dx1*dx1+dy1*dy1+dz1*dz1);
+          if(d1<best2) best2=d1;
+        }
+        var t1=Math.min(1,Math.max(0,best2/RIM));
+        var shade=RIMLO+(1-RIMLO)*t1;
+        cols[v1*3]=shade; cols[v1*3+1]=shade; cols[v1*3+2]=shade;
+      }
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(cols,3));
+      m.vertexColors=true;
+      m.needsUpdate=true;
+    }
     root2.add(mesh);
     teeth.push({fdi:+fdi, mesh:mesh, tris:groups[fdi].pos.length/9});
   });
