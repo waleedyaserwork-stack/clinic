@@ -698,6 +698,8 @@ String money(dynamic v) {
 String gClinicName = '', gClinicAddress = '', gClinicPhone = '', gLastFee = '';
 // أسنان الزيارة الحالية كما جاية من الشارت (تُحفظ مع الكشف)
 List<Map<String, dynamic>> gChartTeeth = [];
+// آخر سن اتداس عليه في المجسّم — جدول التشخيص بيسمع عليه
+final ValueNotifier<String?> gChartSel = ValueNotifier<String?>(null);
 
 void printPrescription(Map v, String patientName) {
   final items = (v['prescription_items'] is List) ? v['prescription_items'] as List : [];
@@ -7492,6 +7494,11 @@ class _ChartBlockState extends State<ChartBlock> {
           ];
           return;
         }
+        if (m['type'] == 'teeth-sel') {
+          final t = (m['tooth'] ?? '').toString();
+          if (t.isNotEmpty) gChartSel.value = t;
+          return;
+        }
         if (m['type'] == 'teeth-height') {
           final v = (m['h'] as num).toDouble();
           if (v > 200 && v < 1400 && (h - v).abs() > 8 && mounted) setState(() => h = v);
@@ -7511,6 +7518,309 @@ class _ChartBlockState extends State<ChartBlock> {
         borderRadius: BorderRadius.circular(16),
         child: SizedBox(height: h, child: const HtmlElementView(viewType: 'teeth-chart-3d')),
       );
+}
+
+// =================== جدول تشخيص اليوم (سن + تشخيص، كل سن في سطر) ===================
+const List<String> kAllFdi = [
+  '18', '17', '16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26', '27', '28',
+  '48', '47', '46', '45', '44', '43', '42', '41', '31', '32', '33', '34', '35', '36', '37', '38'
+];
+
+class ToothDiagTable extends StatefulWidget {
+  final Map<String, String> notes;
+  final ValueChanged<Map<String, String>> onChanged;
+  final ValueNotifier<String?>? selTooth;
+  const ToothDiagTable({super.key, required this.notes, required this.onChanged, this.selTooth});
+  @override
+  State<ToothDiagTable> createState() => _ToothDiagTableState();
+}
+
+class _ToothDiagTableState extends State<ToothDiagTable> {
+  late Map<String, String> notes;
+  final toothCtl = TextEditingController();
+  final diagCtl = TextEditingController();
+  final diagFocus = FocusNode();
+  final toothFocus = FocusNode();
+  final Map<String, TextEditingController> _rowCtl = {};
+  String? picked;
+
+  @override
+  void initState() {
+    super.initState();
+    notes = Map<String, String>.from(widget.notes);
+    widget.selTooth?.addListener(_onChartPick);
+  }
+
+  @override
+  void dispose() {
+    widget.selTooth?.removeListener(_onChartPick);
+    toothCtl.dispose();
+    diagCtl.dispose();
+    diagFocus.dispose();
+    toothFocus.dispose();
+    for (final c in _rowCtl.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onChartPick() {
+    final t = widget.selTooth?.value;
+    if (t == null || t.isEmpty || !mounted) return;
+    setState(() => picked = t);
+    toothCtl.text = t;
+    diagCtl.text = notes[t] ?? '';
+    diagFocus.requestFocus();
+  }
+
+  TextEditingController ctlFor(String tooth) {
+    final c = _rowCtl.putIfAbsent(tooth, () => TextEditingController(text: notes[tooth] ?? ''));
+    if (c.text != (notes[tooth] ?? '')) c.text = notes[tooth] ?? '';
+    return c;
+  }
+
+  void _push() => widget.onChanged(Map<String, String>.from(notes));
+
+  void _commit() {
+    var t = (picked ?? toothCtl.text).trim();
+    t = t.replaceAll(RegExp(r'[^0-9]'), '');
+    if (t.isEmpty) {
+      toothFocus.requestFocus();
+      return;
+    }
+    if (!kAllFdi.contains(t)) {
+      toast(context, L('رقم السن $t مش من أرقام FDI (11-48).', 'Tooth $t is not an FDI number (11-48).'));
+      return;
+    }
+    final text = diagCtl.text.trim();
+    if (text.isEmpty) {
+      diagFocus.requestFocus();
+      return;
+    }
+    setState(() {
+      notes[t] = text;
+      _rowCtl[t]?.text = text;
+      toothCtl.clear();
+      diagCtl.clear();
+      picked = null;
+    });
+    _push();
+    toothFocus.requestFocus();
+  }
+
+  void _remove(String t) {
+    setState(() {
+      notes.remove(t);
+      _rowCtl[t]?.clear();
+    });
+    _push();
+  }
+
+  Future<void> _openGrid() async {
+    final used = notes.keys.toSet();
+    final sel = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSheet) {
+        Widget grid(List<String> ids) => Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final t in ids)
+                InkWell(
+                  onTap: () => Navigator.pop(ctx, t),
+                  borderRadius: BorderRadius.circular(9),
+                  child: Container(
+                    width: 38,
+                    height: 34,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: used.contains(t) ? const Color(0xFFFDF0E6) : const Color(0xFFF5F6FA),
+                      border: Border.all(color: used.contains(t) ? const Color(0xFFF3DCC4) : kLine),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Text(t, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: used.contains(t) ? const Color(0xFFB45309) : kInk)),
+                  ),
+                ),
+            ]);
+        return Container(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+          decoration: BoxDecoration(color: kCard, borderRadius: const BorderRadius.vertical(top: Radius.circular(20))),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(child: mat.Text(L('اختار السن', 'Pick a tooth'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15))),
+              IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
+            ]),
+            const SizedBox(height: 4),
+            mat.Text(L('الفك العلوي', 'Upper'), style: TextStyle(fontSize: 11.5, color: kMuted, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            grid(kAllFdi.sublist(0, 16)),
+            const SizedBox(height: 14),
+            mat.Text(L('الفك السفلي', 'Lower'), style: TextStyle(fontSize: 11.5, color: kMuted, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            grid(kAllFdi.sublist(16)),
+          ]),
+        );
+      }),
+    );
+    if (sel != null && mounted) {
+      setState(() => picked = sel);
+      toothCtl.text = sel;
+      diagCtl.text = notes[sel] ?? '';
+      diagFocus.requestFocus();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = kAllFdi.where((t) => (notes[t] ?? '').isNotEmpty).toList();
+    return Panel(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.list_alt_rounded, size: 20, color: kPrimary),
+          const SizedBox(width: 8),
+          Expanded(child: mat.Text(L('تشخيص اليوم — جدول الأسنان', 'Today’s diagnosis — teeth table'), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, color: kInk))),
+          if (rows.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(color: kPrimary.withAlpha(24), borderRadius: BorderRadius.circular(999)),
+              child: mat.Text('${rows.length}', style: TextStyle(color: kPrimaryDark, fontWeight: FontWeight.w900, fontSize: 12)),
+            ),
+        ]),
+        const SizedBox(height: 4),
+        mat.Text(L('كل سطر سن لوحده. اختار السن، اكتب التشخيص، واضغط Enter.',
+            'One row per tooth. Pick the tooth, type the diagnosis, press Enter.'),
+            style: TextStyle(fontSize: 11.5, color: kMuted)),
+        const SizedBox(height: 10),
+        if (rows.isNotEmpty) ...[
+          Row(children: [
+            SizedBox(width: 58, child: mat.Text(L('السن', 'Tooth'), style: TextStyle(fontSize: 11, color: kMuted, fontWeight: FontWeight.w700))),
+            Expanded(child: mat.Text(L('التشخيص', 'Diagnosis'), style: TextStyle(fontSize: 11, color: kMuted, fontWeight: FontWeight.w700))),
+            const SizedBox(width: 38),
+          ]),
+          const Divider(height: 10, color: kLine),
+          for (final t in rows)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(
+                  width: 58,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Container(
+                      width: 44,
+                      height: 30,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(color: const Color(0xFFEFEDFB), borderRadius: BorderRadius.circular(10)),
+                      child: Text(t, style: const TextStyle(color: kPrimaryDark, fontWeight: FontWeight.w900, fontSize: 13.5)),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(toothName(t), style: TextStyle(fontSize: 9, color: kMuted, height: 1.25)),
+                  ]),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: TextField(
+                    controller: ctlFor(t),
+                    minLines: 1,
+                    maxLines: 3,
+                    style: TextStyle(fontSize: 13, color: kInk),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                      filled: true,
+                      fillColor: const Color(0xFFFBFCFE),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: kLine)),
+                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: kLine)),
+                    ),
+                    onChanged: (v) {
+                      notes[t] = v.trim();
+                      _push();
+                    },
+                  ),
+                ),
+                IconButton(
+                  tooltip: L('حذف', 'Delete'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _remove(t),
+                  icon: Icon(Icons.delete_outline_rounded, size: 19, color: kMuted),
+                ),
+              ]),
+            ),
+        ] else
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Center(child: mat.Text(L('مفيش تشخيصات لسه. ابدأ من السطر تحت.',
+                'No diagnoses yet. Start with the row below.'), style: TextStyle(fontSize: 11.5, color: kMuted))),
+          ),
+        const SizedBox(height: 6),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          InkWell(
+            onTap: _openGrid,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              width: 78,
+              height: 46,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF7F6FE),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: kPrimary.withAlpha(140), width: 1.4),
+              ),
+              child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Text(picked ?? (toothCtl.text.isEmpty ? L('السن', 'Tooth') : toothCtl.text),
+                    style: const TextStyle(color: kPrimaryDark, fontWeight: FontWeight.w900, fontSize: 12.5)),
+                Text(L('اضغط للاختيار', 'tap to pick'), style: TextStyle(fontSize: 8.5, color: kMuted)),
+              ]),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SizedBox(
+              height: 46,
+              child: TextField(
+                controller: diagCtl,
+                focusNode: diagFocus,
+                textInputAction: TextInputAction.done,
+                style: const TextStyle(fontSize: 13),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: L('اكتب التشخيص…', 'Type the diagnosis…'),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kLine, width: 1.4)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kLine, width: 1.4)),
+                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kPrimary, width: 1.4)),
+                ),
+                onSubmitted: (_) => _commit(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 46,
+            height: 46,
+            child: FilledButton(
+              style: FilledButton.styleFrom(padding: EdgeInsets.zero, backgroundColor: kPrimary, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+              onPressed: _commit,
+              child: const Icon(Icons.keyboard_return_rounded, size: 20),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        mat.Text(L('بتكتب رقم السن في خانة السن (مثلاً 46) أو تدوس عليها وتختار من الشبكة. أو تدوس على السن في المجسّم.',
+            'Type the tooth number in the tooth box (e.g. 46), or tap it and pick from the grid. Or tap the tooth on the 3D chart.'),
+            style: TextStyle(fontSize: 10.5, color: kMuted, height: 1.6)),
+        if (rows.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(children: [
+              const Icon(Icons.check_circle_rounded, size: 14, color: Color(0xFF16A34A)),
+              const SizedBox(width: 5),
+              mat.Text(L('${rows.length} أسنان متسجلة — الحفظ مع «حفظ الكشف»', '${rows.length} teeth recorded — saved with “Save visit”'),
+                  style: TextStyle(fontSize: 11, color: const Color(0xFF16A34A), fontWeight: FontWeight.w700)),
+            ]),
+          ),
+      ]),
+    );
+  }
 }
 
 class AddVisit extends StatefulWidget {
@@ -7539,6 +7849,8 @@ class _AddVisitState extends State<AddVisit> {
   bool saved = false;
   bool restored = false;
   bool _diagSeeded = false;
+  // تشخيص اليوم لكل سن (سن -> نص). بيندمج في visit_teeth.note وقت الحفظ.
+  final Map<String, String> diagNotes = {};
 
   // التشخيص بيتولد من حالات الشارت — كل سن بيتكتب في حالته، والدكتور يعدله براحته.
   static const List<String> _diagOrder = ['cavity', 'root_canal', 'extraction', 'filling', 'crown', 'implant', 'missing'];
@@ -7686,6 +7998,19 @@ class _AddVisitState extends State<AddVisit> {
           else
             ...gChartTeeth,
         ];
+        // تشخيص اليوم: كل سن في صفه -> visit_teeth.note
+        if (diagNotes.isNotEmpty) {
+          final dn = {for (final e in diagNotes.entries) if (e.value.trim().isNotEmpty) e.key: e.value.trim()};
+          for (var i = 0; i < rows.length; i++) {
+            final t = (rows[i]['tooth'] ?? '').toString();
+            if (dn.containsKey(t)) rows[i] = {...rows[i], 'note': dn[t]};
+          }
+          final present = rows.map((r) => (r['tooth'] ?? '').toString()).toSet();
+          for (final e in dn.entries) {
+            if (present.contains(e.key)) continue;
+            rows.add({'tooth': e.key, 'status': 'healthy', 'note': e.value});
+          }
+        }
         if (vid != null && rows.isNotEmpty) {
           await sb.from('visit_teeth').insert([
             for (final t in rows)
@@ -7820,7 +8145,27 @@ class _AddVisitState extends State<AddVisit> {
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
           if (widget.withChart) ...[
             const SectionTitle('خريطة الأسنان'),
-            ChartBlock(clinicId: widget.clinicId, patientId: widget.patientId, patient: {'id': widget.patientId, 'full_name': widget.patientName}),
+            LayoutBuilder(builder: (context, lc) {
+              final chart = ChartBlock(clinicId: widget.clinicId, patientId: widget.patientId, patient: {'id': widget.patientId, 'full_name': widget.patientName});
+              final table = ToothDiagTable(
+                notes: diagNotes,
+                selTooth: gChartSel,
+                onChanged: (m) => setState(() {
+                  diagNotes
+                    ..clear()
+                    ..addAll(m);
+                }),
+              );
+              // اللاب: الجدول جنب الشارت. الموبايل: الجدول تحت الشارت.
+              if (lc.maxWidth >= 1000 && !gPhoneScreen) {
+                return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(child: chart),
+                  const SizedBox(width: 16),
+                  SizedBox(width: 440, child: table),
+                ]);
+              }
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [chart, const SizedBox(height: 12), table]);
+            }),
             const SectionTitle('التفاصيل'),
           ] else ...[
             PatientQuickRow(key: ValueKey('vqr' + widget.patientId), clinicId: widget.clinicId, patientId: widget.patientId),
@@ -7830,7 +8175,7 @@ class _AddVisitState extends State<AddVisit> {
           Panel(
             child: Column(children: [
               field(complaint, 'الشكوى', Icons.sick_outlined, lines: 2),
-              field(diagnosis, 'التشخيص', Icons.fact_check_outlined, lines: 2),
+              field(diagnosis, 'تشخيص عام للزيارة (اختياري)', Icons.fact_check_outlined, lines: 1),
               field(notes, 'ملاحظات (المريض يشوفها)', Icons.notes_rounded, lines: 2),
               field(priv, 'ملاحظة خاصة بيك (المريض مش بيشوفها)', Icons.lock_outline, lines: 1),
               OutlinedButton.icon(
