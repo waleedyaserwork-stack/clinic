@@ -1672,9 +1672,11 @@ class _RoleRouterState extends State<RoleRouter> {
           final d = s.data!;
           if (d['member'] != null && d['member']['role'] == 'staff') {
             gStaffMode = true;
+            gStaffRole = true;
             return StaffShell(clinic: d['clinic']);
           }
           if (d['member'] != null) {
+            gStaffRole = false;
             if (gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now())) {
               return SubscriptionLock(clinic: d['clinic'], onPaid: _reload);
             }
@@ -1692,6 +1694,9 @@ DateTime? gPaidUntil;
 bool gIsPlatformAdmin = false;
 // Secretary mode: the same screens, without the exam/chart buttons.
 bool gStaffMode = false;
+// دور المستخدم الحالي: null = لسه مش معروف، true = سكرتيرة، false = دكتور.
+// أي widget بيرسم حاجة للدكتور بس بيستنى الإجابة (مش بيفترض دكتور).
+bool? gStaffRole;
 int get gDaysLeft {
   if (gPaidUntil == null) return 999;
   final now = DateTime.now();
@@ -11834,6 +11839,7 @@ class _PatientQuickRowState extends State<PatientQuickRow> {
         staff = m != null && txt(m['role']) == 'staff';
       }
     } catch (_) {}
+    gStaffRole = staff;
     if (mounted) setState(() => isStaff = staff);
   }
 
@@ -11913,14 +11919,17 @@ class _PatientQuickRowState extends State<PatientQuickRow> {
 
   @override
   Widget build(BuildContext context) {
-    final staff = isStaff ?? gStaffMode;
+    // مش بنفترض دكتور قبل ما نعرف الدور: لحد ما الإجابة تيجي المربعين مخفيين.
+    final staff = isStaff ?? gStaffRole ?? gStaffMode;
+    final known = isStaff != null || gStaffRole != null;
+    final showDoctorTiles = known ? !staff : false;
     return Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Panel(
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
           child: Row(children: [
-            if (!staff) item(null, L('تقويم الأسنان', 'Braces'), const Color(0xFF7C3AED), hasOrtho, 0),
-            if (!staff) item(null, L('الأسنان', 'Teeth'), kPrimary, hasTeeth, 1),
+            if (showDoctorTiles) item(null, L('تقويم الأسنان', 'Braces'), const Color(0xFF7C3AED), hasOrtho, 0),
+            if (showDoctorTiles) item(null, L('الأسنان', 'Teeth'), kPrimary, hasTeeth, 1),
             item(Icons.account_balance_wallet_rounded, L('الحسابات', 'Accounts'), kCoral, hasDebt, 2),
           ]),
         ),
