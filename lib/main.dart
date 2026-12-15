@@ -7039,6 +7039,72 @@ class _PatientDetailState extends State<PatientDetail> {
     return List<dynamic>.from(r);
   }
 
+  // باسورد جديد للمريض: بيرجع لأول ٨ أرقام من موبايله.
+  // التحقق من الصلاحية بيحصل في السيرفر (create-patient-login) مش في الواجهة.
+  Future<void> resetPatientPassword() async {
+    final phone = txt(p['phone']);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('باسورد جديد للمريض', 'New patient password'), style: const TextStyle(fontWeight: FontWeight.w800)),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          mat.Text(L('هيترجع لأول ٨ أرقام من موبايل المريض.', 'It goes back to the first 8 digits of the phone.'), style: TextStyle(color: kMuted, fontSize: 13, height: 1.5)),
+          const SizedBox(height: 6),
+          mat.Text(phone.isEmpty ? L('مفيش رقم موبايل متسجل.', 'No phone on file.') : L('الموبايل: ', 'Phone: ') + phone,
+              style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 13.5)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('تغيير', 'Reset'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final res = await sb.functions.invoke('create-patient-login', body: {'action': 'reset_patient', 'patient_id': txt(p['id'])});
+      final d = res.data;
+      if (d is Map && d['password'] != null) {
+        final pw = txt(d['password']);
+        if (!mounted) return;
+        await showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: mat.Text(L('الباسورد الجديد', 'The new password'), style: const TextStyle(fontWeight: FontWeight.w800)),
+            content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SelectableText(pw, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 22, color: kInk)),
+              const SizedBox(height: 8),
+              mat.Text(L('قولّه للمريض، وبيظهر هنا مرة واحدة.', 'Give it to the patient. It shows once here.'), style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.4)),
+            ]),
+            actions: [
+              TextButton(
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: pw));
+                  if (ctx.mounted) toast(ctx, L('اتنسخ ✅', 'Copied ✅'));
+                },
+                child: mat.Text(L('نسخ', 'Copy')),
+              ),
+              FilledButton(onPressed: () => Navigator.pop(ctx), child: mat.Text(L('تم', 'Done'))),
+            ],
+          ),
+        );
+        return;
+      }
+      final err = d is Map ? txt(d['error']) : '';
+      if (!mounted) return;
+      if (err == 'bad_phone') {
+        toast(context, L('رقم الموبايل مش متسجل أو مش صحيح — عدّله من «تعديل المعلومات الطبية» وجرب تاني.', 'The phone is missing or invalid — fix it in the patient info first.'));
+      } else if (err == 'no_account') {
+        toast(context, L('المريض ملوش حساب لسه — اعمل له حساب الأول.', 'This patient has no login yet — create one first.'));
+      } else if (err == 'not_clinic_member') {
+        toast(context, L('مش مسموح — لازم تكون من فريق العيادة.', 'Not allowed — you must be clinic staff.'));
+      } else {
+        toast(context, L('مقدرتش أغيّر الباسورد دلوقتي، جرّب تاني.', "Couldn't change the password, try again."));
+      }
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أغيّر الباسورد: ', "Couldn't change the password: ") + e.toString());
+    }
+  }
+
   Future<void> deletePatient() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -7100,6 +7166,11 @@ class _PatientDetailState extends State<PatientDetail> {
           elevation: 0,
           scrolledUnderElevation: 0,
           actions: [
+            IconButton(
+              tooltip: 'باسورد جديد',
+              icon: const Icon(Icons.key_rounded, color: kPrimary),
+              onPressed: resetPatientPassword,
+            ),
             if (!gStaffMode)
               IconButton(
                 tooltip: 'حذف المريض',
