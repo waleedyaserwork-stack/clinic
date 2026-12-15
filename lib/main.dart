@@ -7002,20 +7002,30 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
       toast(context, L('مفيش دكتور متسجل للعيادة', 'No doctor on this clinic yet'));
       return;
     }
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => BookPage(clinicId: cid, doctorId: docId!, onBooked: () {})));
+    Map? pat;
+    if (!gStaffMode) {
+      pat = await showModalBottomSheet<Map>(context: context, isScrollControlled: true, builder: (_) => PatientPickSheet(clinicId: cid));
+      if (pat == null || !mounted) return;
+    }
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => BookPage(
+          clinicId: cid,
+          doctorId: docId!,
+          onBooked: () {},
+          asDoctor: !gStaffMode,
+          patientId: pat == null ? null : txt(pat['id']),
+          patientName: pat == null ? '' : txt(pat['full_name']),
+        )));
     if (mounted) setState(() => f = load());
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: pageBar(context, 'المواعيد'),
-        floatingActionButton: gStaffMode
-            ? FloatingActionButton.extended(
-                onPressed: bookNew,
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('حجز موعد جديد'),
-              )
-            : null,
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: bookNew,
+          icon: const Icon(Icons.add_rounded),
+          label: Text(gStaffMode ? 'حجز موعد جديد' : 'حجز ميعاد متابعة'),
+        ),
         body: Column(children: [
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -7751,7 +7761,7 @@ class _PatientDetailState extends State<PatientDetail> {
             ]),
           ),
           PatientQuickRow(key: ValueKey('qr' + p['id'].toString()), clinicId: widget.clinicId, patientId: p['id'].toString(), patient: p),
-          IntakeCard(key: ValueKey('ic' + p['id'].toString()), clinicId: widget.clinicId, patientId: p['id'].toString()),
+          if (!gStaffMode) IntakeCard(key: ValueKey('ic' + p['id'].toString()), clinicId: widget.clinicId, patientId: p['id'].toString()),
           DoctorRemindersList(key: ValueKey(f), patientId: p['id'].toString()),
           const SectionTitle('سجل الزيارات'),
           FutureBuilder<List<Map<String, dynamic>>>(
@@ -9285,13 +9295,75 @@ class _PatientHomeState extends State<PatientHome> {
   }
 }
 
+// ===== بند ٢: اختيار المريض قبل ما الدكتور يحجز ميعاد متابعة =====
+class PatientPickSheet extends StatefulWidget {
+  final String clinicId;
+  const PatientPickSheet({super.key, required this.clinicId});
+  @override
+  State<PatientPickSheet> createState() => _PatientPickSheetState();
+}
+
+class _PatientPickSheetState extends State<PatientPickSheet> {
+  String q = '';
+  late Future<List<dynamic>> f;
+  @override
+  void initState() {
+    super.initState();
+    f = sb.from('patients').select('id, full_name, phone').eq('clinic_id', widget.clinicId).order('full_name').then((r) => List<dynamic>.from(r));
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        child: Padding(
+          padding: EdgeInsets.only(left: 16, right: 16, top: 16, bottom: MediaQuery.of(context).viewInsets.bottom + 16),
+          child: SizedBox(
+            height: 460,
+            child: Column(children: [
+              Text('اختار المريض', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: kInk)),
+              const SizedBox(height: 8),
+              TextField(onChanged: (v) => setState(() => q = v.trim()), decoration: deco('ابحث باسم المريض أو رقمه', Icons.search_rounded)),
+              const SizedBox(height: 8),
+              Expanded(
+                child: FutureBuilder<List<dynamic>>(
+                  future: f,
+                  builder: (c, s) {
+                    if (!s.hasData) return const Center(child: CircularProgressIndicator());
+                    final list = s.data!.where((p) => q.isEmpty || txt(p['full_name']).contains(q) || txt(p['phone']).contains(q)).toList();
+                    if (list.isEmpty) return const Empty(Icons.search_off_rounded, 'مفيش نتايج.');
+                    return ListView(children: [
+                      for (final p in list)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Panel(
+                            onTap: () => Navigator.pop(context, p),
+                            child: Row(children: [
+                              Avatar(txt(p['full_name']), size: 34),
+                              const SizedBox(width: 10),
+                              Expanded(child: Text(txt(p['full_name']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk))),
+                              Text(txt(p['phone']), style: TextStyle(color: kMuted, fontSize: 12.5)),
+                            ]),
+                          ),
+                        ),
+                    ]);
+                  },
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
+}
+
 class BookPage extends StatefulWidget {
   final String clinicId, doctorId;
   final VoidCallback onBooked;
   final String? rescheduleId;
   final bool asDoctor;
   final bool embedded;
-  const BookPage({super.key, required this.clinicId, required this.doctorId, required this.onBooked, this.rescheduleId, this.asDoctor = false, this.embedded = false});
+  // لما الدكتور هو اللي بيحجز: المريض بيتحدد قبلها، والحجز بيتسجل "متابعة".
+  final String? patientId;
+  final String patientName;
+  const BookPage({super.key, required this.clinicId, required this.doctorId, required this.onBooked, this.rescheduleId, this.asDoctor = false, this.embedded = false, this.patientId, this.patientName = ''});
   @override
   State<BookPage> createState() => _BookPageState();
 }
@@ -9348,6 +9420,16 @@ class _BookPageState extends State<BookPage> {
     try {
       if (widget.rescheduleId != null) {
         await sb.rpc(widget.asDoctor ? 'doctor_reschedule_appointment' : 'reschedule_my_appointment', params: {'p_appt': widget.rescheduleId, 'p_start': slot});
+      } else if (widget.asDoctor && widget.patientId != null && txt(widget.patientId).isNotEmpty) {
+        // الدكتور بيحجز للمريض بنفسه: نفس الدالة اللي بتستخدمها المتابعة بعد الكشف.
+        await sb.rpc('doctor_book_appointment', params: {
+          'p_clinic': widget.clinicId,
+          'p_doctor': widget.doctorId,
+          'p_patient': widget.patientId,
+          'p_start': slot,
+          'p_kind': 'followup',
+          'p_reason': reason.text.trim().isEmpty ? 'متابعة' : reason.text.trim(),
+        });
       } else {
         if (!widget.asDoctor) {
           Map? me;
@@ -9428,6 +9510,17 @@ class _BookPageState extends State<BookPage> {
             : days.isEmpty
                 ? const Empty(Icons.event_busy_outlined, 'مفيش مواعيد متاحة حاليا')
                 : ListView(shrinkWrap: widget.embedded, physics: widget.embedded ? const NeverScrollableScrollPhysics() : null, padding: EdgeInsets.fromLTRB(widget.embedded ? 0 : 16, 0, widget.embedded ? 0 : 16, 24), children: [
+                    if (widget.asDoctor && widget.patientName.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Panel(
+                          child: Row(children: [
+                            const Icon(Icons.person_rounded, color: kPrimary),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text('حجز متابعة للمريض: ' + widget.patientName, style: TextStyle(fontWeight: FontWeight.w800, color: kInk))),
+                          ]),
+                        ),
+                      ),
                     const SectionTitle('1. اختار اليوم'),
                     SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [for (final d in days) dayChip(d)])),
                     const SectionTitle('2. اختار الساعة'),
@@ -13278,7 +13371,9 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
 // Doctor: the patient's medical history card (red alerts for important yes answers).
 class IntakeCard extends StatefulWidget {
   final String clinicId, patientId;
-  const IntakeCard({super.key, required this.clinicId, required this.patientId});
+  // الكارت نفسه بيفتح تاريخ المريض كله. في صفحة التاريخ بنقفلها عشان مفيش لفّة.
+  final bool linkHistory;
+  const IntakeCard({super.key, required this.clinicId, required this.patientId, this.linkHistory = true});
   @override
   State<IntakeCard> createState() => _IntakeCardState();
 }
@@ -13291,7 +13386,16 @@ class _IntakeCardState extends State<IntakeCard> {
     f = load();
   }
 
+  // بند ١: الضغط على التاريخ المرضي بيفتح تاريخ المريض في كل الزيارات.
+  void openHistory() {
+    if (gStaffMode || !widget.linkHistory) return;
+    Navigator.push(context, MaterialPageRoute(
+      builder: (_) => PatientHistoryPage(clinicId: widget.clinicId, patientId: widget.patientId),
+    ));
+  }
+
   Future<Map?> load() async {
+    if (gStaffMode) return null;
     try {
       return await sb.from('patient_intake').select().eq('patient_id', widget.patientId).maybeSingle();
     } catch (_) {
@@ -13300,7 +13404,9 @@ class _IntakeCardState extends State<IntakeCard> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<Map?>(
+  Widget build(BuildContext context) => gStaffMode
+      ? const SizedBox.shrink()
+      : FutureBuilder<Map?>(
         future: f,
         builder: (c, s) {
           if (s.connectionState != ConnectionState.done) return const SizedBox.shrink();
@@ -13308,7 +13414,10 @@ class _IntakeCardState extends State<IntakeCard> {
           if (row == null) {
             return Padding(
               padding: const EdgeInsets.only(top: 10),
-              child: Panel(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: (!gStaffMode && widget.linkHistory) ? openHistory : null,
+                child: Panel(
                 child: Row(children: [
                   Icon(Icons.assignment_outlined, color: kMuted),
                   const SizedBox(width: 10),
@@ -13322,6 +13431,7 @@ class _IntakeCardState extends State<IntakeCard> {
                   ),
                 ]),
               ),
+              ),
             );
           }
           final ans = row['answers'] is Map ? row['answers'] as Map : {};
@@ -13332,6 +13442,9 @@ class _IntakeCardState extends State<IntakeCard> {
           final noList = legacyRow ? <String>[] : [for (final q in kIntakeQs) if (ans[q[0]] != true && !(q[0] == 'pregnant' && txt(row['sex']) != 'female')) q[4]];
           return Padding(
             padding: const EdgeInsets.only(top: 10),
+            child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: (!gStaffMode && widget.linkHistory) ? openHistory : null,
             child: Panel(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(children: [
@@ -13377,10 +13490,176 @@ class _IntakeCardState extends State<IntakeCard> {
                   ),
                 if (txt(row['complaint']).isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('الشكوى: ', 'Complaint: ') + txt(row['complaint']), style: TextStyle(color: kInk))),
                 Padding(padding: const EdgeInsets.only(top: 8), child: mat.Text(L('اتملّت في أول حجز • ', 'Filled at first booking • ') + fmtDay(row['created_at']), style: TextStyle(color: kMuted, fontSize: 12))),
+                if (widget.linkHistory && !gStaffMode)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Row(children: [
+                      const Icon(Icons.history_rounded, size: 16, color: Color(0xFF9AA3B2)),
+                      const SizedBox(width: 6),
+                      Expanded(child: mat.Text(L('اضغط تشوف تاريخ المريض في كل الزيارات', 'Tap to see this patient history across every visit'), style: TextStyle(color: kMuted, fontSize: 12))),
+                      const Icon(Icons.chevron_left_rounded, size: 18, color: Color(0xFF9AA3B2)),
+                    ]),
+                  ),
               ]),
+            ),
             ),
           );
         },
+      );
+}
+
+// ===== بند ١: تاريخ المريض كله في كل زيارة (من الضغط على التاريخ المرضي) =====
+class PatientHistoryPage extends StatefulWidget {
+  final String clinicId, patientId;
+  const PatientHistoryPage({super.key, required this.clinicId, required this.patientId});
+  @override
+  State<PatientHistoryPage> createState() => _PatientHistoryPageState();
+}
+
+class _PatientHistoryPageState extends State<PatientHistoryPage> {
+  late Future<Map<String, dynamic>> f;
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<Map<String, dynamic>> load() async {
+    if (gStaffMode) return {'visits': <dynamic>[], 'teeth': <String, List<dynamic>>{}, 'plans': <dynamic>[], 'patient': null};
+    List<dynamic> vis = [];
+    try {
+      vis = List<dynamic>.from(await sb
+          .from('visits')
+          .select('*, prescription_items(*), visit_private_notes(note)')
+          .eq('patient_id', widget.patientId)
+          .order('visit_date', ascending: false));
+    } catch (_) {
+      try {
+        vis = List<dynamic>.from(await sb
+            .from('visits')
+            .select('*, prescription_items(*)')
+            .eq('patient_id', widget.patientId)
+            .order('visit_date', ascending: false));
+      } catch (_) {}
+    }
+    final byVisit = <String, List<dynamic>>{};
+    try {
+      final tt = List<dynamic>.from(await sb
+          .from('visit_teeth')
+          .select('visit_id, tooth, status, complaint, note, plan')
+          .eq('patient_id', widget.patientId));
+      for (final t in tt) {
+        byVisit.putIfAbsent(txt(t['visit_id']), () => <dynamic>[]).add(t);
+      }
+    } catch (_) {}
+    var plans = <dynamic>[];
+    try {
+      plans = List<dynamic>.from(await sb
+          .from('treatment_plans')
+          .select('title, tooth, status, created_at, plan_sessions(title, done)')
+          .eq('patient_id', widget.patientId)
+          .order('created_at', ascending: false));
+    } catch (_) {}
+    Map? pat;
+    try {
+      pat = await sb.from('patients').select('full_name, phone, birth_date, allergies, chronic_conditions').eq('id', widget.patientId).maybeSingle();
+    } catch (_) {}
+    return {'visits': vis, 'teeth': byVisit, 'plans': plans, 'patient': pat};
+  }
+
+  String statusName(String st) {
+    final e = kToothStatus[st];
+    return e == null ? st : L(e[0] as String, e[1] as String);
+  }
+
+  @override
+  Widget build(BuildContext context) => gStaffMode
+      ? const StaffBlocked()
+      : Scaffold(
+        appBar: pageBar(context, 'تاريخ المريض'),
+        body: FutureBuilder<Map<String, dynamic>>(
+          future: f,
+          builder: (c, s) {
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            if (s.hasError) return Empty(Icons.error_outline, s.error.toString());
+            final d = s.data!;
+            final vis = d['visits'] as List<dynamic>;
+            final byVisit = d['teeth'] as Map<String, List<dynamic>>;
+            final plans = d['plans'] as List<dynamic>;
+            final pat = d['patient'] as Map?;
+            final name = pat == null ? '' : txt(pat['full_name']);
+            return RefreshIndicator(
+              onRefresh: () async => setState(() => f = load()),
+              child: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 40), children: [
+                if (name.isNotEmpty || (pat != null && txt(pat['phone']).isNotEmpty))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Panel(
+                      child: Row(children: [
+                        const Icon(Icons.person_rounded, color: kPrimary),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            mat.Text(name, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: kInk)),
+                            if (pat != null && txt(pat['phone']).isNotEmpty) mat.Text(txt(pat['phone']), style: TextStyle(color: kMuted, fontSize: 13)),
+                          ]),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(20)),
+                          child: mat.Text('${vis.length} ' + L('زيارة', 'visits'), style: TextStyle(color: kPrimaryDark, fontWeight: FontWeight.w800, fontSize: 12.5)),
+                        ),
+                      ]),
+                    ),
+                  ),
+                IntakeCard(clinicId: widget.clinicId, patientId: widget.patientId, linkHistory: false),
+                const SectionTitle('الزيارات'),
+                if (vis.isEmpty) const Empty(Icons.history_rounded, 'مفيش زيارات متسجلة لسه.'),
+                for (final v in vis)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      VisitCard(v: v, showPrivate: !gStaffMode),
+                      if ((byVisit[txt(v['id'])] ?? const <dynamic>[]).isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6, left: 4, right: 4),
+                          child: Wrap(spacing: 6, runSpacing: 6, children: [
+                            for (final t in byVisit[txt(v['id'])]!)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(20)),
+                                child: mat.Text(
+                                  L('سن ', 'Tooth ') + txt(t['tooth']) + '  •  ' + statusName(txt(t['status'])),
+                                  style: TextStyle(color: kInk, fontSize: 11.5, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                          ]),
+                        ),
+                    ]),
+                  ),
+                if (plans.isNotEmpty) ...[
+                  const SectionTitle('خطط العلاج'),
+                  for (final p in plans)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Panel(
+                        child: Row(children: [
+                          const Icon(Icons.checklist_rounded, color: kPrimary, size: 20),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              mat.Text(txt(p['title']) + (txt(p['tooth']).isEmpty ? '' : '  •  ' + L('سن ', 'Tooth ') + txt(p['tooth'])), style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                              mat.Text(fmtDay(p['created_at']) + '  •  ' + (txt(p['status']) == 'done' ? L('خلصت', 'Done') : txt(p['status']) == 'cancelled' ? L('ملغية', 'Cancelled') : L('شغالة', 'Active')), style: TextStyle(color: kMuted, fontSize: 12)),
+                            ]),
+                          ),
+                        ]),
+                      ),
+                    ),
+                ],
+              ]),
+            );
+          },
+        ),
       );
 }
 
