@@ -1,43 +1,18 @@
 {
-    "name": "د/ محمد العزب — عيادة أسنان",
-    "short_name": "العزب",
-    "description": "حجز وكشف ومتابعة عيادة د/ محمد العزب",
-    "start_url": ".",
-    "scope": ".",
-    "display": "fullscreen",
-    "display_override": [
-        "fullscreen",
-        "standalone",
-        "minimal-ui"
-    ],
-    "orientation": "portrait-primary",
-    "background_color": "#F5F6FA",
-    "theme_color": "#0E2A4A",
-    "lang": "ar",
-    "dir": "rtl",
-    "prefer_related_applications": false,
-    "icons": [
-        {
-            "src": "icons/Icon-192.png",
-            "sizes": "192x192",
-            "type": "image/png"
-        },
-        {
-            "src": "icons/Icon-512.png",
-            "sizes": "512x512",
-            "type": "image/png"
-        },
-        {
-            "src": "icons/Icon-maskable-192.png",
-            "sizes": "192x192",
-            "type": "image/png",
-            "purpose": "maskable"
-        },
-        {
-            "src": "icons/Icon-maskable-512.png",
-            "sizes": "512x512",
-            "type": "image/png",
-            "purpose": "maskable"
-        }
-    ]
+  "name": "العيادة",
+  "short_name": "العيادة",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F3F6FC",
+  "theme_color": "#1E40AF",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {"src": "icons/Icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icons/Icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "icons/Icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+    {"src": "icons/Icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
 }
