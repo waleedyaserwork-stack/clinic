@@ -1,9 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:js_interop';
-import 'dart:ui_web' as ui_web;
-import 'dart:js_util' as jsu;
-import 'dart:html' as html;
+import 'platform/web_bridge.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/material.dart' as mat;
@@ -12,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'voltix/voltix_api.dart' as vx;
 
 // Supabase project values (the publishable key is meant to be public).
 const supabaseUrl = 'https://jlskqdygbzigqomwctwl.supabase.co';
@@ -41,64 +39,26 @@ const kAmber = Color(0xFFB45309);
 
 final sb = Supabase.instance.client;
 
-@JS('eval')
-external JSAny? _jsEvalViewport(String code);
-
 // Phones must lay the page out at their real width, not the 980px desktop width.
 bool gPhoneScreen = false;
-@JS('eval')
-external JSNumber? _jsEvalNum(String code);
-@JS('eval')
-external JSString? _jsEvalStr(String code);
 
-// Visit drafts: kept in memory and in this browser's local storage until the visit is saved.
+// Visit drafts: kept in memory and in the device's local storage until the visit is saved.
 final Map<String, String> gVisitDrafts = {};
-String? lsGet(String k) {
-  try {
-    return _jsEvalStr('localStorage.getItem(' + jsonEncode(k) + ')')?.toDart;
-  } catch (_) {
-    return null;
-  }
-}
-
-void lsSet(String k, String v) {
-  try {
-    _jsEvalViewport('localStorage.setItem(' + jsonEncode(k) + ',' + jsonEncode(v) + ')');
-  } catch (_) {}
-}
-
-void lsDel(String k) {
-  try {
-    _jsEvalViewport('localStorage.removeItem(' + jsonEncode(k) + ')');
-  } catch (_) {}
-}
+String? lsGet(String k) => storeGet(k);
+void lsSet(String k, String v) => storeSet(k, v);
+void lsDel(String k) => storeDel(k);
 
 void ensureMobileViewport() {
-  try {
-    final n = _jsEvalNum('Math.min(screen.width, screen.height)');
-    final v = n?.toDartDouble ?? 9999;
-    gPhoneScreen = v > 0 && v < 700;
-  } catch (_) {}
-  try {
-    _jsEvalViewport("(function(){var m=document.querySelector('meta[name=viewport]');if(!m){m=document.createElement('meta');m.name='viewport';document.head.appendChild(m);}m.content='width=device-width, initial-scale=1.0';})()");
-  } catch (_) {}
+  gPhoneScreen = isPhoneViewport();
+  ensureViewport();
 }
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await initPlatformStorage();
   // theme toggle removed: the app is light only
   // 3D tooth chart page: a standalone file that ships next to the app (web/teeth.html).
-  ui_web.platformViewRegistry.registerViewFactory('teeth-chart-3d', (int viewId) {
-    final f = html.IFrameElement()
-      ..src = 'teeth.html?v=6'
-      ..style.border = 'none'
-      ..style.width = '100%'
-      ..style.height = '100%'
-      // Keyboard stays with the app page: the chart never keeps focus.
-      ..setAttribute('tabindex', '-1')
-      ..setAttribute('allow', 'fullscreen');
-    return f;
-  });
+  setupChartViewFactory();
   ensureMobileViewport();
   // If any screen crashes, show the error text instead of a blank page.
   ErrorWidget.builder = (details) => Material(
@@ -676,16 +636,8 @@ String fmtFull(dynamic v) => fmtDay(v) + '  •  ' + fmtTime(v);
 String isoDate(DateTime d) => DateFormat('yyyy-MM-dd', 'en').format(d);
 String txt(dynamic v) => (v ?? '').toString().trim();
 
-// ---- browser helpers (no extra packages): open links, call, print ----
-@JS('eval')
-external JSAny? _jsEval(JSString code);
-
-void runJs(String code) {
-  _jsEval(code.toJS);
-}
-
-void openUrl(String url, {bool sameTab = false}) =>
-    runJs("window.open(" + jsonEncode(url) + ",'" + (sameTab ? '_self' : '_blank') + "')");
+// ---- helpers: open links, call, print (each platform does it its own way) ----
+void openUrl(String url, {bool sameTab = false}) => openExternalUrl(url, sameTab: sameTab);
 void callPhone(String p) => openUrl('tel:' + p.replaceAll(' ', ''), sameTab: true);
 void openMap(String address) =>
     openUrl('https://www.google.com/maps/search/?api=1&query=' + Uri.encodeComponent(address));
@@ -1712,9 +1664,11 @@ bool? gStaffRole;
 
 // ===================== Voltix: بوابة الاشتراك المركزية =====================
 // كل حاجة في مكان واحد: لما مشروع فولتكس يتعمل بنحط الرابط والمفتاح هنا وخلاص.
-const kVoltixUrl = ''; // مثال: https://abcdefgh.supabase.co  (فاضي = النظام لسه مش متعمل)
-const kVoltixKey = ''; // anon key بتاع مشروع فولتكس
-const kVoltixClinicCode = 'CL-1042'; // كود العيادة القصير الثابت في النسخة
+const kVoltixUrl = vx.voltixUrl;
+const kVoltixKey = vx.voltixKey;
+// كود العيادة: بيتولّد أول تشغيل ويتحفظ، وبيفضل ثابت بعد كده.
+String gVoltixClinicCode = '';
+String get kVoltixClinicCode => gVoltixClinicCode;
 const kVoltixStatusRpc = '/rest/v1/rpc/voltix_clinic_status';
 const kVoltixPaymentRpc = '/rest/v1/rpc/voltix_submit_payment_request';
 const kVoltixProofBucket = 'subscription-proofs'; // bucket في مشروع فولتكس (anon insert)
@@ -1734,7 +1688,9 @@ class VoltixStatus {
   bool get isActive => status == 'active' || status == 'trial';
   bool get blocked {
     if (isActive) return until != null && until!.isBefore(DateTime.now());
-    return status == 'expired' || status == 'suspended';
+    // unknown = فولتكس ردّ ومش عارف العيادة -> مقفول.
+    // (لو الشبكة قطعت مش بنوصل هنا أصلاً: بنرجع آخر حالة معروفة.)
+    return status == 'expired' || status == 'suspended' || status == 'unknown';
   }
   bool get stale => DateTime.now().difference(checkedAt).inHours >= kVoltixGraceHours;
   Map<String, dynamic> toJson() => {'status': status, 'until': until?.toIso8601String(), 'at': checkedAt.toIso8601String()};
@@ -1762,33 +1718,25 @@ String get _voltixBase => kVoltixUrl.replaceAll(RegExp(r'/+$'), '');
 bool get voltixConfigured => _voltixBase.isNotEmpty;
 
 Future<VoltixStatus?> voltixCheck() async {
-  if (!voltixConfigured) return VoltixStatus.fromJson(lsGet(kVoltixCacheKey));
+  if (gVoltixClinicCode.isEmpty) gVoltixClinicCode = await vx.voltixClinicCode();
+  final st = await vx.voltixClinicStatus(gVoltixClinicCode);
+  if (st == null) return VoltixStatus.fromJson(lsGet(kVoltixCacheKey));
+  final v = VoltixStatus(status: st.status, until: st.renewsOn, checkedAt: st.checkedAt, fresh: st.fresh);
+  lsSet(kVoltixCacheKey, jsonEncode(v.toJson()));
+  return v;
+}
+
+// أول تشغيل: نسجّل العيادة في فولتكس (كود جديد = تجربة ١٤ يوم).
+Future<void> voltixEnsureRegistered(Map clinic) async {
+  if (gVoltixClinicCode.isEmpty) gVoltixClinicCode = await vx.voltixClinicCode();
+  if (lsGet(kVoltixCacheKey) != null) return;
   try {
-    final r = await html.HttpRequest.request(
-      _voltixBase + kVoltixStatusRpc,
-      method: 'POST',
-      requestHeaders: {
-        'Content-Type': 'application/json',
-        if (kVoltixKey.isNotEmpty) 'apikey': kVoltixKey,
-        if (kVoltixKey.isNotEmpty) 'Authorization': 'Bearer ' + kVoltixKey,
-      },
-      sendData: jsonEncode({'p_code': kVoltixClinicCode}),
-    ).timeout(const Duration(seconds: 6));
-    if (r.status != 200) throw StateError('http ' + r.status.toString());
-    var m = jsonDecode(r.responseText ?? '{}');
-    if (m is List) m = m.isEmpty ? const <String, dynamic>{} : m.first;
-    final st = VoltixStatus(
-      status: (m is Map ? (m['status'] ?? 'unknown') : 'unknown').toString(),
-      until: m is Map ? DateTime.tryParse((m['paid_until'] ?? '').toString()) : null,
-      checkedAt: DateTime.now(),
-      fresh: true,
+    await vx.clinicRegister(
+      code: gVoltixClinicCode,
+      doctorName: doctorName(clinic),
+      phone: txt(clinic['phone']).isEmpty ? null : txt(clinic['phone']),
     );
-    lsSet(kVoltixCacheKey, jsonEncode(st.toJson()));
-    return st;
-  } catch (_) {
-    // فولتكس مش متاح (شبكة أو موقع): بنشتغل بآخر حالة معروفة، ومبنقفلش دكتور بسببنا.
-    return VoltixStatus.fromJson(lsGet(kVoltixCacheKey));
-  }
+  } catch (_) {}
 }
 
 String voltixSupportWa() {
@@ -3850,16 +3798,13 @@ class TeethPage extends StatefulWidget {
 class _TeethPageState extends State<TeethPage> {
   // The 3D chart page reads this through window.parent.clinicCtx (same origin).
   void _publishCtx() {
-    try {
-      final tok = sb.auth.currentSession?.accessToken ?? '';
-      jsu.setProperty(html.window, 'clinicCtx', jsu.jsify({
-        'token': tok,
-        'patientId': txt(widget.patient['id']),
-        'clinicId': widget.clinicId,
-        'supabaseUrl': supabaseUrl,
-        'anonKey': supabaseAnonKey,
-      }));
-    } catch (_) {}
+    setClinicCtx({
+      'token': sb.auth.currentSession?.accessToken ?? '',
+      'patientId': txt(widget.patient['id']),
+      'clinicId': widget.clinicId,
+      'supabaseUrl': supabaseUrl,
+      'anonKey': supabaseAnonKey,
+    });
   }
 
   late Future<Map<String, dynamic>> f;
@@ -3875,10 +3820,7 @@ class _TeethPageState extends State<TeethPage> {
   StreamSubscription? _domKeys;
 
   void _listenDomKeys() {
-    _domKeys = html.window.onKeyDown.listen((e) {
-      final k = e.key ?? '';
-      const allowed = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ', 'Spacebar', 'Home', 'End'];
-      if (!allowed.contains(k)) return;
+    _domKeys = chartKeys().listen((k) {
       if (!scroll.hasClients) return;
       final max = scroll.position.maxScrollExtent;
       final page = scroll.position.viewportDimension * 0.85;
@@ -3889,21 +3831,12 @@ class _TeethPageState extends State<TeethPage> {
       else if (k == 'PageUp') target = scroll.offset - page;
       else if (k == 'Home') target = 0;
       else target = max;
-      e.preventDefault();
       scroll.animateTo(target.clamp(0.0, max), duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
     });
   }
 
   void _listenChart() {
-    _chartMsg = html.window.onMessage.listen((e) {
-      final data = e.data;
-      if (data is! String) return;
-      Map m;
-      try {
-        m = jsonDecode(data) as Map;
-      } catch (_) {
-        return;
-      }
+    _chartMsg = chartMessages().listen((m) {
       final t = m['type'];
       if (t == 'teeth-height') {
         final h = (m['h'] as num).toDouble();
@@ -4317,7 +4250,7 @@ class _TeethPageState extends State<TeethPage> {
         height: chartH > 0 ? chartH : (gPhoneScreen ? 520 : 620),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(18),
-          child: const HtmlElementView(viewType: 'teeth-chart-3d'),
+          child: chartSurface(),
         ),
       );
 
@@ -4683,7 +4616,7 @@ class _VoltixGuardState extends State<VoltixGuard> {
   @override
   void initState() {
     super.initState();
-    refresh();
+    voltixEnsureRegistered(widget.clinic).then((_) => refresh());
     // إعادة المحاولة بهدوء كل ٣٠ دقيقة، من غير ما نعطّل الشاشة.
     _t = Timer.periodic(const Duration(minutes: 30), (_) => refresh());
     retryPendingProof();
@@ -4764,38 +4697,21 @@ class _VoltixGuardState extends State<VoltixGuard> {
 }
 
 // رفع صورة التحويل على مشروع فولتكس. بيرجع true لو اترفعت.
-Future<bool> voltixUploadProof(String base64Data) async {
-  if (!voltixConfigured) return false;
+Future<bool> voltixUploadProof(String base64Data, {String? note}) async {
+  if (gVoltixClinicCode.isEmpty) gVoltixClinicCode = await vx.voltixClinicCode();
   try {
-    final path = kVoltixClinicCode + '/' + DateTime.now().millisecondsSinceEpoch.toString() + '.jpg';
-    final up = await html.HttpRequest.request(
-      _voltixBase + '/storage/v1/object/' + kVoltixProofBucket + '/' + path,
-      method: 'POST',
-      requestHeaders: {
-        'Content-Type': 'image/jpeg',
-        'x-upsert': 'true',
-        if (kVoltixKey.isNotEmpty) 'apikey': kVoltixKey,
-        if (kVoltixKey.isNotEmpty) 'Authorization': 'Bearer ' + kVoltixKey,
-      },
-      sendData: base64Data,
-    ).timeout(const Duration(seconds: 20));
-    if (up.status != 200 && up.status != 201) return false;
-    final rq = await html.HttpRequest.request(
-      _voltixBase + kVoltixPaymentRpc,
-      method: 'POST',
-      requestHeaders: {
-        'Content-Type': 'application/json',
-        'Prefer': 'return=minimal',
-        if (kVoltixKey.isNotEmpty) 'apikey': kVoltixKey,
-        if (kVoltixKey.isNotEmpty) 'Authorization': 'Bearer ' + kVoltixKey,
-      },
-      sendData: jsonEncode({
-        'p_code': kVoltixClinicCode,
-        'p_proof_path': path,
-        'p_note': 'طلب تجديد من تطبيق العيادة — ' + DateTime.now().toIso8601String(),
-      }),
-    ).timeout(const Duration(seconds: 15));
-    return rq.status == 200 || rq.status == 201 || rq.status == 204;
+    final bytes = base64Decode(base64Data);
+    if (bytes.length > 5 * 1024 * 1024) return false; // أقصى ٥ ميجا
+    // الترتيب إلزامي: نرفع الصورة الأول، وبعدها نسجّل الطلب.
+    final path = await vx.voltixUploadProof(code: gVoltixClinicCode, bytes: bytes);
+    await vx.voltixSubmitPaymentRequest(
+      code: gVoltixClinicCode,
+      proofPath: path,
+      note: (note != null && note.trim().isNotEmpty)
+          ? note.trim()
+          : 'طلب تجديد من تطبيق العيادة — ' + DateTime.now().toIso8601String(),
+    );
+    return true;
   } catch (_) {
     return false;
   }
@@ -4807,111 +4723,114 @@ class VoltixLockScreen extends StatefulWidget {
   final VoltixStatus? status;
   final Future<void> Function() onRetry;
   final bool embedded;
-  const VoltixLockScreen({super.key, required this.clinic, required this.status, required this.onRetry, this.embedded = false});
+  final bool initiallySent;
+  const VoltixLockScreen({super.key, required this.clinic, required this.status, required this.onRetry, this.embedded = false, this.initiallySent = false});
   @override
   State<VoltixLockScreen> createState() => _VoltixLockScreenState();
 }
 
 class _VoltixLockScreenState extends State<VoltixLockScreen> {
   bool busy = false;
+  bool sent = false;
+  final note = TextEditingController();
+  Uint8List? picked;
+  String pickedSize = '';
+
+  @override
+  void initState() {
+    super.initState();
+    sent = widget.initiallySent;
+  }
+
+  @override
+  void dispose() {
+    note.dispose();
+    super.dispose();
+  }
 
   String get _stateName {
     final s = widget.status?.status;
     if (s == 'suspended') return L('اشتراك العيادة متوقف', 'The clinic subscription is paused');
     if (s == 'trial') return L('فترة التجربة خلصت', 'The trial period ended');
+    if (s == 'unknown') return L('مش قادر أتعرف على العيادة', "Can't identify this clinic");
     return L('اشتراكك انتهى', 'Your subscription has ended');
   }
 
-  Future<void> uploadProof() async {
-    if (!voltixConfigured) {
-      toast(context, L('التجديد هيتفتح أول ما فولتكس يشتغل. كلمنا على الواتساب دلوقتي.', 'Renewal opens once Voltix is live. Message us on WhatsApp now.'));
+  Color get _stateColor {
+    final s = widget.status?.status;
+    if (s == 'suspended') return const Color(0xFFB91C1C);
+    if (s == 'unknown') return const Color(0xFF92400E);
+    return kAmber;
+  }
+
+  String get _daysLine {
+    final until = widget.status?.until;
+    if (until == null) return L('مفيش تاريخ اشتراك مسجل', 'No subscription date on record');
+    final d = DateTime(until.year, until.month, until.day)
+        .difference(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day))
+        .inDays;
+    if (d < 0) return L('منتهي من ' + (-d).toString() + ' أيام', 'Ended ' + (-d).toString() + ' days ago');
+    if (d == 0) return L('آخر يوم النهاردة', 'Last day is today');
+    return L('باقي ' + d.toString() + ' يوم', d.toString() + ' days left');
+  }
+
+  Future<void> pickProof() async {
+    final picker = ImagePicker();
+    final x = await picker.pickImage(source: ImageSource.gallery, maxWidth: 1400, imageQuality: 70);
+    if (x == null) return;
+    final bytes = await x.readAsBytes();
+    if (!mounted) return;
+    if (bytes.length > 5 * 1024 * 1024) {
+      toast(context, L('الصورة أكبر من ٥ ميجا — اختار صورة أصغر', 'Image is over 5 MB — pick a smaller one'));
+      return;
+    }
+    setState(() {
+      picked = bytes;
+      pickedSize = (bytes.length / 1024).round().toString() + ' KB';
+    });
+  }
+
+  Future<void> send() async {
+    if (picked == null) {
+      toast(context, L('اختار صورة التحويل الأول', 'Pick the transfer photo first'));
       return;
     }
     setState(() => busy = true);
-    try {
-      final picker = ImagePicker();
-      final x = await picker.pickImage(source: ImageSource.gallery, maxWidth: 1400, imageQuality: 70);
-      if (x == null) {
-        setState(() => busy = false);
-        return;
-      }
-      final bytes = await x.readAsBytes();
-      final b64 = base64Encode(bytes);
-      final ok = await voltixUploadProof(b64);
-      if (!ok) {
-        try {
-          lsSet(kVoltixPendingProof, b64);
-        } catch (_) {}
-      }
-      if (!mounted) return;
-      setState(() => busy = false);
-      toast(
-          context,
-          ok
-              ? L('وصل طلب التجديد ✅ هنراجعه ونفعّله', 'Renewal request sent ✅')
-              : L('الصورة محفوظة عندك وفي الانتظار — هترفع لوحدها أول ما النت يرجع',
-                  'Saved on your device — it will upload automatically when the connection is back'));
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => busy = false);
-      toast(context, L('مقدرتش أرفع الصورة: ', "Couldn't upload the photo: ") + e.toString());
+    final b64 = base64Encode(picked!);
+    final ok = await voltixUploadProof(b64, note: note.text);
+    if (!ok) {
+      try {
+        lsSet(kVoltixPendingProof, b64);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      if (ok) sent = true;
+    });
+    if (!ok) {
+      toast(context, L('مش قادر أرفع دلوقتي — الصورة محفوظة وهترفع لوحدها أول ما النت يرجع', "Can't upload right now — saved, it will upload by itself"));
     }
   }
+
+  Widget _row(IconData ic, String label, Widget value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(children: [
+          Icon(ic, size: 18, color: kMuted),
+          const SizedBox(width: 10),
+          Expanded(child: mat.Text(label, style: TextStyle(color: kMuted, fontSize: 13))),
+          value,
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) {
     final until = widget.status?.until;
+    final inner = sent ? _sentBody() : _formBody(until);
     final body = Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Panel(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.lock_clock_rounded, size: 56, color: kAmber),
-              const SizedBox(height: 14),
-              mat.Text(_stateName, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: kInk), textAlign: TextAlign.center),
-              const SizedBox(height: 8),
-              if (until != null)
-                mat.Text(L('كان ساري لحد ', 'It was valid until ') + isoDate(until),
-                    style: TextStyle(color: kMuted, fontSize: 13.5), textAlign: TextAlign.center),
-              const SizedBox(height: 6),
-              mat.Text(L('ارفع صورة التحويل، وبعد المراجعة بيرجع الشغل.', 'Upload the transfer photo; after review the app opens again.'),
-                  style: TextStyle(color: kMuted, fontSize: 13), textAlign: TextAlign.center),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: busy ? null : uploadProof,
-                  icon: busy
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.upload_file_rounded),
-                  label: Text(L('جددت — ارفع صورة التحويل', 'Renewed — upload the transfer photo')),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Row(children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => callPhone(kVoltixSupportPhone),
-                    icon: const Icon(Icons.call_rounded, size: 18),
-                    label: Text(L('اتصال', 'Call')),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => openUrl(voltixSupportWa()),
-                    icon: const Icon(Icons.chat_rounded, size: 18),
-                    label: Text(L('واتساب', 'WhatsApp')),
-                  ),
-                ),
-              ]),
-              const SizedBox(height: 6),
-              TextButton(onPressed: () => widget.onRetry(), child: Text(L('حاول تاني', 'Try again'))),
-            ]),
-          ),
-        ),
+        padding: const EdgeInsets.all(20),
+        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 440), child: inner),
       ),
     );
     if (widget.embedded) {
@@ -4922,6 +4841,139 @@ class _VoltixLockScreenState extends State<VoltixLockScreen> {
     }
     return Scaffold(body: body);
   }
+
+  Widget _sentBody() => Panel(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.mark_email_read_rounded, size: 56, color: Color(0xFF1E9E5A)),
+          const SizedBox(height: 14),
+          mat.Text(L('تم استلام طلبك', 'Request received'),
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: kInk), textAlign: TextAlign.center),
+          const SizedBox(height: 8),
+          mat.Text(L('هيتم التفعيل بعد المراجعة. الشغل هيرجع لوحده أول ما الاشتراك يتفعل.',
+                  'It will be activated after review. Work unlocks by itself once the subscription is active.'),
+              style: TextStyle(color: kMuted, fontSize: 13.5, height: 1.6), textAlign: TextAlign.center),
+          const SizedBox(height: 18),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => widget.onRetry(),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: Text(L('تحقق من الحالة', 'Check status')),
+            ),
+          ),
+        ]),
+      );
+
+  Widget _formBody(DateTime? until) => Panel(
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(color: _stateColor.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
+              child: Icon(Icons.lock_clock_rounded, size: 26, color: _stateColor),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                mat.Text(_stateName, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
+                const SizedBox(height: 3),
+                mat.Text(_daysLine, style: TextStyle(fontSize: 13, color: _stateColor, fontWeight: FontWeight.w700)),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: kPrimary.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: kPrimary.withValues(alpha: 0.18)),
+            ),
+            child: Column(children: [
+              _row(Icons.account_balance_wallet_rounded, L('حوّل على', 'Transfer to'),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    mat.Text(vx.voltixWalletNumber,
+                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kPrimaryDark)),
+                    const SizedBox(width: 6),
+                    InkWell(
+                      onTap: () {
+                        Clipboard.setData(ClipboardData(text: vx.voltixWalletNumber));
+                        toast(context, L('الرقم اتنسخ', 'Number copied'));
+                      },
+                      child: Icon(Icons.copy_rounded, size: 16, color: kPrimary),
+                    ),
+                  ])),
+              Divider(height: 16, color: kPrimary.withValues(alpha: 0.15)),
+              _row(Icons.payments_rounded, L('المبلغ', 'Amount'),
+                  mat.Text(vx.voltixMonthlyPrice.toString() + ' ' + L('جنيه', 'EGP'),
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk))),
+              Divider(height: 16, color: kPrimary.withValues(alpha: 0.15)),
+              _row(Icons.swap_horiz_rounded, L('الطريقة', 'Method'),
+                  mat.Text(L('فودافون كاش أو إنستاباي', 'Vodafone Cash or InstaPay'),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kInk))),
+            ]),
+          ),
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: busy ? null : pickProof,
+            icon: Icon(picked == null ? Icons.add_photo_alternate_rounded : Icons.check_circle_rounded,
+                size: 18, color: picked == null ? null : const Color(0xFF1E9E5A)),
+            label: Text(
+              picked == null ? L('اختار صورة التحويل', 'Pick the transfer photo') : L('الصورة اتاختارت — ', 'Photo picked — ') + pickedSize,
+              style: const TextStyle(fontSize: 13),
+            ),
+          ),
+          if (picked != null) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image.memory(picked!, height: 150, fit: BoxFit.cover),
+            ),
+          ],
+          const SizedBox(height: 12),
+          TextField(
+            controller: note,
+            maxLines: 2,
+            decoration: deco(L('ملاحظة (اختياري)', 'Note (optional)'), Icons.edit_note_rounded),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 48,
+            child: FilledButton.icon(
+              onPressed: busy ? null : send,
+              icon: busy
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.send_rounded, size: 18),
+              label: Text(busy ? L('بيتبعت...', 'Sending...') : L('إرسال طلب التجديد', 'Send renewal request')),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(
+              child: TextButton.icon(
+                onPressed: () => callPhone(kVoltixSupportPhone),
+                icon: const Icon(Icons.call_rounded, size: 17),
+                label: Text(L('اتصال', 'Call'), style: const TextStyle(fontSize: 13)),
+              ),
+            ),
+            Expanded(
+              child: TextButton.icon(
+                onPressed: () => openUrl(voltixSupportWa()),
+                icon: const Icon(Icons.chat_rounded, size: 17),
+                label: Text(L('واتساب', 'WhatsApp'), style: const TextStyle(fontSize: 13)),
+              ),
+            ),
+            Expanded(
+              child: TextButton.icon(
+                onPressed: () => widget.onRetry(),
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: Text(L('تحديث', 'Refresh'), style: const TextStyle(fontSize: 13)),
+              ),
+            ),
+          ]),
+        ]),
+      );
 }
 
 class SubscriptionLock extends StatefulWidget {
@@ -7471,21 +7523,15 @@ class _ChartBlockState extends State<ChartBlock> {
   @override
   void initState() {
     super.initState();
-    try {
-      final tok = sb.auth.currentSession?.accessToken ?? '';
-      jsu.setProperty(html.window, 'clinicCtx', jsu.jsify({
-        'token': tok,
-        'patientId': widget.patientId,
-        'clinicId': widget.clinicId,
-        'supabaseUrl': supabaseUrl,
-        'anonKey': supabaseAnonKey,
-      }));
-    } catch (_) {}
-    _sub = html.window.onMessage.listen((e) {
-      final data = e.data;
-      if (data is! String) return;
-      try {
-        final m = jsonDecode(data) as Map;
+    setClinicCtx({
+      'token': sb.auth.currentSession?.accessToken ?? '',
+      'patientId': widget.patientId,
+      'clinicId': widget.clinicId,
+      'supabaseUrl': supabaseUrl,
+      'anonKey': supabaseAnonKey,
+    });
+    _sub = chartMessages().listen((m) {
+      {
         if (m['type'] == 'teeth-data') {
           final list = (m['teeth'] as List?) ?? const [];
           gChartTeeth = [
@@ -7503,7 +7549,7 @@ class _ChartBlockState extends State<ChartBlock> {
           final v = (m['h'] as num).toDouble();
           if (v > 200 && v < 1400 && (h - v).abs() > 8 && mounted) setState(() => h = v);
         }
-      } catch (_) {}
+      }
     });
   }
 
@@ -7516,7 +7562,7 @@ class _ChartBlockState extends State<ChartBlock> {
   @override
   Widget build(BuildContext context) => ClipRRect(
         borderRadius: BorderRadius.circular(16),
-        child: SizedBox(height: h, child: const HtmlElementView(viewType: 'teeth-chart-3d')),
+        child: SizedBox(height: h, child: chartSurface()),
       );
 }
 
@@ -9685,16 +9731,6 @@ class _ScheduleEditPageState extends State<ScheduleEditPage> {
 }
 
 // =================== NEW IN v6: medicine reminders (push notifications) ===================
-@JS('clinicPush.support')
-external JSString _pushSupport();
-@JS('clinicPush.enable')
-external JSPromise<JSString> _pushEnable(JSString key);
-@JS('clinicPush.current')
-external JSPromise<JSString> _pushCurrent();
-@JS('clinicPush.disable')
-external JSPromise<JSString> _pushDisable();
-@JS('clinicPush.test')
-external JSPromise<JSString> _pushTest();
 
 String _latin(String s) {
   const ar = '٠١٢٣٤٥٦٧٨٩';
@@ -9881,12 +9917,12 @@ class _RemindersPageState extends State<RemindersPage> {
 
   Future<void> load() async {
     try {
-      sup = Map<String, dynamic>.from(jsonDecode(_pushSupport().toDart));
+      sup = Map<String, dynamic>.from(jsonDecode(await pushSupportJson()));
     } catch (_) {
       sup = {'sw': false, 'push': false};
     }
     try {
-      final cur = (await _pushCurrent().toDart).toDart;
+      final cur = await pushCurrentJson();
       subscribed = cur.isNotEmpty && sup['perm'] == 'granted';
     } catch (_) {
       subscribed = false;
@@ -9920,8 +9956,8 @@ class _RemindersPageState extends State<RemindersPage> {
     }
     setState(() => busy = true);
     try {
-      final res = await _pushEnable(vapidKey.toJS).toDart;
-      final sub = Map<String, dynamic>.from(jsonDecode(res.toDart));
+      final res = await pushEnableJson(vapidKey);
+      final sub = Map<String, dynamic>.from(jsonDecode(res));
       await saveSubscription(sub);
       if (mounted) toast(context, L('تم تفعيل التذكيرات ✅', 'Reminders enabled ✅'));
     } catch (e) {
@@ -9937,7 +9973,7 @@ class _RemindersPageState extends State<RemindersPage> {
   Future<void> disable() async {
     setState(() => busy = true);
     try {
-      final ep = (await _pushDisable().toDart).toDart;
+      final ep = await pushDisableJson();
       if (ep.isNotEmpty) await sb.from('push_subscriptions').delete().eq('endpoint', ep);
     } catch (_) {}
     await load();
@@ -9946,7 +9982,7 @@ class _RemindersPageState extends State<RemindersPage> {
 
   Future<void> localTest() async {
     try {
-      await _pushTest().toDart;
+      await pushTestJson();
     } catch (e) {
       if (mounted) toast(context, L('التجربة فشلت: ', 'Test failed: ') + e.toString());
     }
@@ -10067,8 +10103,6 @@ class _RemindersPageState extends State<RemindersPage> {
 }
 
 // =================== NEW IN v7: doctor sets dose times, patient is asked to allow notifications ===================
-@JS('clinicPush.subscription')
-external JSPromise<JSString> _pushSubscription();
 
 Future<void> saveSubscription(Map<String, dynamic> sub) async {
   final keys = Map<String, dynamic>.from(sub['keys'] ?? {});
@@ -10078,14 +10112,8 @@ Future<void> saveSubscription(Map<String, dynamic> sub) async {
 // Shown on every app open while notifications are not enabled yet (and on iPhone, explains the Home Screen step).
 Future<void> shareAppLink(BuildContext context) async {
   try {
-    final nav = html.window.navigator;
-    final hasShare = jsu.getProperty<Object?>(nav, 'share') != null;
-    if (hasShare) {
-      await jsu.promiseToFuture<Object>(jsu.callMethod<Object>(nav, 'share', [
-        jsu.jsify({'title': 'د/ محمد العزب — عيادة أسنان', 'text': 'تطبيق العيادة', 'url': kAppLink})
-      ]));
-      return;
-    }
+    final ok = await shareText(title: 'د/ محمد العزب — عيادة أسنان', text: 'تطبيق العيادة', url: kAppLink);
+    if (ok) return;
   } catch (_) {}
   await Clipboard.setData(const ClipboardData(text: kAppLink));
   if (context.mounted) toast(context, L('اتنسخ لينك التطبيق', 'App link copied'));
@@ -10095,7 +10123,7 @@ Future<void> maybeAskPush(BuildContext context) async {
   try {
     Map<String, dynamic> sup;
     try {
-      sup = Map<String, dynamic>.from(jsonDecode(_pushSupport().toDart));
+      sup = Map<String, dynamic>.from(jsonDecode(await pushSupportJson()));
     } catch (_) {
       return;
     }
@@ -10104,7 +10132,7 @@ Future<void> maybeAskPush(BuildContext context) async {
     if (!(ios && !standalone) && !canPush) return;
     if (canPush && sup['perm'] == 'granted') {
       // Already allowed on this phone: make sure this account owns the subscription.
-      final s = (await _pushSubscription().toDart).toDart;
+      final s = await pushSubscriptionJson();
       if (s.isNotEmpty) {
         await saveSubscription(Map<String, dynamic>.from(jsonDecode(s)));
         return;
@@ -10143,8 +10171,8 @@ class _PushPromptSheetState extends State<PushPromptSheet> {
   Future<void> allow() async {
     setState(() => busy = true);
     try {
-      final res = await _pushEnable(vapidKey.toJS).toDart;
-      await saveSubscription(Map<String, dynamic>.from(jsonDecode(res.toDart)));
+      final res = await pushEnableJson(vapidKey);
+      await saveSubscription(Map<String, dynamic>.from(jsonDecode(res)));
       if (mounted) {
         toast(context, L('تم تفعيل التذكيرات ✅', 'Reminders enabled ✅'));
         Navigator.pop(context);
