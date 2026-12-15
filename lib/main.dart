@@ -7160,7 +7160,7 @@ class _PatientDetailState extends State<PatientDetail> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
-          title: Text(txt(p['full_name']), style: const TextStyle(fontWeight: FontWeight.w800)),
+          title: Text(txt(p['full_name']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)),
           backgroundColor: Colors.transparent,
           foregroundColor: kInk,
           elevation: 0,
@@ -7232,6 +7232,21 @@ class _PatientDetailState extends State<PatientDetail> {
               const Divider(height: 24, color: kLine),
               if (txt(p['allergies']).isNotEmpty) ...[Text('الحساسية: ' + txt(p['allergies'])), const SizedBox(height: 4)],
               Text('أمراض مزمنة: ' + (txt(p['chronic_conditions']).isEmpty ? 'لا يوجد' : txt(p['chronic_conditions']))),
+            ]),
+          ),
+          Panel(
+            onTap: resetPatientPassword,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(children: [
+              Container(padding: const EdgeInsets.all(8), decoration: BoxDecoration(color: kPrimary.withAlpha(24), shape: BoxShape.circle), child: const Icon(Icons.key_rounded, color: kPrimary, size: 20)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  mat.Text(L('باسورد جديد للمريض', 'New patient password'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 14)),
+                  mat.Text(L('يرجّع الباسورد لأول ٨ أرقام من موبايله', 'Resets it to the first 8 digits of the phone'), style: TextStyle(color: kMuted, fontSize: 11.5)),
+                ]),
+              ),
+              Icon(Icons.chevron_left_rounded, color: kMuted),
             ]),
           ),
           PatientQuickRow(key: ValueKey('qr' + p['id'].toString()), clinicId: widget.clinicId, patientId: p['id'].toString(), patient: p),
