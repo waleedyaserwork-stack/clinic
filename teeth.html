@@ -46,6 +46,13 @@ main{flex:1;display:flex;min-height:0;position:relative}
 .selsub{font-size:10px;color:var(--muted);margin-top:2px}
 .chipst{margin-inline-start:auto;font-size:10.5px;font-weight:800;padding:4px 9px;border-radius:999px}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:9px}
+.det{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.det input{font:inherit;font-size:11.5px;border:1px solid var(--line);border-radius:9px;padding:8px 9px;background:#FBFCFE;color:#111827}
+.det input:focus{outline:none;border-color:var(--pri);background:#fff}
+.hist{margin-top:9px;border-top:1px dashed var(--line);padding-top:8px}
+.hist .hh{font-size:10.5px;font-weight:800;color:#4B5563;margin-bottom:5px}
+.hist .hr{font-size:10.5px;color:#475569;line-height:1.65;padding:5px 0;border-bottom:1px solid #F1F3F7}
+.hist .hr:last-child{border-bottom:0}
 .acts button{font:inherit;font-size:10.5px;font-weight:700;border-radius:8px;padding:7px 3px;border:1px solid var(--line);
   background:#F8FAFC;color:#475569;cursor:pointer}
 .acts button.on{background:#EFEDFB;border-color:#D9D3F7;color:var(--priD);font-weight:800}
@@ -424,7 +431,13 @@ function renderSel(){
     '<div><div class="selnm">'+KIND[selFdi%10]+' '+(upper?'علوي':'سفلي')+' '+((Math.floor(selFdi/10)===1||Math.floor(selFdi/10)===4)?'أيمن':'شمال')+'</div>'+
     '<div class="selsub">FDI '+selFdi+' · ربع '+Math.floor(selFdi/10)+'</div></div>'+
     '<div class="chipst" style="background:'+ST_COL[st]+'22;color:#4B5563">'+ST_AR[st]+'</div></div>'+
-    '<div class="acts" id="acts"></div>';
+    '<div class="acts" id="acts"></div>'+
+    '<div class="det">'+
+      '<input id="dC" placeholder="شكوى السن (الزيارة دي)" value="'+esc(detOf(selFdi).complaint)+'">'+
+      '<input id="dN" placeholder="ملاحظة / تشخيص السن" value="'+esc(detOf(selFdi).note)+'">'+
+      '<input id="dP" placeholder="خطة العلاج" value="'+esc(detOf(selFdi).plan)+'">'+
+    '</div>'+
+    '<div class="hist" id="hist"></div>';
   var acts=el.querySelector('#acts');
   Object.keys(ST_AR).forEach(function(k){
     var b=document.createElement('button');
@@ -433,6 +446,16 @@ function renderSel(){
     b.addEventListener('click', function(){ sbSave(selFdi,k); paintTeeth(); layoutPanel(); render(); });
     acts.appendChild(b);
   });
+  var f0=selFdi;
+  [['dC','complaint'],['dN','note'],['dP','plan']].forEach(function(pair){
+    var inp=el.querySelector('#'+pair[0]);
+    if(!inp) return;
+    inp.addEventListener('input', function(){
+      detOf(f0)[pair[1]]=inp.value;
+      postDet();
+    });
+  });
+  loadHist(f0);
 }
 
 /* ---------- pick + orbit ---------- */
@@ -459,6 +482,38 @@ function pick(clientX, clientY){
   return best;
 }
 var down=null, dragged=false;
+/* تفاصيل كل سن في الزيارة الحالية */
+var DET={};
+function detOf(f){ return DET[f] || (DET[f]={complaint:'',note:'',plan:''}); }
+function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function postDet(){
+  post({type:'teeth-data', teeth:Object.keys(DET).map(function(f){
+    var d=DET[f];
+    return {tooth:String(f), status:stOf(+f), complaint:d.complaint, note:d.note, plan:d.plan, surfaces:null};
+  })});
+}
+function loadHist(f){
+  var box=document.getElementById('hist');
+  if(!box) return;
+  if(!SB){ box.innerHTML=''; return; }
+  box.innerHTML='<div class="hh">تاريخ السن</div><div class="hr">بيحمّل…</div>';
+  fetch(SB.url+'/rest/v1/visit_teeth?select=status,complaint,note,plan,created_at&patient_id=eq.'+encodeURIComponent(SB.pid)+'&tooth=eq.'+encodeURIComponent(String(f))+'&order=created_at.desc&limit=6',
+    {headers:{apikey:SB.key, Authorization:'Bearer '+SB.token}})
+   .then(function(r){ return r.ok? r.json(): []; })
+   .then(function(rows){
+     if(selFdi!==f) return;
+     if(!rows.length){ box.innerHTML='<div class="hh">تاريخ السن</div><div class="hr">أول مرة يتسجل فيها السن ده</div>'; return; }
+     box.innerHTML='<div class="hh">تاريخ السن ('+rows.length+')</div>'+rows.map(function(x){
+       var d=new Date(x.created_at), dt=d.getDate()+'/'+(d.getMonth()+1)+'/'+d.getFullYear();
+       var bits=[ST_AR[x.status]||x.status];
+       if(x.complaint) bits.push('شكوى: '+x.complaint);
+       if(x.note) bits.push(x.note);
+       if(x.plan) bits.push('خطة: '+x.plan);
+       return '<div class="hr"><b>'+dt+'</b> — '+esc(bits.join(' · '))+'</div>';
+     }).join('');
+   })
+   .catch(function(){ if(selFdi===f) box.innerHTML=''; });
+}
 canvas.addEventListener('pointerdown', function(e){
   if(e.cancelable) e.preventDefault();
   down={x:e.clientX,y:e.clientY,az:az,el:el}; dragged=false;
