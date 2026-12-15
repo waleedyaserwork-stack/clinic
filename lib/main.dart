@@ -696,6 +696,8 @@ String money(dynamic v) {
 }
 
 String gClinicName = '', gClinicAddress = '', gClinicPhone = '', gLastFee = '';
+// أسنان الزيارة الحالية كما جاية من الشارت (تُحفظ مع الكشف)
+List<Map<String, dynamic>> gChartTeeth = [];
 
 void printPrescription(Map v, String patientName) {
   final items = (v['prescription_items'] is List) ? v['prescription_items'] as List : [];
@@ -6908,6 +6910,14 @@ class _ChartBlockState extends State<ChartBlock> {
       if (data is! String) return;
       try {
         final m = jsonDecode(data) as Map;
+        if (m['type'] == 'teeth-data') {
+          final list = (m['teeth'] as List?) ?? const [];
+          gChartTeeth = [
+            for (final e in list)
+              if (e is Map) Map<String, dynamic>.from(e)
+          ];
+          return;
+        }
         if (m['type'] == 'teeth-height') {
           final v = (m['h'] as num).toDouble();
           if (v > 200 && v < 1400 && (h - v).abs() > 8 && mounted) setState(() => h = v);
@@ -7085,6 +7095,27 @@ class _AddVisitState extends State<AddVisit> {
         'paid_amount': double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0),
       }).select('id').single();
       gLastFee = fee.text.trim();
+      // سجل أسنان الزيارة: زيارة + سن + حالة + شكوى/ملاحظة/خطة
+      try {
+        final vid = v['id'];
+        final rows = gChartTeeth;
+        if (vid != null && rows.isNotEmpty) {
+          await sb.from('visit_teeth').insert([
+            for (final t in rows)
+              {
+                'visit_id': vid,
+                'clinic_id': widget.clinicId,
+                'patient_id': widget.patientId,
+                'tooth': (t['tooth'] ?? '').toString(),
+                'status': (t['status'] ?? 'healthy').toString(),
+                'complaint': (t['complaint'] ?? '').toString().trim().isEmpty ? null : t['complaint'],
+                'note': (t['note'] ?? '').toString().trim().isEmpty ? null : t['note'],
+                'plan': (t['plan'] ?? '').toString().trim().isEmpty ? null : t['plan'],
+              }
+          ]);
+        }
+        gChartTeeth = [];
+      } catch (_) {}
       final ex = [
         for (final x in extras)
           if (x.title.text.trim().isNotEmpty && (double.tryParse(x.amount.text.trim().replaceAll(',', '.')) ?? 0) > 0)
