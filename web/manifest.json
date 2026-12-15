@@ -1,6 +1,6 @@
 {
-    "name": "د/ محمد العزب — عيادة أسنان",
-    "short_name": "العزب",
+    "name": "عيادة د/ محمد العزب",
+    "short_name": "عيادة العزب",
     "description": "حجز وكشف ومتابعة عيادة د/ محمد العزب",
     "start_url": ".",
     "scope": ".",
@@ -39,5 +39,6 @@
             "type": "image/png",
             "purpose": "maskable"
         }
-    ]
+    ],
+    "id": "/clinic/"
 }
