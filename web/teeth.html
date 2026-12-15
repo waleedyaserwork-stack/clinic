@@ -98,6 +98,14 @@ addEventListener('load', reportH);
 addEventListener('resize', reportH);
 setTimeout(reportH, 400); setTimeout(reportH, 1500);
 addEventListener('pointerup', function(){ try{ parent.focus(); }catch(e){} });
+addEventListener('message', function(e){
+  var d=e.data;
+  try{ if(typeof d==='string') d=JSON.parse(d); }catch(err){ return; }
+  if(!d || d.type!=='chart-lock') return;
+  var c=document.getElementById('c');
+  if(c) c.style.pointerEvents = d.on ? 'none' : 'auto';
+  if(d.on){ down=null; dragged=false; }
+});
 addEventListener('wheel', function(e){
   if(e.ctrlKey||e.metaKey) return;
   post({type:'teeth-scroll', dy:e.deltaY, dx:e.deltaX});
@@ -147,7 +155,7 @@ renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.04;
 renderer.shadowMap.enabled=false;
 
-var scene=new THREE.Scene();
+var scene=new THREE.Scene(); window.__scene=scene;
 var pmrem=new THREE.PMREMGenerator(renderer);
 scene.environment=pmrem.fromScene(new THREE.RoomEnvironment(),0.05).texture;
 scene.add(new THREE.HemisphereLight(0xffffff,0xd3d8e2,.75));
@@ -184,6 +192,14 @@ new THREE.GLTFLoader().load('./upper_s.glb', function(gltf){
   reportH(); setTimeout(reportH,300); setTimeout(reportH,900);
   sbLoad();
   window.__teeth = teeth.map(function(t){ return {fdi:t.fdi, tris:t.tris}; });
+  window.__mesh = function(){
+    var r=canvas.getBoundingClientRect();
+    return teeth.map(function(t){
+      var g=t.mesh.geometry; g.computeBoundingBox();
+      var c=g.boundingBox.getCenter(new THREE.Vector3()).project(camera);
+      return {fdi:t.fdi, x:(c.x*.5+.5)*r.width, y:(-c.y*.5+.5)*r.height, tris:t.tris};
+    });
+  };
 }, undefined, function(e){
   document.getElementById('loading').textContent='مش قادر يحمّل الموديل';
   console.error(e);
@@ -197,57 +213,125 @@ function anchors3D(){
   return out;
 }
 
+function pushTri(bucket, a,b,c){
+  var pos=pushTri.pos, nor=pushTri.nor, uv=pushTri.uv;
+  for(var s=0;s<3;s++){
+    var vi=s===0?a:(s===1?b:c);
+    bucket.pos.push(pos.getX(vi),pos.getY(vi),pos.getZ(vi));
+    if(nor) bucket.nor.push(nor.getX(vi),nor.getY(vi),nor.getZ(vi));
+    if(uv) bucket.uv.push(uv.getX(vi),uv.getY(vi));
+  }
+}
 function splitToTeeth(src, root){
   var g=src.geometry, pos=g.attributes.position, nor=g.attributes.normal, uv=g.attributes.uv;
+  pushTri.pos=pos; pushTri.nor=nor; pushTri.uv=uv;
   var idx=g.index?g.index.array:null;
   var triN=idx?idx.length/3:pos.count/3;
   var gi=function(i){ return idx?idx[i]:i; };
   var mat=src.material;
 
-  /* عيّنة من صورة الخام عشان نعرف الضرس من اللثة */
-  var data=null;
+  /* عيّنة من صورة الخام: الضرس أبيض (تشبّع لوني قليل)، اللثة وردي (تشبّع عالي) */
+  var data=null, TS=512;
   try{
-    var img=mat.map.image, cw=256, ch=256;
-    var cv=document.createElement('canvas'); cv.width=cw; cv.height=ch;
-    var cx=cv.getContext('2d'); cx.drawImage(img,0,0,cw,ch);
-    data=cx.getImageData(0,0,cw,ch).data;
+    var img=mat.map.image;
+    var cv=document.createElement('canvas'); cv.width=TS; cv.height=TS;
+    var cx=cv.getContext('2d'); cx.drawImage(img,0,0,TS,TS);
+    data=cx.getImageData(0,0,TS,TS).data;
   }catch(e){ console.warn('tex',e); }
 
-  var A=anchors3D();
-  var groups={}, gum={pos:[],nor:[],uv:[]};
+  /* ١) بيانات كل مثلث + هل هو ضرس */
+  var TX=new Float32Array(triN), TY=new Float32Array(triN), TZ=new Float32Array(triN), IS=new Uint8Array(triN);
   for(var t=0;t<triN;t++){
     var a=gi(t*3), b=gi(t*3+1), c=gi(t*3+2);
-    var tx=(pos.getX(a)+pos.getX(b)+pos.getX(c))/3;
-    var ty=(pos.getY(a)+pos.getY(b)+pos.getY(c))/3;
-    var tz=(pos.getZ(a)+pos.getZ(b)+pos.getZ(c))/3;
-    var isTooth=true;
+    TX[t]=(pos.getX(a)+pos.getX(b)+pos.getX(c))/3;
+    TY[t]=(pos.getY(a)+pos.getY(b)+pos.getY(c))/3;
+    TZ[t]=(pos.getZ(a)+pos.getZ(b)+pos.getZ(c))/3;
+    var ok=true;
     if(data && uv){
       var u=(uv.getX(a)+uv.getX(b)+uv.getX(c))/3, v=(uv.getY(a)+uv.getY(b)+uv.getY(c))/3;
-      var px=Math.min(255,Math.max(0,Math.round(u*255))), py=Math.min(255,Math.max(0,Math.round((1-v)*255)));
-      var o=(py*256+px)*4, r=data[o], gg=data[o+1], bb=data[o+2];
+      var px=Math.min(TS-1,Math.max(0,Math.round(u*(TS-1)))), py=Math.min(TS-1,Math.max(0,Math.round(v*(TS-1))));
+      var o=(py*TS+px)*4, r=data[o], gg=data[o+1], bb=data[o+2];
       var mx=Math.max(r,gg,bb), mn=Math.min(r,gg,bb);
-      isTooth = (mx/255 > .62) && ((mx-mn)/Math.max(mx,1)) < .30;
+      ok = (mx/255 > .60) && ((mx-mn)/Math.max(mx,1)) < .22;
     }
+    IS[t]= ok ? 1 : 0;
+  }
+
+  /* ٢) ضبط مكان كل سن من نفس المجسّم (جدول الأسنان القديم مش متظبط في y) */
+  var A=[];
+  ANCH.upper.forEach(function(p,i){ A.push({fdi:UPL[i], upper:true, x:p[0], y:p[1], z:p[2], n:0, sy:0}); });
+  ANCH.lower.forEach(function(p,i){ A.push({fdi:LOL[i], upper:false, x:p[0], y:p[1], z:p[2], n:0, sy:0}); });
+  var CAL=0.11, CAL2=CAL*CAL;
+  for(var t2=0;t2<triN;t2++){
+    if(!IS[t2]) continue;
+    for(var k2=0;k2<A.length;k2++){
+      var q=A[k2];
+      if(q.upper ? TY[t2]<=0 : TY[t2]>=0) continue;
+      var dx=TX[t2]-q.x, dz=TZ[t2]-q.z;
+      if(dx*dx+dz*dz<=CAL2){ q.n++; q.sy+=TY[t2]; }
+    }
+  }
+  A.forEach(function(q){ if(q.n>=8) q.y=q.sy/q.n; });
+
+  /* ٣) نظبّط مراكز الأسنان على المجسّم نفسه: كل مثلث بيروح لأقرب مركز،
+     والمركز بيتحرّك لمتوسط مثلثاته، لغاية ما يستقر على السن الحقيقي */
+  var asg=new Int16Array(triN).fill(-1);
+  for(var it=0; it<14; it++){
+    var sx=new Float64Array(A.length), sy=new Float64Array(A.length), sz=new Float64Array(A.length), sn=new Int32Array(A.length);
+    for(var t4=0;t4<triN;t4++){
+      if(!IS[t4]) continue;
+      var bi=-1, bd2=1e9;
+      for(var k4=0;k4<A.length;k4++){
+        var dx4=TX[t4]-A[k4].x, dy4=TY[t4]-A[k4].y, dz4=TZ[t4]-A[k4].z;
+        var d4=dx4*dx4+dy4*dy4+dz4*dz4;
+        if(d4<bd2){ bd2=d4; bi=k4; }
+      }
+      asg[t4]=bi;
+      sx[bi]+=TX[t4]; sy[bi]+=TY[t4]; sz[bi]+=TZ[t4]; sn[bi]++;
+    }
+    for(var k5=0;k5<A.length;k5++){
+      if(sn[k5]>=4){ A[k5].x=sx[k5]/sn[k5]; A[k5].y=sy[k5]/sn[k5]; A[k5].z=sz[k5]/sn[k5]; }
+    }
+  }
+
+  /* ٤) كل قشرة متصلة في المجسّم تاخد سن واحد بالتصويت — عشان مفيش سن يتلوّن بنصين */
+  var vp=new Int32Array(pos.count);
+  for(var v0=0;v0<pos.count;v0++) vp[v0]=v0;
+  function vfind(x){ while(vp[x]!==x){ vp[x]=vp[vp[x]]; x=vp[x]; } return x; }
+  function vuni(x,y){ x=vfind(x); y=vfind(y); if(x!==y) vp[y]=x; }
+  for(var t5=0;t5<triN;t5++){ vuni(gi(t5*3),gi(t5*3+1)); vuni(gi(t5*3+1),gi(t5*3+2)); }
+  var votes={};
+  for(var t6=0;t6<triN;t6++){
+    if(!IS[t6]) continue;
+    var sh=vfind(gi(t6*3));
+    var vv=votes[sh]||(votes[sh]={});
+    var a6=asg[t6];
+    vv[a6]=(vv[a6]||0)+1;
+  }
+  var shPick={};
+  Object.keys(votes).forEach(function(sh){
+    var vv=votes[sh], bestK=-1, bestN=-1;
+    Object.keys(vv).forEach(function(k){ if(vv[k]>bestN){ bestN=vv[k]; bestK=+k; } });
+    shPick[sh]=bestK;
+  });
+
+  /* ٥) التقسيم النهائي: كل مثلث ضرس لأقرب سن (أو لسن قشرته)، وأي حاجة تانية لثة */
+  var groups={}, gum={pos:[],nor:[],uv:[]}, far=0, toothTris=0;
+  for(var t3=0;t3<triN;t3++){
+    var a3=gi(t3*3), b3=gi(t3*3+1), c3=gi(t3*3+2);
     var bucket=gum;
-    if(isTooth){
-      var best=null, bd=1e9;
-      if(Math.abs(ty) <= 0.27){
-        for(var k=0;k<A.length;k++){
-          var d=(tx-A[k].p.x)*(tx-A[k].p.x)+(ty-A[k].p.y)*(ty-A[k].p.y)+(tz-A[k].p.z)*(tz-A[k].p.z);
-          if(d<bd){ bd=d; best=A[k].fdi; }
-        }
-      }
-      if(best!==null && bd <= 0.235*0.235){
-        if(!groups[best]) groups[best]={pos:[],nor:[],uv:[]};
-        bucket=groups[best];
+    if(IS[t3]){
+      toothTris++;
+      var bi3=asg[t3];
+      var shp=shPick[vfind(gi(t3*3))];
+      if(shp!==undefined && shp>=0) bi3=shp;
+      if(bi3>=0){
+        var fdi3=A[bi3].fdi;
+        if(!groups[fdi3]) groups[fdi3]={pos:[],nor:[],uv:[]};
+        bucket=groups[fdi3];
       }
     }
-    for(var s=0;s<3;s++){
-      var vi=s===0?a:(s===1?b:c);
-      bucket.pos.push(pos.getX(vi),pos.getY(vi),pos.getZ(vi));
-      if(nor) bucket.nor.push(nor.getX(vi),nor.getY(vi),nor.getZ(vi));
-      if(uv) bucket.uv.push(uv.getX(vi),uv.getY(vi));
-    }
+    pushTri(bucket, a3,b3,c3);
   }
 
   function build(buf){
@@ -274,9 +358,11 @@ function splitToTeeth(src, root){
     teeth.push({fdi:+fdi, mesh:mesh, tris:groups[fdi].pos.length/9});
   });
   paintTeeth();
-  window.__cent = teeth.map(function(t){ var g=t.mesh.geometry; g.computeBoundingBox(); var c=g.boundingBox.getCenter(new THREE.Vector3()); return t.fdi+':'+c.x.toFixed(2)+','+c.y.toFixed(2)+','+c.z.toFixed(2); });
-  window.__parts = {gum: !!gumMesh, teeth: teeth.length};
+  window.__cent = teeth.map(function(t){ var gg2=t.mesh.geometry; gg2.computeBoundingBox(); var cc=gg2.boundingBox.getCenter(new THREE.Vector3()); return t.fdi+':'+cc.x.toFixed(2)+','+cc.y.toFixed(2)+','+cc.z.toFixed(2); });
+  window.__r = render;
+  window.__parts = {gum: !!gumMesh, teeth: teeth.length, toothTris: toothTris, far: far, anchors: A.map(function(q){ return q.fdi+'@'+q.y.toFixed(2); })};
   if(location.search.indexOf('dbg')>=0){
+    if(gumMesh) gumMesh.material.color.setHex(0x22cc55);
     teeth.forEach(function(t){
       var hue=(t.fdi*47)%360;
       t.mesh.material.color.setHSL(hue/360,.65,.55);
@@ -350,8 +436,21 @@ function pick(clientX, clientY){
   ndc.x=((clientX-r.left)/r.width)*2-1;
   ndc.y=-((clientY-r.top)/r.height)*2+1;
   ray.setFromCamera(ndc,camera);
-  var hits=ray.intersectObjects(teeth.map(function(t){ return t.mesh; }), false);
-  return hits.length? hits[0].object.userData.fdi : null;
+  var objs=teeth.map(function(t){ return t.mesh; });
+  if(gumMesh) objs.push(gumMesh);
+  var hits=ray.intersectObjects(objs, false);
+  if(!hits.length) return null;
+  var hit=hits[0];
+  if(hit.object && hit.object.userData && hit.object.userData.fdi!=null) return hit.object.userData.fdi;
+  // ضرب اللثة أو أي جزء مش تابع لسن: نختار أقرب سن للنقطة اللي اتضربت
+  var pt=hit.point, best=null, bd=1e9;
+  teeth.forEach(function(t){
+    t.mesh.geometry.computeBoundingBox();
+    var c=t.mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
+    var d=c.distanceToSquared(pt);
+    if(d<bd){ bd=d; best=t.fdi; }
+  });
+  return best;
 }
 var down=null, dragged=false;
 canvas.addEventListener('pointerdown', function(e){

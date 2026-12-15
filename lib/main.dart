@@ -420,6 +420,15 @@ class HomeTopBar extends StatelessWidget {
 }
 
 // Curved-notch bottom bar. The selected icon sits in a raised circle that slides between tabs.
+class StaffBlocked extends StatelessWidget {
+  const StaffBlocked({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0),
+        body: const Empty(Icons.lock_outline_rounded, 'الشاشة دي للدكتور بس'),
+      );
+}
+
 class NavItem {
   final IconData icon;
   final String label;
@@ -2411,7 +2420,6 @@ class _StaffShellState extends State<StaffShell> {
             it(Icons.add_card_rounded, 'تحصيل جديد', 'New payment', StaffNewPayment(clinicId: cid)),
             it(Icons.account_balance_wallet_rounded, 'المديونيات والأقساط', 'Debts', DebtsPage(clinicId: cid)),
             it(Icons.receipt_long_rounded, 'قائمة الأسعار', 'Price list', ProceduresPage(clinic: widget.clinic)),
-            it(Icons.receipt_long_rounded, 'آخر تحصيلاتي', 'My collections', MyPayments(clinicId: cid)),
             const Divider(height: 1),
             Padding(padding: const EdgeInsets.all(8), child: Row(children: [const LangToggle(), const Spacer(), logoutButton(context)])),
           ]),
@@ -4328,7 +4336,13 @@ class _TeethPageState extends State<TeethPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+   Widget build(BuildContext context) {
+     // السكرتيرة ملهاش دعوة بالكشف ولا بالشارت ولا بالتقويم.
+     if (gStaffMode) return const StaffBlocked();
+     return _buildPage(context);
+   }
+   
+   Widget _buildPage(BuildContext context) => Scaffold(
         appBar: AppBar(title: mat.Text(txt(widget.patient['full_name']), style: const TextStyle(fontWeight: FontWeight.w800)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
         floatingActionButton: FloatingActionButton.extended(onPressed: () => addPlan(), icon: const Icon(Icons.add_rounded), label: mat.Text(L('خطة علاج', 'New plan'))),
         body: Focus(
@@ -6307,8 +6321,8 @@ class _PatientsTabState extends State<PatientsTab> {
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Row(children: [
                                 Flexible(child: Text(txt(p['full_name']), overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk))),
-                                if (hasOrtho.contains(txt(p['id']))) miniIcon(Icons.sentiment_satisfied_alt_rounded, const Color(0xFF7C3AED), L('تقويم', 'Ortho'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: p as Map)))),
-                                if (hasTeeth.contains(txt(p['id']))) miniIcon(Icons.healing_rounded, kPrimary, L('ماكيت الأسنان', 'Tooth chart'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => TeethPage(clinicId: widget.clinicId, patient: p as Map)))),
+                                if (!gStaffMode && hasOrtho.contains(txt(p['id']))) miniIcon(Icons.sentiment_satisfied_alt_rounded, const Color(0xFF7C3AED), L('تقويم', 'Ortho'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => OrthoPage(clinicId: widget.clinicId, patient: p as Map)))),
+                                if (!gStaffMode && hasTeeth.contains(txt(p['id']))) miniIcon(Icons.healing_rounded, kPrimary, L('ماكيت الأسنان', 'Tooth chart'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => TeethPage(clinicId: widget.clinicId, patient: p as Map)))),
                                 if (hasDebt.contains(txt(p['id']))) miniIcon(Icons.account_balance_wallet_rounded, kCoral, L('عليه فلوس', 'Has balance'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => PatientDetail(p: p, clinicId: widget.clinicId)))),
                               ]),
                               Text(txt(p['phone']) + '  •  ' + L('${visitsOf(p as Map)} زيارة', '${visitsOf(p)} visits'), style: TextStyle(color: kMuted)),
@@ -6596,14 +6610,15 @@ class _PatientDetailState extends State<PatientDetail> {
           elevation: 0,
           scrolledUnderElevation: 0,
           actions: [
-            IconButton(
-              tooltip: 'حذف المريض',
-              icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626)),
-              onPressed: deletePatient,
-            ),
+            if (!gStaffMode)
+              IconButton(
+                tooltip: 'حذف المريض',
+                icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFDC2626)),
+                onPressed: deletePatient,
+              ),
           ],
         ),
-        floatingActionButton: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+        floatingActionButton: gStaffMode ? null : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
           FloatingActionButton.extended(
             heroTag: 'chartVisit',
             backgroundColor: kSurface,
@@ -7159,7 +7174,13 @@ class _AddVisitState extends State<AddVisit> {
       );
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+   Widget build(BuildContext context) {
+     // السكرتيرة ملهاش دعوة بالكشف ولا بالشارت ولا بالتقويم.
+     if (gStaffMode) return const StaffBlocked();
+     return _buildPage(context);
+   }
+   
+   Widget _buildPage(BuildContext context) => Scaffold(
         appBar: AppBar(
           title: Text('كشف: ' + widget.patientName, style: const TextStyle(fontWeight: FontWeight.w800)),
           backgroundColor: Colors.transparent,
@@ -9480,7 +9501,13 @@ class _OrthoPageState extends State<OrthoPage> {
       );
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+   Widget build(BuildContext context) {
+     // السكرتيرة ملهاش دعوة بالكشف ولا بالشارت ولا بالتقويم.
+     if (gStaffMode) return const StaffBlocked();
+     return _buildPage(context);
+   }
+   
+   Widget _buildPage(BuildContext context) => Scaffold(
         appBar: AppBar(title: mat.Text(L('تقويم: ', 'Ortho: ') + txt(widget.patient['full_name']), style: const TextStyle(fontWeight: FontWeight.w800)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0),
         body: FutureBuilder<Map<String, dynamic>?>(
           future: f,
