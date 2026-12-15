@@ -368,6 +368,24 @@ new THREE.GLTFLoader().load('./upper_s.glb', function(gltf){
     return out.slice(0,12);
   };
   window.__setView = function(a,e){ az=a; el=e; updateCam(); render(); };
+
+  /* تشخيص اللون: مين الأسنان اللي اتغيّر لونها بعد الدوسة */
+  window.__colors = function(){
+    return teeth.map(function(t){
+      var m=t.mesh.material;
+      return {fdi:t.fdi, color:m.color.getHex(), emissive:(m.emissive? m.emissive.getHex():null), matId:t.mesh.material.uuid};
+    });
+  };
+  window.__sharedMats = function(){
+    var seen={}, dup=[];
+    teeth.forEach(function(t){
+      var id=t.mesh.material.uuid;
+      if(seen[id]) dup.push(t.fdi+'='+seen[id]); else seen[id]=t.fdi;
+    });
+    var gumId = gumMesh? gumMesh.material.uuid : null;
+    return {dup:dup, gumShares: gumId && !!seen[gumId], n:teeth.length};
+  };
+  window.__clearSel = function(){ selFdi=null; paintTeeth(); render(); };
   window.__mesh = function(){
     var r=canvas.getBoundingClientRect();
     var nd=new THREE.Vector2(), rc=new THREE.Raycaster();
@@ -566,11 +584,22 @@ function splitToTeeth(src, root){
     var sm2=smoothArr(scnt, Math.max(1,Math.round(0.30/sbw)));
     var score=new Float64Array(SB);
     for(var b7=0;b7<SB;b7++) score[b7]=sm1[b7]-sm2[b7];
-    /* الحدود الابتدائية من العرض التشريحي لكل سن */
+    /* الحدود من العرض التشريحي لكل سن، بس على مساحة السطح مش على طول القوس:
+       القوس نفسه مش متساوي التوزيع، فبنقسم عدد المثلثات بنسبة عرض كل سن.
+       ده بيمنع إن سن يطلع ضعف حجم اللي جنبه. */
     var wid=[], tot=0;
     for(var i5=0;i5<16;i5++){ var wv=(i5<8)? TOOTH_W[8-i5] : TOOTH_W[i5-7]; wid.push(wv); tot+=wv; }
-    var edges=[smin], accw=0;
-    for(var i6=0;i6<15;i6++){ accw+=wid[i6]; edges.push(smin+accw/tot*(smax-smin)); }
+    var ordIdx=[]; for(var oi=0;oi<n;oi++) ordIdx.push(oi);
+    ordIdx.sort(function(a,b){ return sOf[a]-sOf[b]; });
+    var edges=[smin], accw=0, ci=0;
+    for(var i6=0;i6<15;i6++){
+      accw+=wid[i6];
+      var want=Math.round(accw/tot*n);
+      if(want<ci+1) want=ci+1;
+      if(want>n-1) want=n-1;
+      ci=want;
+      edges.push(sOf[ordIdx[ci]]);
+    }
     edges.push(smax);
     /* تزحلق كل حد لأقرب وادي (شق بين سنين) جوه ±0.035 */
     var SNAP=0.035;

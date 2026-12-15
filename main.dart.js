@@ -57120,7 +57120,7 @@ if(q.d<280)return r}q.d=u.t.charCodeAt((q.d&-4)+18)
 return s}}
 A.b8M.prototype={
 $1(a){var s,r=document.createElement("iframe")
-r.src="teeth.html"
+r.src="teeth.html?v=6"
 s=r.style
 s.border="none"
 s=r.style
