@@ -90,7 +90,7 @@ Future<void> main() async {
   // 3D tooth chart page: a standalone file that ships next to the app (web/teeth.html).
   ui_web.platformViewRegistry.registerViewFactory('teeth-chart-3d', (int viewId) {
     final f = html.IFrameElement()
-      ..src = 'teeth.html'
+      ..src = 'teeth.html?v=6'
       ..style.border = 'none'
       ..style.width = '100%'
       ..style.height = '100%'
