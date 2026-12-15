@@ -436,7 +436,7 @@ class NotchNav extends StatelessWidget {
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final bottom = MediaQuery.of(context).padding.bottom;
     return SizedBox(
-      height: 80 + bottom,
+      height: 88 + bottom,
       child: LayoutBuilder(builder: (context, c) {
         final w = c.maxWidth;
         final n = items.length;
@@ -450,13 +450,13 @@ class NotchNav extends StatelessWidget {
           duration: const Duration(milliseconds: 380),
           curve: Curves.easeOutCubic,
           builder: (context, x, _) => Stack(clipBehavior: Clip.none, children: [
-            Positioned(left: 0, right: 0, top: 0, height: 80 + bottom, child: CustomPaint(painter: _NotchPainter(x))),
+            Positioned(left: 0, right: 0, top: 0, height: 88 + bottom, child: CustomPaint(painter: _NotchPainter(x))),
             Positioned(
-              left: x - 31,
-              top: -26,
+              left: x - 29,
+              top: -24,
               child: Container(
-                width: 62,
-                height: 62,
+                width: 58,
+                height: 58,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: const LinearGradient(colors: [Color(0xFF2F5BD8), kPrimary], begin: Alignment.topRight, end: Alignment.bottomLeft),
@@ -475,14 +475,14 @@ class NotchNav extends StatelessWidget {
                 left: xOf(i) - w / n / 2,
                 width: w / n,
                 top: 0,
-                height: 80,
+                height: 88,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => onTap(i),
                   child: Column(children: [
-                    const SizedBox(height: 26),
+                    const SizedBox(height: 32),
                     Opacity(opacity: i == index ? 0 : 1, child: Icon(items[i].icon, color: const Color(0xFF8792AD), size: 23)),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 6),
                     mat.Text(tr(items[i].label),
                         maxLines: 1,
                         style: TextStyle(fontSize: 11, fontWeight: i == index ? FontWeight.w800 : FontWeight.w600, color: i == index ? kPrimary : const Color(0xFF8792AD))),
@@ -1659,7 +1659,10 @@ class _RoleRouterState extends State<RoleRouter> {
             );
           }
           final d = s.data!;
-          if (d['member'] != null && d['member']['role'] == 'staff') return StaffShell(clinic: d['clinic']);
+          if (d['member'] != null && d['member']['role'] == 'staff') {
+            gStaffMode = true;
+            return StaffShell(clinic: d['clinic']);
+          }
           if (d['member'] != null) {
             if (gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now())) {
               return SubscriptionLock(clinic: d['clinic'], onPaid: _reload);
@@ -1676,6 +1679,8 @@ double gDefaultFee = 0;
 DateTime? gPaidUntil;
 // Platform owner: the only role that confirms subscription payments.
 bool gIsPlatformAdmin = false;
+// Secretary mode: the same screens, without the exam/chart buttons.
+bool gStaffMode = false;
 int get gDaysLeft {
   if (gPaidUntil == null) return 999;
   final now = DateTime.now();
@@ -1795,6 +1800,537 @@ class _PaymentSheetState extends State<PaymentSheet> {
 }
 
 // ---------- secretary ----------
+// التشخيص من الشارت: بيتحسب مرة وبيتخزن، عشان شاشة الزيارة تفتح والتشخيص جاهز.
+final Map<String, String> gDiagCache = {};
+
+Future<String> chartDiagnosis(String patientId) async {
+  final rows = List<dynamic>.from(await sb.from('tooth_status').select('tooth, status, surfaces').eq('patient_id', patientId));
+  final byStatus = <String, Set<String>>{};
+  void add(String st, String tooth) {
+    if (st.isEmpty || st == 'healthy' || tooth.isEmpty) return;
+    if (!kToothStatus.containsKey(st)) return;
+    byStatus.putIfAbsent(st, () => <String>{}).add(tooth);
+  }
+
+  for (final r in rows) {
+    final tooth = txt(r['tooth']);
+    add(txt(r['status']), tooth);
+    final sf = r['surfaces'];
+    Map? sm;
+    if (sf is Map) {
+      sm = sf;
+    } else if (sf is String && sf.trim().startsWith('{')) {
+      try {
+        final d = jsonDecode(sf);
+        if (d is Map) sm = d;
+      } catch (_) {}
+    }
+    sm?.forEach((k, v) {
+      if (v is String) add(v, tooth);
+    });
+  }
+  if (byStatus.isEmpty) return '';
+  const order = ['cavity', 'root_canal', 'extraction', 'filling', 'crown', 'implant', 'missing'];
+  final keys = byStatus.keys.toList()
+    ..sort((a, b) {
+      final ia = order.indexOf(a), ib = order.indexOf(b);
+      return (ia < 0 ? 99 : ia).compareTo(ib < 0 ? 99 : ib);
+    });
+  final parts = <String>[];
+  for (final k in keys) {
+    final teeth = byStatus[k]!.toList()..sort((a, b) => (int.tryParse(a) ?? 0).compareTo(int.tryParse(b) ?? 0));
+    final label = L(kToothStatus[k]?[0] as String? ?? k, kToothStatus[k]?[1] as String? ?? k);
+    parts.add(label + ': ' + teeth.join('، '));
+  }
+  return parts.join('  ·  ');
+}
+
+// =================== داشبورد السكرتيرة (بند ١٤) ===================
+class SecretaryHome extends StatefulWidget {
+  final Map clinic;
+  const SecretaryHome({super.key, required this.clinic});
+  @override
+  State<SecretaryHome> createState() => _SecretaryHomeState();
+}
+
+class _SecretaryHomeState extends State<SecretaryHome> {
+  late Future<Map<String, dynamic>> f;
+  bool busy = false;
+  String get cid => widget.clinic['id'].toString();
+
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<Map<String, dynamic>> load() async {
+    final n = DateTime.now();
+    final today = DateTime(n.year, n.month, n.day);
+    final yest = DateTime(n.year, n.month, n.day - 1);
+    final appts = await loadTodayAppts();
+    final pats = await sb.from('patients').select('id').eq('clinic_id', cid);
+    final vis = await sb.from('visits').select('id').eq('clinic_id', cid).gte('visit_date', DateTime(n.year, n.month, 1).toUtc().toIso8601String());
+    final s0 = DateTime(n.year, n.month, n.day - 29);
+    List<dynamic> wv = [], wp = [], wc = [];
+    try {
+      wv = List<dynamic>.from(await sb.from('visits').select('visit_date, appointment_id, fee, paid, paid_amount').eq('clinic_id', cid).gte('visit_date', s0.toUtc().toIso8601String()));
+      wp = List<dynamic>.from(await sb.from('payments').select('created_at, amount, voided, appointment_id').eq('clinic_id', cid).gte('created_at', s0.toUtc().toIso8601String()));
+      wc = List<dynamic>.from(await sb.from('patient_charges').select('created_at, title, amount, paid_amount').eq('clinic_id', cid).gte('created_at', s0.toUtc().toIso8601String()));
+    } catch (_) {}
+    final payAppts = {for (final x in wp) if (x['voided'] != true && x['appointment_id'] != null) txt(x['appointment_id'])};
+    final days = List<double>.filled(7, 0);
+    final start = DateTime(n.year, n.month, n.day - 6);
+    double collected = 0;
+    void add(dynamic ts, double a) {
+      if (ts == null) return;
+      final d = dt(ts);
+      final dd = DateTime(d.year, d.month, d.day);
+      final idx = dd.difference(start).inDays;
+      if (idx >= 0 && idx < 7) days[idx] += a;
+      if (dd == today) collected += a;
+    }
+
+    final svc = <String, double>{};
+    for (final v in wv) {
+      if (!payAppts.contains(txt(v['appointment_id']))) add(v['visit_date'], vPaid(v));
+    }
+    for (final x in wp) {
+      if (x['voided'] != true) add(x['created_at'], amt(x['amount']));
+    }
+    for (final x in wc) {
+      add(x['created_at'], amt(x['paid_amount']));
+      final t = txt(x['title']).split(' - ').first.trim();
+      if (t.isNotEmpty) svc[t] = (svc[t] ?? 0) + amt(x['amount']);
+    }
+    final top = svc.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+
+    double expToday = 0;
+    try {
+      final ex = List<dynamic>.from(await sb.from('clinic_expenses').select('amount, spent_on').eq('clinic_id', cid).gte('spent_on', isoDate(start)));
+      for (final e in ex) {
+        if (txt(e['spent_on']).startsWith(isoDate(today))) expToday += amt(e['amount']);
+      }
+    } catch (_) {}
+
+    Map? dr, prev;
+    try {
+      final rows = List<dynamic>.from(await sb.from('cash_drawer').select('*').eq('clinic_id', cid).gte('day', isoDate(yest)));
+      for (final r in rows) {
+        if (txt(r['day']).startsWith(isoDate(today))) dr = r as Map;
+        if (txt(r['day']).startsWith(isoDate(yest))) prev = r as Map;
+      }
+    } catch (_) {}
+    final opening = dr != null ? amt(dr['opening']) : (prev != null && prev['closing'] != null ? amt(prev['closing']) : 0.0);
+
+    double debt = 0;
+    int debtN = 0;
+    try {
+      final ch = List<dynamic>.from(await sb.from('patient_charges').select('patient_id, amount, paid_amount').eq('clinic_id', cid).limit(5000));
+      final per = <String, double>{};
+      for (final x in ch) {
+        final k = txt(x['patient_id']);
+        per[k] = (per[k] ?? 0) + amt(x['amount']) - amt(x['paid_amount']);
+      }
+      for (final e in per.entries) {
+        if (e.value > 0.5) {
+          debt += e.value;
+          debtN++;
+        }
+      }
+    } catch (_) {}
+
+    int procs = 0;
+    double chair = 0;
+    try {
+      final pr = List<dynamic>.from(await sb.from('procedures').select('price').eq('clinic_id', cid));
+      procs = pr.length;
+      final c = await sb.from('clinics').select('chair_minute_cost').eq('id', cid).maybeSingle();
+      chair = c == null ? 0 : amt(c['chair_minute_cost']);
+    } catch (_) {}
+
+    return {
+      'appts': appts,
+      'patients': (pats as List).length,
+      'monthVisits': (vis as List).length,
+      'days': days,
+      'collected': collected,
+      'top': top.take(4).toList(),
+      'expToday': expToday,
+      'opening': opening,
+      'closed': dr != null && dr['closed_at'] != null,
+      'debt': debt,
+      'debtN': debtN,
+      'procs': procs,
+      'chair': chair,
+    };
+  }
+
+  void reload() => setState(() => f = load());
+
+  Future<void> go(Widget page) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    reload();
+  }
+
+  Future<void> setOpening(num v) async {
+    setState(() => busy = true);
+    try {
+      final today = isoDate(DateTime.now());
+      final ex = List<dynamic>.from(await sb.from('cash_drawer').select('id').eq('clinic_id', cid).eq('day', today));
+      if (ex.isEmpty) {
+        await sb.from('cash_drawer').insert({'clinic_id': cid, 'day': today, 'opening': v, 'created_by': sb.auth.currentUser?.id});
+      } else {
+        await sb.from('cash_drawer').update({'opening': v}).eq('id', ex.first['id']);
+      }
+      if (mounted) toast(context, L('اتحفظ رصيد الافتتاح', 'Opening balance saved'));
+    } catch (e) {
+      if (mounted) toast(context, L('مش قادر أحفظ: ', "Couldn't save: ") + e.toString());
+    }
+    if (mounted) {
+      setState(() => busy = false);
+      f = load();
+    }
+  }
+
+  Future<void> askOpening(num current) async {
+    final c = TextEditingController(text: current == 0 ? '' : current.toStringAsFixed(0));
+    final v = await showDialog<num>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('رصيد افتتاحي للدرج', 'Drawer opening balance'), style: const TextStyle(fontWeight: FontWeight.w800)),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextField(controller: c, keyboardType: TextInputType.number, decoration: deco(L('المبلغ', 'Amount'), Icons.payments_outlined)),
+          const SizedBox(height: 8),
+          Text(L('ده اللي في الدرج أول اليوم. سايبه فاضي = صفر.', 'Cash in the drawer at the start of the day. Empty = zero.'), style: TextStyle(color: kMuted, fontSize: 12)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: mat.Text(L('إلغاء', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, amt(c.text)), child: mat.Text(L('حفظ', 'Save'))),
+        ],
+      ),
+    );
+    if (v != null) await setOpening(v);
+  }
+
+  Future<void> closeDay(Map<String, dynamic> d) async {
+    final opening = amt(d['opening']);
+    final closing = opening + amt(d['collected']) - amt(d['expToday']);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(L('إقفال اليوم؟', 'Close the day?'), style: const TextStyle(fontWeight: FontWeight.w800)),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(L('الدرج فيه دلوقتي ', 'The drawer holds ') + money(closing) + L(' ج', ' EGP'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+          const SizedBox(height: 8),
+          Text(L('بعد الإقفال اليوم ميتعدلش تاني، والرصيد ده هو الافتتاحي لبكرة.', "After closing, the day cannot be edited, and this becomes tomorrow's opening balance."), style: TextStyle(color: kMuted, fontSize: 12, height: 1.5)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لا', 'No'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('أيوه، إقفال', 'Close it'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => busy = true);
+    try {
+      final n = DateTime.now();
+      final today = isoDate(n);
+      final tomorrow = isoDate(DateTime(n.year, n.month, n.day + 1));
+      final rows = List<dynamic>.from(await sb.from('cash_drawer').select('id').eq('clinic_id', cid).eq('day', today));
+      final payload = {'closed_at': DateTime.now().toUtc().toIso8601String(), 'closing': closing, 'closed_by': sb.auth.currentUser?.id};
+      if (rows.isEmpty) {
+        await sb.from('cash_drawer').insert({'clinic_id': cid, 'day': today, 'opening': opening, 'created_by': sb.auth.currentUser?.id, ...payload});
+      } else {
+        await sb.from('cash_drawer').update(payload).eq('id', rows.first['id']);
+      }
+      final nxt = List<dynamic>.from(await sb.from('cash_drawer').select('id').eq('clinic_id', cid).eq('day', tomorrow));
+      if (nxt.isEmpty) {
+        await sb.from('cash_drawer').insert({'clinic_id': cid, 'day': tomorrow, 'opening': closing, 'created_by': sb.auth.currentUser?.id});
+      } else {
+        await sb.from('cash_drawer').update({'opening': closing}).eq('id', nxt.first['id']);
+      }
+      if (mounted) toast(context, L('اتقفل اليوم ✅', 'Day closed ✅'));
+    } catch (e) {
+      if (mounted) toast(context, L('مش قادر أقفل: ', "Couldn't close: ") + e.toString());
+    }
+    if (mounted) {
+      setState(() => busy = false);
+      f = load();
+    }
+  }
+
+  Widget tile(String label, String value, IconData icon, Color color, VoidCallback onTap) => Expanded(
+        child: Panel(
+          onTap: onTap,
+          padding: const EdgeInsets.all(13),
+          child: Row(children: [
+            Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(color: color.withAlpha(30), borderRadius: BorderRadius.circular(13)),
+              child: Icon(icon, color: color, size: 20),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: Text(value, style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: kInk))),
+              ]),
+            ),
+          ]),
+        ),
+      );
+
+  Widget pair(Widget a, Widget b) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [a, const SizedBox(width: 10), b])),
+      );
+
+  Widget drawerCard(Map<String, dynamic> d) {
+    final opening = amt(d['opening']);
+    final collected = amt(d['collected']);
+    final exp = amt(d['expToday']);
+    final now = opening + collected - exp;
+    final closed = d['closed'] == true;
+    return Panel(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(L('درج النقدية', 'Cash drawer'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(color: closed ? const Color(0xFFDCFCE7) : kPrimary.withAlpha(24), borderRadius: BorderRadius.circular(10)),
+            child: Text(closed ? L('مقفول', 'Closed') : L('النهاردة', 'Today'), style: TextStyle(color: closed ? const Color(0xFF15803D) : kPrimary, fontSize: 11.5, fontWeight: FontWeight.w800)),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        InkWell(
+          onTap: closed || busy ? null : () => askOpening(opening),
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(12)),
+            child: Row(children: [
+              Expanded(child: Text(L('رصيد افتتاحي', 'Opening balance'), style: TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w700))),
+              Text(money(opening) + L(' ج', ' EGP'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 13.5)),
+              if (!closed) ...[
+                const SizedBox(width: 8),
+                Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: kSurface, borderRadius: BorderRadius.circular(9), border: Border.all(color: kLine)), child: Text(L('تعديل', 'Edit'), style: TextStyle(color: kPrimary, fontSize: 10.5, fontWeight: FontWeight.w800))),
+              ],
+            ]),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text(L('مدفوعات النهاردة', "Today's payments"), style: TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+          Text('+ ' + money(collected), style: const TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.w800, fontSize: 13)),
+        ]),
+        const SizedBox(height: 4),
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text(L('مصاريف النهاردة', "Today's expenses"), style: TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+          Text('− ' + money(exp), style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w800, fontSize: 13)),
+        ]),
+        const SizedBox(height: 10),
+        const Divider(height: 1),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(money(now) + L(' ج', ' EGP'), style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: kInk)),
+              Text(L('الرصيد الحالي في الدرج', 'Cash in the drawer now'), style: TextStyle(color: kMuted, fontSize: 11.5, fontWeight: FontWeight.w700)),
+            ]),
+          ),
+          Icon(Icons.point_of_sale_rounded, color: kPrimary, size: 26),
+        ]),
+        const SizedBox(height: 10),
+        if (!closed)
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.tonal(
+              style: FilledButton.styleFrom(backgroundColor: kPrimary.withAlpha(24), foregroundColor: kPrimary, minimumSize: const Size.fromHeight(46)),
+              onPressed: busy ? null : () => closeDay(d),
+              child: Text(L('إقفال اليوم', 'Close the day'), style: const TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          )
+        else
+          Text(L('اليوم ده مقفول ومينفعش يتعدل.', 'This day is closed and cannot be changed.'), style: TextStyle(color: kMuted, fontSize: 12)),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: FutureBuilder<Map<String, dynamic>>(
+          future: f,
+          builder: (c, s) {
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            if (s.hasError) return Empty(Icons.error_outline, s.error.toString());
+            final d = s.data!;
+            final all = d['appts'] as List<dynamic>;
+            final live = all.where((a) => a['status'] != 'cancelled').toList();
+            final waiting = live.where((a) => a['status'] == 'booked').length;
+            final days = List<double>.from(d['days'] as List);
+            final top = List<MapEntry<String, double>>.from(d['top'] as List);
+            final revTotal = days.fold<double>(0, (a, b) => a + b);
+            final n = DateTime.now();
+            final labels = [for (int i = 0; i < 7; i++) DateFormat('d/M', loc).format(DateTime(n.year, n.month, n.day - 6 + i))];
+            const cols = [Color(0xFF8B7CF6), Color(0xFF93C5FD), Color(0xFFF5C98B), Color(0xFF86D9B5)];
+            return RefreshIndicator(
+              onRefresh: () async => reload(),
+              child: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 116), children: [
+                mat.Text(L('لوحة التحكم', 'Dashboard'), style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: kInk)),
+                mat.Text(L('أهلاً 👋  ', 'Hello 👋  ') + DateFormat('EEEE d MMMM', loc).format(DateTime.now()), style: TextStyle(color: kMuted, fontSize: 13)),
+                const SizedBox(height: 12),
+                pair(
+                  tile(L('حجوزات النهاردة', 'Appointments today'), live.length.toString(), Icons.event_available_rounded, const Color(0xFF3B82F6),
+                      () => go(TodayApptsPage(clinic: widget.clinic, title: 'حجوزات النهاردة'))),
+                  tile(L('منتظر', 'Waiting'), waiting.toString(), Icons.hourglass_bottom_rounded, const Color(0xFFD97706),
+                      () => go(TodayApptsPage(clinic: widget.clinic, title: 'منتظر الكشف', status: 'booked'))),
+                ),
+                pair(
+                  tile(L('كل المرضى', 'Total patients'), d['patients'].toString(), Icons.groups_rounded, kPrimary,
+                      () => go(Scaffold(body: PatientsTab(clinicId: cid)))),
+                  tile(L('تحصيل النهاردة', 'Collected today'), money(d['collected']), Icons.account_balance_wallet_rounded, const Color(0xFF16A34A),
+                      () => go(MyPayments(clinicId: cid))),
+                ),
+                drawerCard(d),
+                const SizedBox(height: 12),
+                Panel(
+                  padding: const EdgeInsets.all(16),
+                  onTap: () => go(RevenuePage(clinicId: cid)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(child: Text(L('الإيراد', 'Revenue'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(color: kPrimary.withAlpha(24), borderRadius: BorderRadius.circular(10)),
+                        child: Text(L('آخر 7 أيام', 'Last 7 days'), style: const TextStyle(color: kPrimary, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                      ),
+                    ]),
+                    const SizedBox(height: 6),
+                    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      Text(money(revTotal), style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900, color: kInk)),
+                      const SizedBox(width: 6),
+                      Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(L('جنيه', 'EGP'), style: TextStyle(color: kMuted, fontSize: 12.5))),
+                    ]),
+                    const SizedBox(height: 10),
+                    SizedBox(height: 104, width: double.infinity, child: Directionality(textDirection: TextDirection.ltr, child: CustomPaint(painter: _AreaPainter(days)))),
+                    const SizedBox(height: 6),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [for (final l in labels) Text(l, style: TextStyle(color: kMuted, fontSize: 10.5))]),
+                    ),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                Panel(
+                  padding: const EdgeInsets.all(16),
+                  onTap: () => go(ServicesPage(clinicId: cid)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(child: Text(L('أكتر الخدمات', 'Top services'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+                      Text(L('آخر 30 يوم', 'Last 30 days'), style: TextStyle(color: kMuted, fontSize: 11.5)),
+                    ]),
+                    const SizedBox(height: 10),
+                    Center(
+                      child: SizedBox(
+                        width: 132,
+                        height: 132,
+                        child: Stack(alignment: Alignment.center, children: [
+                          CustomPaint(size: const Size(132, 132), painter: _DonutPainter([for (final e in top) e.value], cols)),
+                          Column(mainAxisSize: MainAxisSize.min, children: [
+                            Text(top.length.toString(), style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: kInk)),
+                            Text(L('خدمات', 'services'), style: TextStyle(color: kMuted, fontSize: 11)),
+                          ]),
+                        ]),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (top.isEmpty) Center(child: Text(L('لسه مفيش بيانات', 'No data yet'), style: TextStyle(color: kMuted, fontSize: 12.5))),
+                    Wrap(spacing: 12, runSpacing: 6, children: [
+                      for (int i = 0; i < top.length; i++)
+                        Row(mainAxisSize: MainAxisSize.min, children: [
+                          Container(width: 8, height: 8, decoration: BoxDecoration(color: cols[i % cols.length], shape: BoxShape.circle)),
+                          const SizedBox(width: 6),
+                          ConstrainedBox(constraints: const BoxConstraints(maxWidth: 130), child: Text(top[i].key, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: kMuted))),
+                        ]),
+                    ]),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                pair(
+                  tile(L('زيارات الشهر', 'Visits this month'), d['monthVisits'].toString(), Icons.medical_services_outlined, kPrimary,
+                      () => go(MonthVisitsPage(clinic: widget.clinic, title: 'زيارات الشهر', mode: 'all'))),
+                  tile(L('متابعات', 'Follow-ups'), L('عرض', 'View'), Icons.update_rounded, kCoral, () => go(const FollowUps())),
+                ),
+                Panel(
+                  padding: const EdgeInsets.all(16),
+                  onTap: () => go(ProceduresPage(clinic: widget.clinic)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(child: Text(L('قائمة الأسعار ووقت الكرسي', 'Price list & chair time'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(color: kPrimary.withAlpha(24), borderRadius: BorderRadius.circular(10)),
+                        child: Text(L('${d['procs']} خدمة', "${d['procs']} services"), style: const TextStyle(color: kPrimary, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                      ),
+                    ]),
+                    const SizedBox(height: 8),
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                      Text(L('تكلفة دقيقة الكرسي', 'Chair minute cost'), style: TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      Text(d['chair'] == 0 ? L('مش متحددة', 'Not set') : money(d['chair']) + L(' ج / دقيقة', ' EGP / min'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 13)),
+                    ]),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                Panel(
+                  padding: const EdgeInsets.all(16),
+                  onTap: () => go(DebtsPage(clinicId: cid)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(child: Text(L('الأقساط والمتأخرات', 'Instalments & debts'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(color: kCoral.withAlpha(28), borderRadius: BorderRadius.circular(10)),
+                        child: Text(L('${d['debtN']} مرضى', "${d['debtN']} patients"), style: const TextStyle(color: kCoral, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                      ),
+                    ]),
+                    const SizedBox(height: 8),
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                      Text(L('إجمالي المتأخر', 'Total outstanding'), style: TextStyle(color: kMuted, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      Text(money(d['debt']) + L(' ج', ' EGP'), style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w900, fontSize: 15)),
+                    ]),
+                  ]),
+                ),
+                SectionTitle(L('مواعيد النهاردة', "Today's appointments")),
+                if (live.isEmpty) const Empty(Icons.free_breakfast_outlined, 'مفيش حجوزات النهاردة'),
+                for (final a in live)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => openPatient(context, cid, a['patients']['id']),
+                      child: ApptTile(a: a, showPatient: true, actions: a['status'] == 'booked' ? todayActions(context, widget.clinic, a, reload) : null),
+                    ),
+                  ),
+                const SizedBox(height: 4),
+                Panel(
+                  onTap: () => go(MyPayments(clinicId: cid)),
+                  child: Row(children: [
+                    const Icon(Icons.receipt_long_rounded, color: kPrimary),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(L('آخر تحصيلاتي', 'My latest collections'), style: TextStyle(fontWeight: FontWeight.w700, color: kInk))),
+                    Icon(Icons.chevron_left_rounded, color: kMuted),
+                  ]),
+                ),
+              ]),
+            );
+          },
+        ),
+      );
+}
+
 class StaffShell extends StatefulWidget {
   final Map clinic;
   const StaffShell({super.key, required this.clinic});
@@ -1837,33 +2373,75 @@ class _StaffShellState extends State<StaffShell> {
       return;
     }
     try {
-      await sb.from('patients').insert({
+      final row = await sb.from('patients').insert({
         'clinic_id': widget.clinic['id'].toString(),
         'full_name': name.text.trim(),
         'phone': normPhone(phone.text),
-      });
-      if (mounted) toast(context, 'تمت إضافة المريض');
+      }).select('id').single();
+      final pid = txt((row as Map)['id']);
+      if (!mounted) return;
+      await showDialog(
+        context: context,
+        builder: (_) => PatientLoginResult(patientId: pid, name: name.text.trim(), phone: normPhone(phone.text)),
+      );
     } catch (e) {
       if (mounted) toast(context, 'مش قادر أضيف المريض: $e');
     }
     if (mounted) setState(() {});
   }
 
+  void openMenu() {
+    final cid = widget.clinic['id'].toString();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: kSurface,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (ctx) {
+        Widget it(IconData ic, String ar, String en, Widget page) => ListTile(
+              leading: Icon(ic, color: kPrimary),
+              title: mat.Text(L(ar, en), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+              onTap: () {
+                Navigator.pop(ctx);
+                Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+              },
+            );
+        return SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(height: 8),
+            it(Icons.add_card_rounded, 'تحصيل جديد', 'New payment', StaffNewPayment(clinicId: cid)),
+            it(Icons.account_balance_wallet_rounded, 'المديونيات والأقساط', 'Debts', DebtsPage(clinicId: cid)),
+            it(Icons.receipt_long_rounded, 'قائمة الأسعار', 'Price list', ProceduresPage(clinic: widget.clinic)),
+            it(Icons.receipt_long_rounded, 'آخر تحصيلاتي', 'My collections', MyPayments(clinicId: cid)),
+            const Divider(height: 1),
+            Padding(padding: const EdgeInsets.all(8), child: Row(children: [const LangToggle(), const Spacer(), logoutButton(context)])),
+          ]),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cid = widget.clinic['id'].toString();
-    final pages = <Widget>[StaffToday(clinicId: cid), StaffNewPayment(clinicId: cid), MyPayments(clinicId: cid)];
+    final pages = <Widget>[SecretaryHome(clinic: widget.clinic), const DoctorAppointments(), PatientsTab(clinicId: cid), AccountsPage(clinic: widget.clinic)];
     return Scaffold(
-      body: pages[i],
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: addPatient,
-        icon: const Icon(Icons.person_add_alt_1_rounded),
-        label: const Text('مريض جديد'),
-      ),
+      body: KeyedSubtree(key: ValueKey(i), child: pages[i]),
       bottomNavigationBar: NotchNav(
         index: i,
-        onTap: (v) => setState(() => i = v),
-        items: const [NavItem(Icons.event_rounded, 'اليوم'), NavItem(Icons.add_card_rounded, 'تحصيل جديد'), NavItem(Icons.receipt_long_rounded, 'تحصيلاتي')],
+        onTap: (v) {
+          if (v == 4) {
+            openMenu();
+          } else {
+            setState(() => i = v);
+          }
+        },
+        items: [
+          NavItem(Icons.dashboard_rounded, L('لوحة التحكم', 'Dashboard')),
+          NavItem(Icons.calendar_month_rounded, L('المواعيد', 'Appts')),
+          NavItem(Icons.groups_rounded, L('المرضى', 'Patients')),
+          NavItem(Icons.account_balance_wallet_rounded, L('الحسابات', 'Accounts')),
+          NavItem(Icons.menu_rounded, L('القائمة', 'Menu')),
+        ],
       ),
     );
   }
@@ -2584,6 +3162,25 @@ class _StaffPageState extends State<StaffPage> {
     if (mounted) setState(() => busy = false);
   }
 
+  // زرار الباسورد: باسورد جديد للسكرتيرة، بيظهر مرة واحدة.
+  Future<void> newStaffPassword(String userId, String name, String phone) async {
+    setState(() => busy = true);
+    try {
+      final res = await sb.functions.invoke('create-patient-login', body: {'action': 'reset_staff', 'user_id': userId});
+      final d = res.data;
+      if (!mounted) return;
+      if (d is Map && d['password'] != null) {
+        await showDialog(context: context, builder: (_) => LoginDetailsDialog(name: name, phone: phone, password: txt(d['password'])));
+      } else {
+        final e = d is Map ? txt(d['error']) : 'unknown';
+        toast(context, L('مش قادر أعمله باسورد جديد: ', "Couldn't reset the password: ") + e);
+      }
+    } catch (e) {
+      if (mounted) toast(context, L('حصل خطأ: ', 'Error: ') + e.toString());
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(L('السكرتارية', 'Secretaries'), style: const TextStyle(fontWeight: FontWeight.w700)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
@@ -2614,6 +3211,11 @@ class _StaffPageState extends State<StaffPage> {
                       Avatar(txt(x['o_name'])),
                       const SizedBox(width: 12),
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [mat.Text(txt(x['o_name']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)), mat.Text(txt(x['o_phone']), style: TextStyle(color: kMuted, fontSize: 12.5))])),
+                      IconButton(
+                        tooltip: L('باسورد جديد', 'New password'),
+                        icon: const Icon(Icons.key_rounded, color: kPrimary),
+                        onPressed: busy ? null : () => newStaffPassword(txt(x['o_user']), txt(x['o_name']), txt(x['o_phone'])),
+                      ),
                       IconButton(
                         icon: const Icon(Icons.person_remove_rounded, color: Color(0xFFDC2626)),
                         onPressed: () async {
@@ -4901,19 +5503,35 @@ Future<void> openPatient(BuildContext context, String clinicId, dynamic patientI
 
 Widget todayActions(BuildContext context, Map clinic, Map a, VoidCallback reload) =>
     Wrap(spacing: 8, runSpacing: 8, children: [
-      FilledButton.icon(
-        icon: const Icon(Icons.edit_note_rounded),
-        label: const Text('ابدأ الكشف'),
-        onPressed: () async {
-          await Navigator.push(context, MaterialPageRoute(builder: (_) => AddVisit(
-                clinicId: clinic['id'].toString(),
-                patientId: a['patients']['id'].toString(),
-                patientName: txt(a['patients']['full_name']),
-                appointmentId: a['id'].toString(),
-              )));
-          reload();
-        },
-      ),
+      if (gStaffMode)
+        FilledButton.icon(
+          icon: const Icon(Icons.payments_rounded),
+          label: const Text('تحصيل دفعة'),
+          onPressed: () async {
+            await showPaymentSheet(
+              context,
+              clinicId: clinic['id'].toString(),
+              patientId: a['patients'] is Map ? txt(a['patients']['id']) : null,
+              patientName: a['patients'] is Map ? txt(a['patients']['full_name']) : '',
+              appointmentId: a['id'].toString(),
+            );
+            reload();
+          },
+        )
+      else
+        FilledButton.icon(
+          icon: const Icon(Icons.edit_note_rounded),
+          label: const Text('ابدأ الكشف'),
+          onPressed: () async {
+            await Navigator.push(context, MaterialPageRoute(builder: (_) => AddVisit(
+                  clinicId: clinic['id'].toString(),
+                  patientId: a['patients']['id'].toString(),
+                  patientName: txt(a['patients']['full_name']),
+                  appointmentId: a['id'].toString(),
+                )));
+            reload();
+          },
+        ),
       OutlinedButton.icon(
         icon: const Icon(Icons.person_off_outlined),
         label: const Text('لم يحضر'),
@@ -5635,12 +6253,18 @@ class _PatientsTabState extends State<PatientsTab> {
         if (mounted) toast(context, 'رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
         return;
       }
-      await sb.from('patients').insert({
+      final row = await sb.from('patients').insert({
         'clinic_id': widget.clinicId,
         'full_name': name.text.trim(),
         'phone': normPhone(phone.text),
-      });
+      }).select('id').single();
       setState(() => f = load());
+      final pid = txt((row as Map)['id']);
+      if (!mounted) return;
+      await showDialog(
+        context: context,
+        builder: (_) => PatientLoginResult(patientId: pid, name: name.text.trim(), phone: normPhone(phone.text)),
+      );
     }
   }
 
@@ -5761,6 +6385,13 @@ class _PatientDetailState extends State<PatientDetail> {
     f = load();
     ev = loadEvents();
     tl = buildTimeline();
+    // جهّز التشخيص بدري عشان شاشة الزيارة تفتح بيه جاهز.
+    Future.microtask(() async {
+      try {
+        final pid = txt(p['id']);
+        if (!gDiagCache.containsKey(pid)) gDiagCache[pid] = await chartDiagnosis(pid);
+      } catch (_) {}
+    });
     f.then((r) {
       if (mounted) setState(() => visitCount = r.length);
     });
@@ -6317,47 +6948,10 @@ class _AddVisitState extends State<AddVisit> {
     if (!widget.withChart || _diagSeeded) return;
     _diagSeeded = true;
     try {
-      final rows = List<dynamic>.from(await sb.from('tooth_status').select('tooth, status, surfaces').eq('patient_id', widget.patientId));
-      if (rows.isEmpty) return;
-      final byStatus = <String, Set<String>>{};
-      void add(String st, String tooth) {
-        if (st.isEmpty || st == 'healthy' || tooth.isEmpty) return;
-        if (!kToothStatus.containsKey(st)) return;
-        byStatus.putIfAbsent(st, () => <String>{}).add(tooth);
-      }
-
-      for (final r in rows) {
-        final tooth = txt(r['tooth']);
-        add(txt(r['status']), tooth);
-        // الأسطح: السن ممكن يكون حالته سليم والأسطح عليها تسوس/حشو.
-        final sf = r['surfaces'];
-        Map? sm;
-        if (sf is Map) {
-          sm = sf;
-        } else if (sf is String && sf.trim().startsWith('{')) {
-          try {
-            final d = jsonDecode(sf);
-            if (d is Map) sm = d;
-          } catch (_) {}
-        }
-        sm?.forEach((k, v) {
-          if (v is String) add(v, tooth);
-        });
-      }
-      if (byStatus.isEmpty) return;
-      final keys = byStatus.keys.toList()
-        ..sort((a, b) {
-          final ia = _diagOrder.indexOf(a), ib = _diagOrder.indexOf(b);
-          return (ia < 0 ? 99 : ia).compareTo(ib < 0 ? 99 : ib);
-        });
-      final parts = <String>[];
-      for (final k in keys) {
-        final teeth = byStatus[k]!.toList()..sort((a, b) => (int.tryParse(a) ?? 0).compareTo(int.tryParse(b) ?? 0));
-        final label = L(kToothStatus[k]?[0] as String? ?? k, kToothStatus[k]?[1] as String? ?? k);
-        parts.add(label + ': ' + teeth.join('، '));
-      }
-      final text = parts.join('  ·  ');
-      if (!mounted) return;
+      final cached = gDiagCache[widget.patientId];
+      final text = cached ?? await chartDiagnosis(widget.patientId);
+      if (cached == null) gDiagCache[widget.patientId] = text;
+      if (text.isEmpty || !mounted) return;
       if (diagnosis.text.trim().isEmpty) {
         setState(() => diagnosis.text = text);
         saveDraft();
@@ -11239,6 +11833,158 @@ class _PatientIntakeTileState extends State<PatientIntakeTile> {
       ),
     );
   }
+}
+
+// =================== نتيجة حساب المريض بعد "مريض جديد" ===================
+// شاشة واحدة بتعرض بيانات الدخول مرة واحدة (الموبايل + الباسورد) وبتنسخهم.
+class LoginDetailsDialog extends StatelessWidget {
+  final String name, phone, password;
+  const LoginDetailsDialog({super.key, required this.name, required this.phone, required this.password});
+
+  String get _all => name + '\n' + phone + '\n' + password;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Row(children: [
+          const Icon(Icons.check_circle_rounded, color: Color(0xFF16A34A)),
+          const SizedBox(width: 8),
+          Expanded(child: mat.Text(L('تم', 'Done'), style: const TextStyle(fontWeight: FontWeight.w800))),
+        ]),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(name, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: kInk)),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(14)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(L('الموبايل: ', 'Phone: ') + phone, style: TextStyle(color: kInk, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              SelectableText(L('الباسورد: ', 'Password: ') + password, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: kInk)),
+            ]),
+          ),
+          const SizedBox(height: 8),
+          Text(L('الباسورد بيظهر مرة واحدة بس — انسخه أو اكتبه للمريض دلوقتي.', 'The password shows once only — copy it or give it to the patient now.'), style: TextStyle(color: kMuted, fontSize: 12, height: 1.4)),
+        ]),
+        actions: [
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: _all));
+              if (context.mounted) toast(context, L('اتنسخت البيانات', 'Copied'));
+            },
+            icon: const Icon(Icons.copy_rounded, size: 18),
+            label: Text(L('نسخ البيانات', 'Copy')),
+          ),
+          FilledButton(onPressed: () => Navigator.pop(context), child: Text(L('تم', 'Done'))),
+        ],
+      );
+}
+
+class PatientLoginResult extends StatefulWidget {
+  final String patientId, name, phone;
+  const PatientLoginResult({super.key, required this.patientId, required this.name, required this.phone});
+  @override
+  State<PatientLoginResult> createState() => _PatientLoginResultState();
+}
+
+class _PatientLoginResultState extends State<PatientLoginResult> {
+  bool busy = true;
+  String? pw, err;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() => run('create'));
+  }
+
+  Future<void> run(String action) async {
+    setState(() {
+      busy = true;
+      err = null;
+    });
+    try {
+      final res = await sb.functions.invoke('create-patient-login', body: {'action': action, 'patient_id': widget.patientId});
+      final d = res.data;
+      if (d is Map && d['password'] != null) {
+        if (!mounted) return;
+        setState(() {
+          pw = txt(d['password']);
+          busy = false;
+        });
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        err = d is Map ? txt(d['error']) : 'unknown';
+        busy = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        err = 'network';
+        busy = false;
+      });
+    }
+  }
+
+  String get _msg {
+    if (err == 'has_account') return L('المريض ده عنده حساب قبل كده.', 'This patient already has an account.');
+    if (err == 'bad_phone') return L('رقم الموبايل مش صحيح، عدّله من ملف المريض وجرب تاني.', 'The phone is not valid. Fix it in the patient file and retry.');
+    return L('معرفتش أجهّز الحساب دلوقتي. المريض اتضاف عادي، وتقدر تعمل حسابه من «المرضى والباسوردات».', "Couldn't set the login up now. The patient was added; you can create it from Patients & passwords.");
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Row(children: [
+          const Icon(Icons.person_add_alt_1_rounded, color: kPrimary),
+          const SizedBox(width: 8),
+          Expanded(child: mat.Text(L('تمت إضافة المريض', 'Patient added'), style: const TextStyle(fontWeight: FontWeight.w800))),
+        ]),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.name, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: kInk)),
+          Text(L('الموبايل: ', 'Phone: ') + widget.phone, style: TextStyle(color: kMuted, fontSize: 12.5)),
+          const SizedBox(height: 12),
+          if (busy)
+            Row(children: [
+              const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 10),
+              Expanded(child: Text(L('بنجهّز حساب المريض...', 'Creating the patient login...'), style: TextStyle(color: kMuted, fontSize: 12.5))),
+            ])
+          else if (pw != null) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(14)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(L('حساب المريض جاهز', 'The login is ready'), style: TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                SelectableText(L('الباسورد: ', 'Password: ') + pw!, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: kInk)),
+              ]),
+            ),
+            const SizedBox(height: 8),
+            Text(L('المريض بيدخل بالموبايل ده والباسورد. بيظهر مرة واحدة بس.', 'The patient signs in with this phone and password. It shows once only.'), style: TextStyle(color: kMuted, fontSize: 12, height: 1.4)),
+          ] else ...[
+            Text(_msg, style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.5)),
+            const SizedBox(height: 8),
+            if (err == 'has_account')
+              FilledButton.tonal(onPressed: () => run('reset_patient'), child: Text(L('باسورد جديد للمريض', 'New password for the patient')))
+            else if (err == 'network')
+              FilledButton.tonal(onPressed: () => run('create'), child: Text(L('إعادة المحاولة', 'Retry'))),
+          ],
+        ]),
+        actions: [
+          if (pw != null)
+            TextButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: widget.name + '\n' + widget.phone + '\n' + pw!));
+                if (context.mounted) toast(context, L('اتنسخت البيانات', 'Copied'));
+              },
+              icon: const Icon(Icons.copy_rounded, size: 18),
+              label: Text(L('نسخ البيانات', 'Copy')),
+            ),
+          FilledButton(onPressed: () => Navigator.pop(context), child: Text(L('تم', 'Done'))),
+        ],
+      );
 }
 
 // =================== patient logins (settings → المرضى) ===================
