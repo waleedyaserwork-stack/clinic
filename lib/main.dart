@@ -7098,7 +7098,20 @@ class _AddVisitState extends State<AddVisit> {
       // سجل أسنان الزيارة: زيارة + سن + حالة + شكوى/ملاحظة/خطة
       try {
         final vid = v['id'];
-        final rows = gChartTeeth;
+        final byTooth = <String, Map<String, dynamic>>{
+          for (final t in gChartTeeth) (t['tooth'] ?? '').toString(): t
+        };
+        const allFdi = [
+          '18', '17', '16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26', '27', '28',
+          '48', '47', '46', '45', '44', '43', '42', '41', '31', '32', '33', '34', '35', '36', '37', '38'
+        ];
+        // الزيارة بتتسجل بكل الأسنان: اللي اتفحص بحالته، واللي مش متلمس = سليم
+        final rows = <Map<String, dynamic>>[
+          if (widget.withChart)
+            for (final f in allFdi) byTooth[f] ?? {'tooth': f, 'status': 'healthy'}
+          else
+            ...gChartTeeth,
+        ];
         if (vid != null && rows.isNotEmpty) {
           await sb.from('visit_teeth').insert([
             for (final t in rows)
@@ -9707,7 +9720,10 @@ class _VisitDetailPageState extends State<VisitDetailPage> {
     final s = DateTime(d.year, d.month, d.day);
     final e = DateTime(d.year, d.month, d.day + 1);
     String iso(DateTime x) => x.toUtc().toIso8601String();
-    var charges = <dynamic>[], sessions = <dynamic>[], ortho = <dynamic>[];
+    var charges = <dynamic>[], sessions = <dynamic>[], ortho = <dynamic>[], teeth = <dynamic>[];
+    try {
+      teeth = List<dynamic>.from(await sb.from('visit_teeth').select().eq('visit_id', v['id']).order('tooth'));
+    } catch (_) {}
     try {
       charges = List<dynamic>.from(await sb.from('patient_charges').select().eq('patient_id', pid).gte('created_at', iso(s)).lt('created_at', iso(e)));
     } catch (_) {}
@@ -9717,7 +9733,7 @@ class _VisitDetailPageState extends State<VisitDetailPage> {
     try {
       ortho = List<dynamic>.from(await sb.from('ortho_visits').select().eq('patient_id', pid).eq('visit_date', DateFormat('yyyy-MM-dd').format(s)));
     } catch (_) {}
-    return {'charges': charges, 'sessions': sessions, 'ortho': ortho};
+    return {'charges': charges, 'sessions': sessions, 'ortho': ortho, 'teeth': teeth};
   }
 
   Widget sec(String title, IconData i, List<Widget> kids) => Padding(
@@ -9754,7 +9770,53 @@ class _VisitDetailPageState extends State<VisitDetailPage> {
             builder: (c, s) {
               if (!s.hasData) return const SizedBox.shrink();
               final ch = s.data!['charges']!, se = s.data!['sessions']!, or = s.data!['ortho']!;
+              final tt = s.data!['teeth'] ?? const <dynamic>[];
+              final sick = [
+                for (final x in tt)
+                  if (txt(x['status']) != 'healthy') x
+              ];
+              final healthy = tt.where((x) => txt(x['status']) == 'healthy').length;
               return Column(children: [
+                if (tt.isNotEmpty)
+                  sec(L('تشخيص اليوم — الأسنان', 'Today’s teeth'), Icons.healing_rounded, [
+                    mat.Text(
+                      L('اتفحص ${tt.length} سن  •  سليم $healthy  •  فيه مشكلة ${sick.length}',
+                          '${tt.length} teeth recorded  •  $healthy healthy  •  ${sick.length} with findings'),
+                      style: TextStyle(color: kMuted, fontSize: 13),
+                    ),
+                    const SizedBox(height: 6),
+                    for (final x in sick)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Row(children: [
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: (kToothStatus[txt(x['status'])]?[2] as Color?) ?? kPrimary,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            mat.Text(
+                              L('سن ', 'Tooth ') + txt(x['tooth']) + '  •  ' + txt(kToothStatus[txt(x['status'])]?[0] ?? x['status']),
+                              style: TextStyle(fontWeight: FontWeight.w800, color: kInk),
+                            ),
+                          ]),
+                          for (final p in [
+                            ['شكوى', txt(x['complaint'])],
+                            ['ملاحظة', txt(x['note'])],
+                            ['خطة', txt(x['plan'])],
+                          ])
+                            if (p[1].isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsetsDirectional.only(start: 16, top: 2),
+                                child: mat.Text(p[0] + ': ' + p[1], style: TextStyle(color: kInk, fontSize: 13)),
+                              ),
+                        ]),
+                      ),
+                  ]),
                 if (se.isNotEmpty)
                   sec(L('جلسات علاج اتعملت', 'Treatment sessions done'), Icons.healing_rounded, [
                     for (final x in se)

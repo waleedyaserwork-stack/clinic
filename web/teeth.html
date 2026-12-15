@@ -139,14 +139,16 @@ var ST_AR = {healthy:'سليم',cavity:'تسوس',filling:'حشو',root_canal:'�
 /* هادية وراقية — مطفية مش فاقعة */
 var ST_COL = {healthy:'#EEF0F3',cavity:'#C08A52',filling:'#6E8CB8',root_canal:'#8B7BB8',crown:'#6FA8A0',
               implant:'#5E8C7E',extraction:'#C4796F',missing:'#B9BFC9'};
-var STATUS = {11:'cavity',27:'cavity',36:'cavity',14:'filling',45:'filling',26:'root_canal',37:'crown',16:'crown',46:'implant',38:'extraction',18:'missing',48:'missing'};
+var DEMO_ST = {11:'cavity',27:'cavity',36:'cavity',14:'filling',45:'filling',26:'root_canal',37:'crown',16:'crown',46:'implant',38:'extraction',18:'missing',48:'missing'};
+/* في التطبيق الحالات بتيجي من قاعدة البيانات بس — الحالات التجريبية للمعاينة لوحدها */
+var STATUS = SB ? {} : DEMO_ST;
 function stOf(f){ return STATUS[f] || 'healthy'; }
 function sbLoad(){
   if(!SB) return;
   fetch(SB.url+'/rest/v1/tooth_status?select=tooth,status&patient_id=eq.'+encodeURIComponent(SB.pid),
     {headers:{apikey:SB.key, Authorization:'Bearer '+SB.token}})
   .then(function(r){ return r.ok? r.json() : []; })
-  .then(function(rows){ rows.forEach(function(x){ STATUS[+x.tooth]=x.status; }); paintTeeth(); layoutPanel(); render(); })
+  .then(function(rows){ rows.forEach(function(x){ STATUS[+x.tooth]=x.status; }); paintTeeth(); layoutPanel(); render(); postDet(); })
   .catch(function(e){ console.warn('load',e); });
 }
 function sbSave(fdi, st){
@@ -204,6 +206,7 @@ new THREE.GLTFLoader().load('./upper_s.glb', function(gltf){
   window.__ready=true;
   reportH(); setTimeout(reportH,300); setTimeout(reportH,900);
   sbLoad();
+  postDet();
   window.__teeth = teeth.map(function(t){ return {fdi:t.fdi, tris:t.tris}; });
   window.__mesh = function(){
     var r=canvas.getBoundingClientRect();
@@ -443,7 +446,7 @@ function renderSel(){
     var b=document.createElement('button');
     b.textContent=ST_AR[k];
     if(k===st) b.className='on';
-    b.addEventListener('click', function(){ sbSave(selFdi,k); paintTeeth(); layoutPanel(); render(); });
+    b.addEventListener('click', function(){ sbSave(selFdi,k); paintTeeth(); layoutPanel(); render(); postDet(); });
     acts.appendChild(b);
   });
   var f0=selFdi;
@@ -486,10 +489,12 @@ var down=null, dragged=false;
 var DET={};
 function detOf(f){ return DET[f] || (DET[f]={complaint:'',note:'',plan:''}); }
 function esc(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+/* الزيارة بتروح كاملة: كل الـ32 سن، واللي مش متلمس = سليم */
 function postDet(){
-  post({type:'teeth-data', teeth:Object.keys(DET).map(function(f){
-    var d=DET[f];
-    return {tooth:String(f), status:stOf(+f), complaint:d.complaint, note:d.note, plan:d.plan, surfaces:null};
+  var D=(typeof DET==='undefined'||!DET)?{}:DET;
+  post({type:'teeth-data', teeth:UPL.concat(LOL).map(function(f){
+    var d=D[f]||{complaint:'',note:'',plan:''};
+    return {tooth:String(f), status:stOf(f), complaint:d.complaint, note:d.note, plan:d.plan, surfaces:null};
   })});
 }
 function loadHist(f){
