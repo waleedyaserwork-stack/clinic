@@ -39,6 +39,17 @@ main{flex:1;display:flex;min-height:0;position:relative}
 #flip svg{width:14px;height:14px}
 #hint{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:10.5px;color:#8A93A3;
   background:rgba(255,255,255,.85);border:1px solid var(--line);border-radius:999px;padding:4px 11px;pointer-events:none;white-space:nowrap}
+#marks{position:absolute;inset:0;pointer-events:none;z-index:6}
+.tm{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;box-sizing:border-box;
+  display:flex;align-items:center;justify-content:center;border:2px solid #fff;background:#D0554B;
+  box-shadow:0 1px 4px rgba(15,23,42,.28)}
+.tm svg{width:13px;height:13px;display:block}
+.tm.t{background:#2E9E7C}
+.tm.m{background:#fff;border:2px dashed #98A2B3;box-shadow:none}
+.lgi .d.h{background:#EEF0F3;border:1px solid #E4E7EE}
+.lgi .d.p{background:#D0554B}
+.lgi .d.t{background:#2E9E7C}
+.lgi .d.m{background:#fff;border:1px dashed #98A2B3}
 #panel{position:absolute;inset-inline-start:14px;bottom:14px;width:300px;max-height:78%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;
   background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 30px rgba(15,23,42,.13);
   padding:12px;display:flex;flex-direction:column;gap:9px;z-index:7}
@@ -90,6 +101,7 @@ main{flex:1;display:flex;min-height:0;position:relative}
   <main>
     <section id="stage">
       <canvas id="c"></canvas>
+      <div id="marks"></div>
       <div id="loading"><div class="spin"></div><div>بيجهّز خريطة الأسنان…</div></div>
       <button id="flip" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>منظر العضّ</button>
       <div id="hint">اضغط على أي سن · اسحب لتدوير الموديل</div>
@@ -716,6 +728,7 @@ function splitToTeeth(src, root){
   paintTeeth();
   window.__cent = teeth.map(function(t){ var gg2=t.mesh.geometry; gg2.computeBoundingBox(); var cc=gg2.boundingBox.getCenter(new THREE.Vector3()); return t.fdi+':'+cc.x.toFixed(2)+','+cc.y.toFixed(2)+','+cc.z.toFixed(2); });
   window.__r = render;
+  window.__setStatus=function(fdi,st){ STATUS[+fdi]=st; paintTeeth(); layoutPanel(); render(); };
   window.__parts = {gum: !!gumMesh, teeth: teeth.length, toothTris: toothTris, split: report,
                     sizes: teeth.map(function(t){ return t.fdi+':'+t.tris; }).join(' ')};
   if(location.search.indexOf('dbg')>=0){
@@ -729,35 +742,83 @@ function splitToTeeth(src, root){
   }
 }
 
+/* ---------- علامات حالة السن (على وش السن نفسه) ---------- */
+/* السن مش بيتلوّن بحالته. الحالة بتتقرا من علامة صغيرة على وش السن:
+   ✗ أحمر = فيه مشكلة · ✓ أخضر = متعافي · دايرة متقطعة رمادي = مفقود. */
+var PROBLEM_ST={cavity:1,extraction:1};
+var TREATED_ST={filling:1,root_canal:1,crown:1,implant:1};
+var markLayer=document.getElementById('marks');
+var marks={}, anchors={};
+function markKind(st){ if(st==='missing') return 'm'; if(PROBLEM_ST[st]) return 'p'; if(TREATED_ST[st]) return 't'; return null; }
+function markSVG(k){
+  if(k==='t') return '<svg viewBox="0 0 16 16"><path d="M4.2 8.5 L6.9 11.2 L12.2 5.3" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  if(k==='p') return '<svg viewBox="0 0 16 16"><path d="M5.2 5.2 L10.8 10.8 M10.8 5.2 L5.2 10.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>';
+  return '<svg viewBox="0 0 16 16"><path d="M4.8 8 H11.2" fill="none" stroke="#98A2B3" stroke-width="2.2" stroke-linecap="round"/></svg>';
+}
+function anchorOf(t){
+  if(anchors[t.fdi]) return anchors[t.fdi];
+  var g=t.mesh.geometry; g.computeBoundingBox();
+  var bb=g.boundingBox.clone();
+  t.mesh.updateWorldMatrix(true,false);
+  bb.applyMatrix4(t.mesh.matrixWorld);
+  var c=bb.getCenter(new THREE.Vector3()), h=bb.max.y-bb.min.y;
+  var y=bb.max.y-h*0.42;
+  var rc=new THREE.Raycaster(new THREE.Vector3(c.x,y,bb.max.z+3), new THREE.Vector3(0,0,-1));
+  var hh=rc.intersectObject(t.mesh,false);
+  var p=hh.length? hh[0].point.clone() : new THREE.Vector3(c.x,y,bb.max.z);
+  p.z+=0.012;
+  anchors[t.fdi]=p; return p;
+}
+function syncMarks(){
+  if(!markLayer) return;
+  var want={};
+  teeth.forEach(function(t){ var k=markKind(stOf(t.fdi)); if(k) want[t.fdi]=k; });
+  for(var f in marks){ if(!want[f]){ if(marks[f].el.parentNode) marks[f].el.parentNode.removeChild(marks[f].el); delete marks[f]; } }
+  teeth.forEach(function(t){
+    var k=want[t.fdi]; if(!k) return;
+    var m=marks[t.fdi];
+    if(!m || m.kind!==k){
+      if(m && m.el.parentNode) m.el.parentNode.removeChild(m.el);
+      var el=document.createElement('div');
+      el.className='tm'+(k==='t'?' t':(k==='m'?' m':' p'));
+      el.innerHTML=markSVG(k);
+      markLayer.appendChild(el);
+      marks[t.fdi]={el:el, kind:k, world:anchorOf(t)};
+    }
+  });
+  placeMarks();
+}
+function placeMarks(){
+  var r=wrap.getBoundingClientRect();
+  for(var f in marks){
+    var m=marks[f], p=m.world.clone().project(camera);
+    if(p.z>1){ m.el.style.display='none'; continue; }
+    m.el.style.display='flex';
+    m.el.style.left=Math.round((p.x*.5+.5)*r.width)+'px';
+    m.el.style.top=Math.round((-p.y*.5+.5)*r.height)+'px';
+  }
+}
+
 /* ---------- colour ---------- */
 function paintTeeth(){
   teeth.forEach(function(t){
     var st=stOf(t.fdi), m=t.mesh.material;
-    // السنة المفقودة مش بتترسم خالص: بتتشال من الرسم والضغط.
-    // التاريخ لسه محفوظ في الداتابيز — ده عرض بس.
-    if(st==='missing'){
-      t.mesh.visible=false;
-      t.mesh.raycast=function(){};
-      return;
-    }
+    // السن بيفضل ظاهر دايمًا. اللون مش بيقول الحالة — العلامة اللي على وش السن هي اللي بتقولها.
     t.mesh.visible=true;
     t.mesh.raycast=THREE.Mesh.prototype.raycast;
     if(t.fdi===selFdi){
-      m.color.set(st==='healthy' ? '#D8D2F6' : ST_COL[st]);
-      if(m.emissive) m.emissive.set(ST_COL[st]).multiplyScalar(.16);
-      m.emissiveIntensity=1;
-    } else if(st==='healthy'){
-      m.color.setHex(0xffffff);
+      m.color.set('#D8D2F6');
       if(m.emissive) m.emissive.setHex(0x000000);
     } else if(st==='missing'){
-      m.color.setHex(0xE7E9ED);
+      m.color.setHex(0xC3C8D1);          // مفقود: السن نفسه رمادي باهت ومكانه باين
       if(m.emissive) m.emissive.setHex(0x000000);
     } else {
-      m.color.set(ST_COL[st]).lerp(new THREE.Color(0xffffff), .32);
+      m.color.setHex(0xffffff);
       if(m.emissive) m.emissive.setHex(0x000000);
     }
     m.needsUpdate=true;
   });
+  syncMarks();
 }
 
 /* ---------- panel ---------- */
@@ -767,7 +828,9 @@ function counts(){
 function layoutPanel(){
   var c=counts();
   document.getElementById('lg').innerHTML=Object.keys(ST_AR).map(function(k){
-    return '<div class="lgi"><span class="d" style="background:'+ST_COL[k]+'"></span>'+ST_AR[k]+'<b>'+(c[k]||0)+'</b></div>';
+    var kind=markKind(k);
+    var cls=(kind==='p')?'p':(kind==='t')?'t':(kind==='m')?'m':'h';
+    return '<div class="lgi"><span class="d '+cls+'"></span>'+ST_AR[k]+'<b>'+(c[k]||0)+'</b></div>';
   }).join('');
   renderSel();
 }
@@ -924,7 +987,7 @@ function resize(){
   fitRadius();
   clearTimeout(rzT); rzT=setTimeout(reportH, 140);
 }
-function render(){ renderer.render(scene,camera); }
+function render(){ renderer.render(scene,camera); placeMarks(); }
 window.addEventListener('resize', resize);
 updateCam();
 })();
