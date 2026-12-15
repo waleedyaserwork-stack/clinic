@@ -4431,6 +4431,12 @@ class _TeethPageState extends State<TeethPage> {
 
   // Four quadrants: upper right | upper left, lower right | lower left. Two per row if there is room, else one under another.
   // The 3D chart replaces the old drawing; everything around it stays as it was.
+  // نفس الشارت بس بيملا الارتفاع المتاح (للعرض الكبير).
+  Widget chart3dFill() => ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: chartSurface(),
+      );
+
   Widget chart3d(double avail) => SizedBox(
         height: chartH > 0 ? chartH : (gPhoneScreen ? 520 : 620),
         child: ClipRRect(
@@ -4631,12 +4637,17 @@ class _TeethPageState extends State<TeethPage> {
             return LayoutBuilder(builder: (context, c) {
               final wide = c.maxWidth >= 1100 && !gPhoneScreen;
               if (wide) {
-                final left = c.maxWidth - 32 - 400 - 16;
-                return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Expanded(child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 4, 0, 100), children: [head(), const SizedBox(height: 12), chart3d(left), plansList()])),
+                // الشارت بياخد عمود كامل بطول الصفحة من أول سطر، وكل الكلام
+                // (العنوان + المفتاح + لوحة التفاصيل + خطط العلاج) في العمود الجانبي.
+                return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Expanded(child: Padding(padding: const EdgeInsets.fromLTRB(16, 4, 0, 12), child: chart3dFill())),
                   const SizedBox(width: 16),
                   SizedBox(width: 400, child: ListView(padding: const EdgeInsets.fromLTRB(0, 4, 16, 100), children: [
+                    head(),
+                    const SizedBox(height: 12),
                     sel != null ? detailPanel(sel!, planned) : Panel(child: Padding(padding: const EdgeInsets.all(20), child: Center(child: mat.Text(L('اضغط على أي سن علشان تشوف تفاصيله وتحدد حالته.', 'Tap a tooth to see its details and set its condition.'), textAlign: TextAlign.center, style: TextStyle(color: kMuted))))),
+                    const SizedBox(height: 12),
+                    plansList(),
                   ])),
                 ]);
               }
