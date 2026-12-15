@@ -32,6 +32,11 @@ main{flex:1;display:flex;min-height:0;position:relative}
   background:rgba(246,247,251,.92);z-index:5;font-size:12.5px;color:#6B7280}
 .spin{width:26px;height:26px;border-radius:50%;border:2.5px solid #E3E6EE;border-top-color:var(--pri);animation:sp .8s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
+#flip{position:absolute;top:10px;left:10px;z-index:8;font:inherit;font-size:11.5px;font-weight:800;
+  display:flex;align-items:center;gap:5px;padding:7px 12px;border-radius:999px;cursor:pointer;
+  border:1px solid #D9D3F7;background:#fff;color:#4B3FC4;box-shadow:0 6px 16px rgba(15,23,42,.12)}
+#flip:active{background:#EFEDFB}
+#flip svg{width:14px;height:14px}
 #hint{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:10.5px;color:#8A93A3;
   background:rgba(255,255,255,.85);border:1px solid var(--line);border-radius:999px;padding:4px 11px;pointer-events:none;white-space:nowrap}
 #panel{position:absolute;inset-inline-start:14px;bottom:14px;width:300px;max-height:78%;overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;
@@ -86,6 +91,7 @@ main{flex:1;display:flex;min-height:0;position:relative}
     <section id="stage">
       <canvas id="c"></canvas>
       <div id="loading"><div class="spin"></div><div>بيجهّز خريطة الأسنان…</div></div>
+      <button id="flip" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>منظر العضّ</button>
       <div id="hint">اضغط على أي سن · اسحب لتدوير الموديل</div>
     </section>
     <aside id="panel">
@@ -142,9 +148,9 @@ var ST_AR = {healthy:'سليم',cavity:'تسوس',filling:'حشو',root_canal:'�
 /* هادية وراقية — مطفية مش فاقعة */
 var ST_COL = {healthy:'#EEF0F3',cavity:'#C08A52',filling:'#6E8CB8',root_canal:'#8B7BB8',crown:'#6FA8A0',
               implant:'#5E8C7E',extraction:'#C4796F',missing:'#B9BFC9'};
-var DEMO_ST = {11:'cavity',27:'cavity',36:'cavity',14:'filling',45:'filling',26:'root_canal',37:'crown',16:'crown',46:'implant',38:'extraction',18:'missing',48:'missing'};
-/* في التطبيق الحالات بتيجي من قاعدة البيانات بس — الحالات التجريبية للمعاينة لوحدها */
-var STATUS = SB ? {} : DEMO_ST;
+/* كل الأسنان سليمة لحد ما تيجي الحالات من قاعدة البيانات.
+   مفيش أي حالة تجريبية هنا — تطبيق طبي مينفعش يعرض تسوس أو زرعة وهمية. */
+var STATUS = {};
 function stOf(f){ return STATUS[f] || 'healthy'; }
 function sbLoad(){
   if(!SB) return;
@@ -199,7 +205,7 @@ new THREE.GLTFLoader().load('./upper_s.glb', function(gltf){
   box=new THREE.Box3().setFromObject(gltf.scene);
   var ctr=box.getCenter(new THREE.Vector3()), size=box.getSize(new THREE.Vector3());
   target.copy(ctr);
-  modelR=size.length()/2; az=0.34; el=0.44; fitRadius();
+  modelR=size.length()/2; az=0.30; el=0.10; fitRadius();
   splitToTeeth(src, gltf.scene);
   var mm=/[?&]sel=(\d+)/.exec(location.search);
   if(mm) selFdi=+mm[1];
@@ -211,12 +217,194 @@ new THREE.GLTFLoader().load('./upper_s.glb', function(gltf){
   sbLoad();
   postDet();
   window.__teeth = teeth.map(function(t){ return {fdi:t.fdi, tris:t.tris}; });
+
+  window.__diag = function(){
+    var r=canvas.getBoundingClientRect();
+    var nd=new THREE.Vector2(), rc=new THREE.Raycaster();
+    var objs=teeth.map(function(t){ return t.mesh; });
+    if(gumMesh) objs.push(gumMesh);
+    return teeth.map(function(t){
+      t.mesh.geometry.computeBoundingBox();
+      var c=t.mesh.geometry.boundingBox.getCenter(new THREE.Vector3()).project(camera);
+      var px=(c.x*.5+.5)*r.width, py=(-c.y*.5+.5)*r.height;
+      nd.x=(px/r.width)*2-1; nd.y=-(py/r.height)*2+1;
+      rc.setFromCamera(nd,camera);
+      var hits=rc.intersectObjects(objs,false);
+      function nm(o){ return (o.userData.kind==='tooth')? o.userData.fdi : 'gum'; }
+      return {fdi:t.fdi, px:Math.round(px), py:Math.round(py),
+              h:hits.slice(0,4).map(function(x){ return nm(x.object)+'@'+x.distance.toFixed(3); })};
+    });
+  };
+
+  window.__probe = function(px,py){
+    var r=canvas.getBoundingClientRect();
+    var nd=new THREE.Vector2(((px-r.left)/r.width)*2-1, -((py-r.top)/r.height)*2+1);
+    var rc=new THREE.Raycaster(); rc.setFromCamera(nd,camera);
+    var objs=teeth.map(function(t){ return t.mesh; });
+    if(gumMesh) objs.push(gumMesh);
+    var hh=rc.intersectObjects(objs,false);
+    return {rect:[r.left,r.top,r.width,r.height], hits:hh.slice(0,5).map(function(x){ return (x.object.userData.kind==='tooth'? x.object.userData.fdi:'gum')+'@'+x.distance.toFixed(3); })};
+  };
+
+  /* عدّ البكسلات الظاهرة لكل سن: كل سن لون فريد، نرسم ونقرا البكسلات */
+  window.__vis = function(){
+    var old=teeth.map(function(t){ return t.mesh.material.color.getHex(); });
+    var ids={};
+    teeth.forEach(function(t,i){
+      var r=(i+1)&255, gg=((i+1)>>8)&255, bb=200;
+      ids[(r<<16)|(gg<<8)|bb]=t.fdi;
+      t.mesh.material.color.setHex((r<<16)|(gg<<8)|bb);
+      if(t.mesh.material.emissive) t.mesh.material.emissive.setHex(0x000000);
+      t.mesh.material.needsUpdate=true;
+    });
+    if(gumMesh){ gumMesh.material.color.setHex(0x000000); gumMesh.material.needsUpdate=true; }
+    render();
+    var gl=renderer.getContext(), w=canvas.width, h=canvas.height;
+    var buf=new Uint8Array(w*h*4);
+    gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,buf);
+    var tally={};
+    for(var i=0;i<buf.length;i+=4){
+      var k=(buf[i]<<16)|(buf[i+1]<<8)|buf[i+2];
+      var f=ids[k];
+      if(f!=null) tally[f]=(tally[f]||0)+1;
+    }
+    teeth.forEach(function(t,i){ t.mesh.material.color.setHex(old[i]); t.mesh.material.needsUpdate=true; });
+    if(gumMesh){ gumMesh.material.color.setHex(0xffffff); gumMesh.material.needsUpdate=true; }
+    paintTeeth(); render();
+    return {w:w,h:h,tally:tally};
+  };
+
+  /* كام مثلث ظاهر من كل سن في الكاميرا الحالية */
+  window.__vis2 = function(){
+    var r=canvas.getBoundingClientRect();
+    var nd=new THREE.Vector2(), rc=new THREE.Raycaster();
+    var objs=teeth.map(function(t){ return t.mesh; });
+    if(gumMesh) objs.push(gumMesh);
+    var v=new THREE.Vector3();
+    return teeth.map(function(t){
+      var c=t.mesh.userData.cents||[], vis=0, tot=c.length/3;
+      for(var i=0;i<c.length;i+=3){
+        v.set(c[i],c[i+1],c[i+2]);
+        var pp=v.clone().project(camera);
+        var px=(pp.x*.5+.5)*r.width, py=(-pp.y*.5+.5)*r.height;
+        if(px<1||py<1||px>r.width-1||py>r.height-1) continue;
+        nd.x=(px/r.width)*2-1; nd.y=-(py/r.height)*2+1;
+        rc.setFromCamera(nd,camera);
+        var hh=rc.intersectObjects(objs,false);
+        if(hh.length && hh[0].object===t.mesh) vis++;
+      }
+      return {fdi:t.fdi, vis:vis, tot:tot};
+    });
+  };
+
+  /* موضع الليبل: متوسط بكسلات المثلثات الظاهرة لكل سن */
+  window.__lab = function(){
+    var r=canvas.getBoundingClientRect();
+    var nd=new THREE.Vector2(), rc=new THREE.Raycaster();
+    var objs=teeth.map(function(t){ return t.mesh; });
+    if(gumMesh) objs.push(gumMesh);
+    var v=new THREE.Vector3();
+    return teeth.map(function(t){
+      var c=t.mesh.userData.cents||[], sx=0, sy=0, k=0;
+      for(var i=0;i<c.length;i+=3){
+        v.set(c[i],c[i+1],c[i+2]);
+        var pp=v.clone().project(camera);
+        var px=(pp.x*.5+.5)*r.width, py=(-pp.y*.5+.5)*r.height;
+        if(px<1||py<1||px>r.width-1||py>r.height-1) continue;
+        nd.x=(px/r.width)*2-1; nd.y=-(py/r.height)*2+1;
+        rc.setFromCamera(nd,camera);
+        var hh=rc.intersectObjects(objs,false);
+        if(hh.length && hh[0].object===t.mesh){ sx+=px; sy+=py; k++; }
+      }
+      return {fdi:t.fdi, x:k?sx/k:null, y:k?sy/k:null, vis:k};
+    });
+  };
+
+  /* مسح زوايا: كام سن ظاهر في كل زاوية */
+  window.__sweep = function(){
+    var r=canvas.getBoundingClientRect();
+    var nd=new THREE.Vector2(), rc=new THREE.Raycaster();
+    var objs=teeth.map(function(t){ return t.mesh; });
+    if(gumMesh) objs.push(gumMesh);
+    var v=new THREE.Vector3();
+    var oaz=az, oel=el, out=[];
+    function visibleCount(cap){
+      var cnt=0, hid=[];
+      for(var ti=0;ti<teeth.length;ti++){
+        var t=teeth[ti], c=t.mesh.userData.cents||[], cp=camera.position, order=[];
+        for(var i=0;i<c.length;i+=3){
+          var dx=c[i]-cp.x, dy=c[i+1]-cp.y, dz=c[i+2]-cp.z;
+          order.push([dx*dx+dy*dy+dz*dz, i]);
+        }
+        order.sort(function(a,b){ return a[0]-b[0]; });
+        var ok=false;
+        for(var k=0;k<order.length && k<cap;k++){
+          var j=order[k][1];
+          v.set(c[j],c[j+1],c[j+2]);
+          var pp=v.clone().project(camera);
+          var px=(pp.x*.5+.5)*r.width, py=(-pp.y*.5+.5)*r.height;
+          if(px<1||py<1||px>r.width-1||py>r.height-1) continue;
+          nd.x=(px/r.width)*2-1; nd.y=-(py/r.height)*2+1;
+          rc.setFromCamera(nd,camera);
+          var hh=rc.intersectObjects(objs,false);
+          if(hh.length && hh[0].object===t.mesh){ ok=true; break; }
+        }
+        if(ok) cnt++; else hid.push(t.fdi);
+      }
+      return {visible:cnt, hidden:hid};
+    }
+    var AZL=(window.__azl||[-0.6,-0.5,-0.4,-0.3,-0.2,-0.1,0,0.1,0.2,0.3,0.4,0.5,0.6]);
+    var ELL=(window.__ell||[-0.1,0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9]);
+    for(var ai=0;ai<AZL.length;ai++){
+      for(var ei=0;ei<ELL.length;ei++){
+        var a=AZL[ai], e=ELL[ei];
+        az=Math.round(a*100)/100; el=Math.round(e*100)/100; updateCam();
+        var res=visibleCount(14);
+        out.push({az:az, el:el, visible:res.visible, hidden:res.hidden.join(',')});
+      }
+    }
+    az=oaz; el=oel; updateCam();
+    out.sort(function(x,y){ return y.visible-x.visible; });
+    return out.slice(0,12);
+  };
+  window.__setView = function(a,e){ az=a; el=e; updateCam(); render(); };
   window.__mesh = function(){
     var r=canvas.getBoundingClientRect();
+    var nd=new THREE.Vector2(), rc=new THREE.Raycaster();
+    var objs=teeth.map(function(t){ return t.mesh; });
+    if(gumMesh) objs.push(gumMesh);
+    var cp=camera.position;
     return teeth.map(function(t){
+      var c=t.mesh.userData.cents||[], order=[];
+      for(var i=0;i<c.length;i+=3){
+        var dx=c[i]-cp.x, dy=c[i+1]-cp.y, dz=c[i+2]-cp.z;
+        order.push([dx*dx+dy*dy+dz*dz, i]);
+      }
+      order.sort(function(a,b){ return a[0]-b[0]; });
+      var v=new THREE.Vector3(), sx=0, sy=0, k2=0, list=[];
+      for(var k=0;k<order.length;k++){
+        var j=order[k][1];
+        v.set(c[j],c[j+1],c[j+2]);
+        var pp=v.clone().project(camera);
+        var px=(pp.x*.5+.5)*r.width, py=(-pp.y*.5+.5)*r.height;
+        if(px<2||py<2||px>r.width-2||py>r.height-2) continue;
+        nd.x=(px/r.width)*2-1; nd.y=-(py/r.height)*2+1;
+        rc.setFromCamera(nd,camera);
+        var hh=rc.intersectObjects(objs,false);
+        if(hh.length && hh[0].object===t.mesh){ sx+=px; sy+=py; k2++; list.push([px,py]); }
+      }
+      if(k2>0){
+        /* مركز المثلثات الظاهرة — أدق من مركز العلبة ومن أول مثلث ظاهر */
+        var mx=sx/k2, my=sy/k2, bi=0, bd2=1e18;
+        for(var q2=0;q2<list.length;q2++){
+          var ddx=list[q2][0]-mx, ddy=list[q2][1]-my, dd2=ddx*ddx+ddy*ddy;
+          if(dd2<bd2){ bd2=dd2; bi=q2; }
+        }
+        return {fdi:t.fdi, x:list[bi][0], y:list[bi][1], tris:t.tris, vis:k2};
+      }
       var g=t.mesh.geometry; g.computeBoundingBox();
-      var c=g.boundingBox.getCenter(new THREE.Vector3()).project(camera);
-      return {fdi:t.fdi, x:(c.x*.5+.5)*r.width, y:(-c.y*.5+.5)*r.height, tris:t.tris};
+      var cc=g.boundingBox.getCenter(new THREE.Vector3()).project(camera);
+      return {fdi:t.fdi, x:(cc.x*.5+.5)*r.width, y:(-cc.y*.5+.5)*r.height, tris:t.tris, vis:0};
     });
   };
 }, undefined, function(e){
@@ -241,6 +429,20 @@ function pushTri(bucket, a,b,c){
     if(uv) bucket.uv.push(uv.getX(vi),uv.getY(vi));
   }
 }
+function smoothArr(a, w){
+  var n=a.length, out=new Float64Array(n); w=Math.max(1,w|0);
+  var half=w>>1;
+  for(var i=0;i<n;i++){
+    var lo=Math.max(0,i-half), hi=Math.min(n,i+half+1), s=0;
+    for(var j=lo;j<hi;j++) s+=a[j];
+    out[i]=s/(hi-lo);
+  }
+  return out;
+}
+/* عرض كل سن بالمليمتر (من خط الوسط للخلف): 1 قاطع، 2 قاطع تاني، 3 ناب،
+   4 و5 ضواحك، 6 و7 و8 أضراس. النسب دي بس هي اللي بتحدد حدود الأسنان. */
+var TOOTH_W = {1:8.5, 2:6.5, 3:7.5, 4:7.0, 5:7.0, 6:10.5, 7:10.0, 8:9.0};
+
 function splitToTeeth(src, root){
   var g=src.geometry, pos=g.attributes.position, nor=g.attributes.normal, uv=g.attributes.uv;
   pushTri.pos=pos; pushTri.nor=nor; pushTri.uv=uv;
@@ -254,11 +456,11 @@ function splitToTeeth(src, root){
   try{
     var img=mat.map.image;
     var cv=document.createElement('canvas'); cv.width=TS; cv.height=TS;
-    var cx=cv.getContext('2d'); cx.drawImage(img,0,0,TS,TS);
-    data=cx.getImageData(0,0,TS,TS).data;
+    var cx2=cv.getContext('2d'); cx2.drawImage(img,0,0,TS,TS);
+    data=cx2.getImageData(0,0,TS,TS).data;
   }catch(e){ console.warn('tex',e); }
 
-  /* ١) بيانات كل مثلث + هل هو ضرس */
+  /* ١) مركز كل مثلث + هل هو ضرس */
   var TX=new Float32Array(triN), TY=new Float32Array(triN), TZ=new Float32Array(triN), IS=new Uint8Array(triN);
   for(var t=0;t<triN;t++){
     var a=gi(t*3), b=gi(t*3+1), c=gi(t*3+2);
@@ -276,81 +478,140 @@ function splitToTeeth(src, root){
     IS[t]= ok ? 1 : 0;
   }
 
-  /* ٢) ضبط مكان كل سن من نفس المجسّم (جدول الأسنان القديم مش متظبط في y) */
-  var A=[];
-  ANCH.upper.forEach(function(p,i){ A.push({fdi:UPL[i], upper:true, x:p[0], y:p[1], z:p[2], n:0, sy:0}); });
-  ANCH.lower.forEach(function(p,i){ A.push({fdi:LOL[i], upper:false, x:p[0], y:p[1], z:p[2], n:0, sy:0}); });
-  var CAL=0.11, CAL2=CAL*CAL;
-  for(var t2=0;t2<triN;t2++){
-    if(!IS[t2]) continue;
-    for(var k2=0;k2<A.length;k2++){
-      var q=A[k2];
-      if(q.upper ? TY[t2]<=0 : TY[t2]>=0) continue;
-      var dx=TX[t2]-q.x, dz=TZ[t2]-q.z;
-      if(dx*dx+dz*dz<=CAL2){ q.n++; q.sy+=TY[t2]; }
+  /* ٢) تقسيم كل فك على طول قوس الفك (arc histogram):
+     زاوية كل مثلث حول مركز الفك + مسافته → موقع على طول القوس s،
+     عرض السن من الجدول التشريحي، والحد بين كل سنين بيتزحلق لأقرب وادي
+     في كثافة المثلثات (الوادي = الشق بين سنين ملتحمين). */
+  var fdiOf=new Int32Array(triN); for(var z0=0;z0<triN;z0++) fdiOf[z0]=-1;
+  var report=[];
+  /* ترتيب الأسنان من نهاية القوس: لازم 18 و48 على يمين المريض (شمال الكاميرا)
+     و28 و38 على شماله — ده اتفاقية FDI. القوس هنا بيبدأ من ناحية +x،
+     فبنعكس الترتيب عشان الأرقام تطلع في الناحية الصح. */
+  [[UPL,1],[LOL,-1]].forEach(function(J){
+    var ids=J[0].slice().reverse(), sign=J[1];
+    var list=[];
+    for(var t2=0;t2<triN;t2++){
+      if(!IS[t2]) continue;
+      if((TY[t2]>0)!==(sign>0)) continue;
+      list.push(t2);
     }
-  }
-  A.forEach(function(q){ if(q.n>=8) q.y=q.sy/q.n; });
-
-  /* ٣) نظبّط مراكز الأسنان على المجسّم نفسه: كل مثلث بيروح لأقرب مركز،
-     والمركز بيتحرّك لمتوسط مثلثاته، لغاية ما يستقر على السن الحقيقي */
-  var asg=new Int16Array(triN).fill(-1);
-  for(var it=0; it<14; it++){
-    var sx=new Float64Array(A.length), sy=new Float64Array(A.length), sz=new Float64Array(A.length), sn=new Int32Array(A.length);
-    for(var t4=0;t4<triN;t4++){
-      if(!IS[t4]) continue;
-      var bi=-1, bd2=1e9;
-      for(var k4=0;k4<A.length;k4++){
-        var dx4=TX[t4]-A[k4].x, dy4=TY[t4]-A[k4].y, dz4=TZ[t4]-A[k4].z;
-        var d4=dx4*dx4+dy4*dy4+dz4*dz4;
-        if(d4<bd2){ bd2=d4; bi=k4; }
+    if(!list.length) return;
+    var n=list.length, cx=0, cz=0;
+    for(var i=0;i<n;i++){ cx+=TX[list[i]]; cz+=TZ[list[i]]; }
+    cx/=n; cz/=n;
+    var th=new Float64Array(n), rr=new Float64Array(n), sa=0, sb=0;
+    for(var i2=0;i2<n;i2++){
+      var t3=list[i2], dx=TX[t3]-cx, dz=TZ[t3]-cz;
+      th[i2]=Math.atan2(dz,dx); rr[i2]=Math.sqrt(dx*dx+dz*dz);
+      sa+=Math.cos(th[i2]); sb+=Math.sin(th[i2]);
+    }
+    var th0=Math.atan2(sb,sa);
+    var uu=new Float64Array(n), umin=1e9, umax=-1e9;
+    for(var i3=0;i3<n;i3++){
+      var f=th[i3]-th0;
+      while(f>Math.PI) f-=2*Math.PI;
+      while(f<-Math.PI) f+=2*Math.PI;
+      uu[i3]=f;
+      if(f<umin) umin=f;
+      if(f>umax) umax=f;
+    }
+    var B=1200, bw=(umax-umin)/B;
+    var bins=[]; for(var b=0;b<B;b++) bins.push([]);
+    for(var i4=0;i4<n;i4++){
+      var bi=Math.min(B-1,Math.max(0,Math.floor((uu[i4]-umin)/bw)));
+      bins[bi].push(rr[i4]);
+    }
+    /* منحنى قوس الفك: لكل زاوية، نصف قطر نصفي (وسط شريط الأسنان) */
+    var rmed=new Float64Array(B);
+    for(var b2=0;b2<B;b2++){
+      if(bins[b2].length){ var arr=bins[b2].sort(function(x,y){return x-y;}); rmed[b2]=arr[Math.floor(arr.length/2)]; }
+      else rmed[b2]=-1;
+    }
+    var lastGood=-1;
+    for(var b3=0;b3<B;b3++){ if(rmed[b3]>0) lastGood=rmed[b3]; else if(lastGood>0) rmed[b3]=lastGood; }
+    for(var b4=B-1;b4>=0;b4--){ if(rmed[b4]<=0){ for(var b5=b4+1;b5<B;b5++){ if(rmed[b5]>0){ rmed[b4]=rmed[b5]; break; } } } }
+    var cpx=new Float64Array(B), cpz=new Float64Array(B), sCurve=new Float64Array(B);
+    for(var b6=0;b6<B;b6++){
+      var ang=th0+umin+b6*bw;
+      cpx[b6]=cx+rmed[b6]*Math.cos(ang);
+      cpz[b6]=cz+rmed[b6]*Math.sin(ang);
+      if(b6>0){
+        var ddx=cpx[b6]-cpx[b6-1], ddz=cpz[b6]-cpz[b6-1];
+        sCurve[b6]=sCurve[b6-1]+Math.sqrt(ddx*ddx+ddz*ddz);
       }
-      asg[t4]=bi;
-      sx[bi]+=TX[t4]; sy[bi]+=TY[t4]; sz[bi]+=TZ[t4]; sn[bi]++;
     }
-    for(var k5=0;k5<A.length;k5++){
-      if(sn[k5]>=4){ A[k5].x=sx[k5]/sn[k5]; A[k5].y=sy[k5]/sn[k5]; A[k5].z=sz[k5]/sn[k5]; }
+    /* موقع كل مثلث على طول القوس = طول أقرب نقطة على المنحنى (مش الزاوية لوحدها،
+       عشان السطح اللساني والشدغي للسن الواحد يقعوا على نفس المسافة على القوس) */
+    var sOf=new Float64Array(n);
+    for(var i9=0;i9<n;i9++){
+      var x9=TX[list[i9]], z9=TZ[list[i9]];
+      var seed=Math.min(B-1,Math.max(0,Math.floor((uu[i9]-umin)/bw)));
+      var bj=-1, bd9=1e18;
+      for(var c9=Math.max(0,seed-160); c9<=Math.min(B-1,seed+160); c9++){
+        var ex=x9-cpx[c9], ez=z9-cpz[c9], d9=ex*ex+ez*ez;
+        if(d9<bd9){ bd9=d9; bj=c9; }
+      }
+      if(bj<0) bj=seed;
+      sOf[i9]=sCurve[bj];
     }
-  }
-
-  /* ٤) كل قشرة متصلة في المجسّم تاخد سن واحد بالتصويت — عشان مفيش سن يتلوّن بنصين */
-  var vp=new Int32Array(pos.count);
-  for(var v0=0;v0<pos.count;v0++) vp[v0]=v0;
-  function vfind(x){ while(vp[x]!==x){ vp[x]=vp[vp[x]]; x=vp[x]; } return x; }
-  function vuni(x,y){ x=vfind(x); y=vfind(y); if(x!==y) vp[y]=x; }
-  for(var t5=0;t5<triN;t5++){ vuni(gi(t5*3),gi(t5*3+1)); vuni(gi(t5*3+1),gi(t5*3+2)); }
-  var votes={};
-  for(var t6=0;t6<triN;t6++){
-    if(!IS[t6]) continue;
-    var sh=vfind(gi(t6*3));
-    var vv=votes[sh]||(votes[sh]={});
-    var a6=asg[t6];
-    vv[a6]=(vv[a6]||0)+1;
-  }
-  var shPick={};
-  Object.keys(votes).forEach(function(sh){
-    var vv=votes[sh], bestK=-1, bestN=-1;
-    Object.keys(vv).forEach(function(k){ if(vv[k]>bestN){ bestN=vv[k]; bestK=+k; } });
-    shPick[sh]=bestK;
+    var smin=sCurve[0], smax=sCurve[B-1];
+    /* هيستوجرام الكثافة على طول القوس */
+    var SB=800, sbw=(smax-smin)/SB;
+    var scnt=new Float64Array(SB), sIdx=new Int32Array(n);
+    for(var i10=0;i10<n;i10++){
+      var sj=Math.min(SB-1,Math.max(0,Math.floor((sOf[i10]-smin)/sbw)));
+      sIdx[i10]=sj; scnt[sj]++;
+    }
+    var sm1=smoothArr(scnt, Math.max(1,Math.round(0.012/sbw)));
+    var sm2=smoothArr(scnt, Math.max(1,Math.round(0.30/sbw)));
+    var score=new Float64Array(SB);
+    for(var b7=0;b7<SB;b7++) score[b7]=sm1[b7]-sm2[b7];
+    /* الحدود الابتدائية من العرض التشريحي لكل سن */
+    var wid=[], tot=0;
+    for(var i5=0;i5<16;i5++){ var wv=(i5<8)? TOOTH_W[8-i5] : TOOTH_W[i5-7]; wid.push(wv); tot+=wv; }
+    var edges=[smin], accw=0;
+    for(var i6=0;i6<15;i6++){ accw+=wid[i6]; edges.push(smin+accw/tot*(smax-smin)); }
+    edges.push(smax);
+    /* تزحلق كل حد لأقرب وادي (شق بين سنين) جوه ±0.035 */
+    var SNAP=0.035;
+    for(var i7=1;i7<16;i7++){
+      var loE=edges[i7-1]+0.06, hiE=edges[i7+1]-0.06;
+      if(hiE<=loE) continue;
+      var bestJ=-1, bestV=-1e9, curJ=0, cd=1e9;
+      for(var b8=0;b8<SB;b8++){
+        var sv=smin+b8*sbw;
+        var dd=Math.abs(sv-edges[i7]);
+        if(dd<cd){ cd=dd; curJ=b8; }
+        if(dd>SNAP) continue;
+        if(score[b8]>bestV){ bestV=score[b8]; bestJ=b8; }
+      }
+      if(bestJ<0) continue;
+      if(score[bestJ] > score[curJ]+0.15) edges[i7]=Math.min(hiE,Math.max(loE,smin+bestJ*sbw));
+    }
+    /* كل مثلث ضرس بيروح للسن اللي بيحتويه على طول القوس */
+    var counts=new Array(16).fill(0);
+    for(var i8=0;i8<n;i8++){
+      var sp=sOf[i8], k=-1;
+      for(var e2=0;e2<16;e2++){ if(sp>=edges[e2] && sp<=edges[e2+1]){ k=e2; break; } }
+      if(k<0) k = (sp<smin)? 0 : 15;
+      fdiOf[list[i8]]=ids[k];
+      counts[k]++;
+    }
+    report.push({jaw:(sign>0?'upper':'lower'), edges:edges.map(function(v){return Math.round(v*1000)/1000;}), counts:counts});
   });
 
-  /* ٥) التقسيم النهائي: كل مثلث ضرس لأقرب سن (أو لسن قشرته)، وأي حاجة تانية لثة */
-  var groups={}, gum={pos:[],nor:[],uv:[]}, far=0, toothTris=0;
-  for(var t3=0;t3<triN;t3++){
-    var a3=gi(t3*3), b3=gi(t3*3+1), c3=gi(t3*3+2);
+  /* ٤) بناء مجسّم لكل سن، وكل حاجة مش ضرس = لثة */
+  var groups={}, gum={pos:[],nor:[],uv:[]}, toothTris=0;
+  for(var t4=0;t4<triN;t4++){
+    var a4=gi(t4*3), b4=gi(t4*3+1), c4=gi(t4*3+2);
     var bucket=gum;
-    if(IS[t3]){
+    if(IS[t4] && fdiOf[t4]>=0){
       toothTris++;
-      var bi3=asg[t3];
-      var shp=shPick[vfind(gi(t3*3))];
-      if(shp!==undefined && shp>=0) bi3=shp;
-      if(bi3>=0){
-        var fdi3=A[bi3].fdi;
-        if(!groups[fdi3]) groups[fdi3]={pos:[],nor:[],uv:[]};
-        bucket=groups[fdi3];
-      }
+      var f4=fdiOf[t4];
+      if(!groups[f4]) groups[f4]={pos:[],nor:[],uv:[]};
+      bucket=groups[f4];
     }
-    pushTri(bucket, a3,b3,c3);
+    pushTri(bucket, a4,b4,c4);
   }
 
   function build(buf){
@@ -373,18 +634,24 @@ function splitToTeeth(src, root){
     var m=mat.clone(); m.color.setHex(0xffffff);
     var mesh=new THREE.Mesh(geo,m);
     mesh.userData.fdi=+fdi; mesh.userData.kind='tooth';
+    var bp=groups[fdi].pos, cents=[];
+    for(var q=0;q<bp.length;q+=9){
+      cents.push((bp[q]+bp[q+3]+bp[q+6])/3, (bp[q+1]+bp[q+4]+bp[q+7])/3, (bp[q+2]+bp[q+5]+bp[q+8])/3);
+    }
+    mesh.userData.cents=cents;
     root2.add(mesh);
     teeth.push({fdi:+fdi, mesh:mesh, tris:groups[fdi].pos.length/9});
   });
   paintTeeth();
   window.__cent = teeth.map(function(t){ var gg2=t.mesh.geometry; gg2.computeBoundingBox(); var cc=gg2.boundingBox.getCenter(new THREE.Vector3()); return t.fdi+':'+cc.x.toFixed(2)+','+cc.y.toFixed(2)+','+cc.z.toFixed(2); });
   window.__r = render;
-  window.__parts = {gum: !!gumMesh, teeth: teeth.length, toothTris: toothTris, far: far, anchors: A.map(function(q){ return q.fdi+'@'+q.y.toFixed(2); })};
+  window.__parts = {gum: !!gumMesh, teeth: teeth.length, toothTris: toothTris, split: report,
+                    sizes: teeth.map(function(t){ return t.fdi+':'+t.tris; }).join(' ')};
   if(location.search.indexOf('dbg')>=0){
     if(gumMesh) gumMesh.material.color.setHex(0x22cc55);
     teeth.forEach(function(t){
-      var hue=(t.fdi*47)%360;
-      t.mesh.material.color.setHSL(hue/360,.65,.55);
+      var hue=(t.fdi*137.508)%360;
+      t.mesh.material.color.setHSL(hue/360,.72,.56);
       if(t.mesh.material.emissive) t.mesh.material.emissive.setHex(0x000000);
     });
     render();
@@ -477,13 +744,20 @@ function pick(clientX, clientY){
   if(!hits.length) return null;
   var hit=hits[0];
   if(hit.object && hit.object.userData && hit.object.userData.fdi!=null) return hit.object.userData.fdi;
-  // ضرب اللثة أو أي جزء مش تابع لسن: نختار أقرب سن للنقطة اللي اتضربت
-  var pt=hit.point, best=null, bd=1e9;
+  // ضرب اللثة أو أي جزء مش تابع لسن: نختار أقرب سن لسطح النقطة اللي اتضربت
+  // (أقرب مثلث مش أقرب مركز — المركز ممكن يقع جوه اللثة أو عند سن تاني)
+  // الضربة على اللثة: نختار السن اللي مركزه أقرب للنقطة على الشاشة
+  var r0=canvas.getBoundingClientRect();
+  var tapX=clientX-r0.left, tapY=clientY-r0.top;
+  var pt=hit.point, best=null, bd=1e18;
   teeth.forEach(function(t){
     t.mesh.geometry.computeBoundingBox();
     var c=t.mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
-    var d=c.distanceToSquared(pt);
-    if(d<bd){ bd=d; best=t.fdi; }
+    var ex=c.distanceToSquared(pt);
+    c.project(camera);
+    var sx=(c.x*.5+.5)*r0.width, sy=(-c.y*.5+.5)*r0.height;
+    var d2=(sx-tapX)*(sx-tapX)+(sy-tapY)*(sy-tapY) + ex*1e-6;
+    if(d2<bd){ bd=d2; best=t.fdi; }
   });
   return best;
 }
@@ -545,6 +819,23 @@ canvas.addEventListener('pointerup', function(e){
   down=null; dragged=false;
 });
 canvas.addEventListener('pointercancel', function(){ down=null; dragged=false; });
+
+/* تبديل بين المنظر الأساسي ومنظر العضّ */
+var DEF_AZ=0.30, DEF_EL=0.10, OCC_EL=-0.61, occMode=false;
+var flipBtn=document.getElementById('flip');
+function setFlipLabel(){
+  if(!flipBtn) return;
+  flipBtn.lastChild.nodeValue = occMode ? 'منظر عادي' : 'منظر العضّ';
+}
+if(flipBtn) flipBtn.addEventListener('click', function(e){
+  e.preventDefault(); e.stopPropagation();
+  occMode=!occMode;
+  if(occMode){ az=0; el=OCC_EL; } else { az=DEF_AZ; el=DEF_EL; }
+  updateCam(); render();
+  selFdi=null; paintTeeth(); layoutPanel(); render();
+  setFlipLabel();
+  setTimeout(reportH, 60);
+});
 
 function resize(){
   var r=wrap.getBoundingClientRect();
