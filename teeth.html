@@ -157,18 +157,33 @@ var ANCH = {"upper": [[-0.7568, 0.045, -0.5263], [-0.7392, 0.045, -0.3813], [-0.
 var UPL=[18,17,16,15,14,13,12,11,21,22,23,24,25,26,27,28];
 var LOL=[48,47,46,45,44,43,42,41,31,32,33,34,35,36,37,38];
 var KIND = {1:'قاطع',2:'قاطع تاني',3:'ناب',4:'ضاحك أول',5:'ضاحك تاني',6:'ضرس أول',7:'ضرس تاني',8:'ضرس عقل'};
-var ST_AR = {healthy:'سليم',cavity:'تسوس',filling:'حشو',root_canal:'علاج عصب',crown:'تاج',implant:'زرعة',extraction:'يحتاج خلع',missing:'مفقود'};
+var ST_AR = {healthy:'سليم',cavity:'تسوس',filling:'حشو',root_canal:'علاج عصب',crown:'تاج',implant:'زرعة',extraction:'يحتاج خلع',missing:'مفقود',other:'مرض تاني'};
 /* هادية وراقية — مطفية مش فاقعة */
 /* كل الأسنان سليمة لحد ما تيجي الحالات من قاعدة البيانات.
    مفيش أي حالة تجريبية هنا — تطبيق طبي مينفعش يعرض تسوس أو زرعة وهمية. */
 var STATUS = {};
+/* _done في surfaces: '1' = الدكتور علّم السن بإيده · 'auto' = خطة العلاج خلصت لوحدها.
+   _cond = اسم مرض كتبه الدكتور بنفسه (حالة السن وقتها other). */
+var DONE = {}, COND = {};
 function stOf(f){ return STATUS[f] || 'healthy'; }
+function doneOf(f){ return DONE[f] || null; }
+function stLabel(f){ var st=stOf(f); if(st==='other' && COND[f]) return COND[f]; return ST_AR[st] || st; }
 function sbLoad(){
   if(!SB) return;
-  fetch(SB.url+'/rest/v1/tooth_status?select=tooth,status&patient_id=eq.'+encodeURIComponent(SB.pid),
+  fetch(SB.url+'/rest/v1/tooth_status?select=tooth,status,surfaces&patient_id=eq.'+encodeURIComponent(SB.pid),
     {headers:{apikey:SB.key, Authorization:'Bearer '+SB.token}})
   .then(function(r){ return r.ok? r.json() : []; })
-  .then(function(rows){ rows.forEach(function(x){ STATUS[+x.tooth]=x.status; }); paintTeeth(); layoutPanel(); render(); postDet(); })
+  .then(function(rows){
+    rows.forEach(function(x){
+      var f=+x.tooth; STATUS[f]=x.status;
+      var sf=x.surfaces, m=null;
+      if(sf && typeof sf==='object') m=sf;
+      else if(typeof sf==='string' && sf.charAt(0)==='{'){ try{ m=JSON.parse(sf); }catch(e){} }
+      if(m && m._done) DONE[f]=String(m._done);
+      if(m && m._cond) COND[f]=String(m._cond);
+    });
+    paintTeeth(); layoutPanel(); render(); postDet();
+  })
   .catch(function(e){ console.warn('load',e); });
 }
 function sbSave(fdi, st){
@@ -749,6 +764,15 @@ var TREATED_ST={filling:1,root_canal:1,crown:1,implant:1};
 var markLayer=document.getElementById('marks');
 var marks={}, anchors={};
 function markKind(st){ if(st==='missing') return 'm'; if(PROBLEM_ST[st]) return 'p'; if(TREATED_ST[st]) return 't'; return null; }
+/* علامة السن: المفقود أولاً، وبعده "تم العلاج" (بيمسح أي مشكلة)، وبعده المرض
+   المكتوب بإيد الدكتور، وبعده باقي الحالات. */
+function markFor(f){
+  var st=stOf(f);
+  if(st==='missing') return 'm';
+  if(doneOf(f)) return 't';
+  if(st==='other') return 'p';
+  return markKind(st);
+}
 function markSVG(k){
   if(k==='t') return '<svg viewBox="0 0 16 16"><path d="M4.2 8.5 L6.9 11.2 L12.2 5.3" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   if(k==='p') return '<svg viewBox="0 0 16 16"><path d="M5.2 5.2 L10.8 10.8 M10.8 5.2 L5.2 10.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>';
@@ -768,7 +792,7 @@ function centerOf(t){
 function syncMarks(){
   if(!markLayer) return;
   var want={};
-  teeth.forEach(function(t){ var k=markKind(stOf(t.fdi)); if(k) want[t.fdi]=k; });
+  teeth.forEach(function(t){ var k=markFor(t.fdi); if(k) want[t.fdi]=k; });
   for(var f in marks){ if(!want[f]){ if(marks[f].el.parentNode) marks[f].el.parentNode.removeChild(marks[f].el); delete marks[f]; } }
   teeth.forEach(function(t){
     var k=want[t.fdi]; if(!k) return;
@@ -828,13 +852,12 @@ function counts(){
   var c={}; teeth.forEach(function(t){ var s=stOf(t.fdi); c[s]=(c[s]||0)+1; }); return c;
 }
 function layoutPanel(){
-  var c=counts();
-  var tr=(c.filling||0)+(c.root_canal||0)+(c.crown||0)+(c.implant||0);
-  var pr=(c.cavity||0)+(c.extraction||0);
+  var tr=0, pr=0, ms=0;
+  teeth.forEach(function(t){ var k=markFor(t.fdi); if(k==='t') tr++; else if(k==='p') pr++; else if(k==='m') ms++; });
   document.getElementById('lg').innerHTML=
     '<div class="lgi"><span class="mk t">'+markSVG('t')+'</span>متعافي<b>'+tr+'</b></div>'+
     '<div class="lgi"><span class="mk p">'+markSVG('p')+'</span>فيه مشكلة<b>'+pr+'</b></div>'+
-    '<div class="lgi"><span class="mk m">'+markSVG('m')+'</span>مفقود<b>'+(c.missing||0)+'</b></div>';
+    '<div class="lgi"><span class="mk m">'+markSVG('m')+'</span>مفقود<b>'+ms+'</b></div>';
   renderSel();
 }
 function renderSel(){
@@ -849,7 +872,7 @@ function renderSel(){
     '<div class="selrow"><div class="selnum">'+selFdi+'</div>'+
     '<div><div class="selnm">'+KIND[selFdi%10]+' '+(upper?'علوي':'سفلي')+' '+((Math.floor(selFdi/10)===1||Math.floor(selFdi/10)===4)?'أيمن':'شمال')+'</div>'+
     '<div class="selsub">FDI '+selFdi+' · ربع '+Math.floor(selFdi/10)+'</div></div>'+
-    '<div class="chipst">'+(markKind(st)? '<span class="mk '+(markKind(st)==='t'?'t':(markKind(st)==='m'?'m':'p'))+'">'+markSVG(markKind(st))+'</span>' : '')+ST_AR[st]+'</div></div>'+
+    '<div class="chipst">'+(markFor(selFdi)? '<span class="mk '+(markFor(selFdi)==='t'?'t':(markFor(selFdi)==='m'?'m':'p'))+'">'+markSVG(markFor(selFdi))+'</span>' : '')+esc(stLabel(selFdi))+'</div></div>'+
     '<div class="acts" id="acts"></div>'+
     '<div class="det">'+
       '<input id="dC" placeholder="شكوى السن (الزيارة دي)" value="'+esc(detOf(selFdi).complaint)+'">'+
@@ -859,6 +882,7 @@ function renderSel(){
     '<div class="hist" id="hist"></div>';
   var acts=el.querySelector('#acts');
   Object.keys(ST_AR).forEach(function(k){
+    if(k==='other') return;   // المرض المكتوب بيتكتب من التطبيق، مش من هنا
     var b=document.createElement('button');
     b.textContent=ST_AR[k];
     if(k===st) b.className='on';
