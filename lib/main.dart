@@ -1673,14 +1673,14 @@ class _RoleRouterState extends State<RoleRouter> {
           if (d['member'] != null && d['member']['role'] == 'staff') {
             gStaffMode = true;
             gStaffRole = true;
-            return StaffShell(clinic: d['clinic']);
+            return VoltixGuard(clinic: d['clinic'], child: StaffShell(clinic: d['clinic']));
           }
           if (d['member'] != null) {
             gStaffRole = false;
             if (gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now())) {
               return SubscriptionLock(clinic: d['clinic'], onPaid: _reload);
             }
-            return DoctorShell(clinic: d['clinic']);
+            return VoltixGuard(clinic: d['clinic'], child: DoctorShell(clinic: d['clinic']));
           }
           return PatientShell(clinic: d['clinic'], doctor: d['doctor']);
         },
@@ -1697,6 +1697,92 @@ bool gStaffMode = false;
 // دور المستخدم الحالي: null = لسه مش معروف، true = سكرتيرة، false = دكتور.
 // أي widget بيرسم حاجة للدكتور بس بيستنى الإجابة (مش بيفترض دكتور).
 bool? gStaffRole;
+
+// ===================== Voltix: بوابة الاشتراك المركزية =====================
+// كل حاجة في مكان واحد: لما مشروع فولتكس يتعمل بنحط الرابط والمفتاح هنا وخلاص.
+const kVoltixUrl = ''; // مثال: https://abcdefgh.supabase.co  (فاضي = النظام لسه مش متعمل)
+const kVoltixKey = ''; // anon key بتاع مشروع فولتكس
+const kVoltixClinicCode = 'CL-1042'; // كود العيادة القصير الثابت في النسخة
+const kVoltixStatusRpc = '/rest/v1/rpc/voltix_clinic_status';
+const kVoltixPaymentRpc = '/rest/v1/rpc/voltix_submit_payment_request';
+const kVoltixProofBucket = 'subscription-proofs'; // bucket في مشروع فولتكس (anon insert)
+const kVoltixPaymentsTable = 'voltix_payments'; // للمرجع بس — بنكتب من خلال الـRPC
+const kVoltixGraceHours = 72; // مدة السماح للشغل بدون تأكيد (بنسجّل بيها بس، مش بنقفل بيها)
+const kVoltixLockAllWork = true; // true = القفل يمنع كل حاجة · false = يمنع الشغل الجديد بس
+const kVoltixSupportPhone = '+201119595332';
+const kVoltixCacheKey = 'voltix_status_v1';
+const kVoltixPendingProof = 'voltix_proof_pending_v1';
+
+class VoltixStatus {
+  final String status; // active | trial | expired | suspended | unknown
+  final DateTime? until;
+  final DateTime checkedAt;
+  final bool fresh; // true = جاية من فولتكس دلوقتي، false = من الكاش
+  const VoltixStatus({required this.status, this.until, required this.checkedAt, this.fresh = false});
+  bool get isActive => status == 'active' || status == 'trial';
+  bool get blocked {
+    if (isActive) return until != null && until!.isBefore(DateTime.now());
+    return status == 'expired' || status == 'suspended';
+  }
+  bool get stale => DateTime.now().difference(checkedAt).inHours >= kVoltixGraceHours;
+  Map<String, dynamic> toJson() => {'status': status, 'until': until?.toIso8601String(), 'at': checkedAt.toIso8601String()};
+  static VoltixStatus? fromJson(String? raw, {bool fresh = false}) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final m = jsonDecode(raw);
+      if (m is! Map) return null;
+      return VoltixStatus(
+        status: (m['status'] ?? 'unknown').toString(),
+        until: DateTime.tryParse((m['until'] ?? '').toString()),
+        checkedAt: DateTime.tryParse((m['at'] ?? '').toString()) ?? DateTime.now(),
+        fresh: fresh,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+// الشغل الجديد بيتقفل لما الاشتراك متوقف و kVoltixLockAllWork = false.
+bool gVoltixBlockedNew = false;
+
+String get _voltixBase => kVoltixUrl.replaceAll(RegExp(r'/+$'), '');
+bool get voltixConfigured => _voltixBase.isNotEmpty;
+
+Future<VoltixStatus?> voltixCheck() async {
+  if (!voltixConfigured) return VoltixStatus.fromJson(lsGet(kVoltixCacheKey));
+  try {
+    final r = await html.HttpRequest.request(
+      _voltixBase + kVoltixStatusRpc,
+      method: 'POST',
+      requestHeaders: {
+        'Content-Type': 'application/json',
+        if (kVoltixKey.isNotEmpty) 'apikey': kVoltixKey,
+        if (kVoltixKey.isNotEmpty) 'Authorization': 'Bearer ' + kVoltixKey,
+      },
+      sendData: jsonEncode({'p_code': kVoltixClinicCode}),
+    ).timeout(const Duration(seconds: 6));
+    if (r.status != 200) throw StateError('http ' + r.status.toString());
+    var m = jsonDecode(r.responseText ?? '{}');
+    if (m is List) m = m.isEmpty ? const <String, dynamic>{} : m.first;
+    final st = VoltixStatus(
+      status: (m is Map ? (m['status'] ?? 'unknown') : 'unknown').toString(),
+      until: m is Map ? DateTime.tryParse((m['paid_until'] ?? '').toString()) : null,
+      checkedAt: DateTime.now(),
+      fresh: true,
+    );
+    lsSet(kVoltixCacheKey, jsonEncode(st.toJson()));
+    return st;
+  } catch (_) {
+    // فولتكس مش متاح (شبكة أو موقع): بنشتغل بآخر حالة معروفة، ومبنقفلش دكتور بسببنا.
+    return VoltixStatus.fromJson(lsGet(kVoltixCacheKey));
+  }
+}
+
+String voltixSupportWa() {
+  final p = kVoltixSupportPhone.replaceAll('+', '').replaceAll(' ', '');
+  return 'https://wa.me/' + p + '?text=' + Uri.encodeComponent('السلام عليكم، بخصوص اشتراك العيادة (' + kVoltixClinicCode + ')');
+}
 int get gDaysLeft {
   if (gPaidUntil == null) return 999;
   final now = DateTime.now();
@@ -2350,6 +2436,10 @@ class _StaffShellState extends State<StaffShell> {
   // Secretary adds a patient (name + phone). Patients are the only record a
   // secretary may create; medical files stay doctor-only by RLS.
   Future<void> addPatient() async {
+    if (gVoltixBlockedNew) {
+      toast(context, L('الاشتراك متوقف — مفيش إضافة جديدة لحد التجديد.', 'Subscription paused — no new entries until renewal.'));
+      return;
+    }
     final name = TextEditingController();
     final phone = TextEditingController();
     final ok = await showDialog<bool>(
@@ -4565,6 +4655,263 @@ const kSideItems = <SideItem>[
 ];
 
 // =================== Subscription lock (paid-until date, doctor renews) ===================
+// بوابة فولتكس: بتلف شاشة الدكتور والسكرتيرة. مفيش قفل بسبب الشبكة.
+class VoltixGuard extends StatefulWidget {
+  final Map clinic;
+  final Widget child;
+  const VoltixGuard({super.key, required this.clinic, required this.child});
+  @override
+  State<VoltixGuard> createState() => _VoltixGuardState();
+}
+
+class _VoltixGuardState extends State<VoltixGuard> {
+  VoltixStatus? st;
+  Timer? _t;
+
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+    // إعادة المحاولة بهدوء كل ٣٠ دقيقة، من غير ما نعطّل الشاشة.
+    _t = Timer.periodic(const Duration(minutes: 30), (_) => refresh());
+    retryPendingProof();
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  Future<void> refresh() async {
+    final v = await voltixCheck();
+    if (!mounted) return;
+    setState(() => st = v);
+    gVoltixBlockedNew = v?.blocked ?? false;
+  }
+
+  // لو الدكتور رفع صورة التحويل وفولتكس كان واقف، بنحاول نرفعها أول ما يرجع.
+  Future<void> retryPendingProof() async {
+    final raw = lsGet(kVoltixPendingProof);
+    if (raw == null || raw.isEmpty || !voltixConfigured) return;
+    final ok = await voltixUploadProof(raw);
+    if (ok) {
+      lsDel(kVoltixPendingProof);
+      if (mounted) toast(context, L('طلب التجديد اللي كان في الانتظار اترفع ✅', 'Your pending renewal request was uploaded ✅'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = st;
+    final locked = v?.blocked == true;
+    if (locked && kVoltixLockAllWork) {
+      return VoltixLockScreen(clinic: widget.clinic, status: v, onRetry: refresh);
+    }
+    if (locked) {
+      return Column(children: [
+        Container(
+          width: double.infinity,
+          color: const Color(0xFFFEE2E2),
+          padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+          child: Row(children: [
+            const Icon(Icons.lock_clock_rounded, color: Color(0xFFB91C1C), size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+                child: mat.Text(
+              L('الاشتراك متوقف — الشغل الجديد مقفول لحد التجديد', 'Subscription is paused — new work is locked until renewal'),
+              style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.4),
+            )),
+            TextButton(
+              onPressed: () => Navigator.push(
+                  context, MaterialPageRoute(builder: (_) => VoltixLockScreen(clinic: widget.clinic, status: v, onRetry: refresh, embedded: true))),
+              child: const Text('تجديد'),
+            ),
+          ]),
+        ),
+        Expanded(child: widget.child),
+      ]);
+    }
+    // لو الكاش قديم والنت مش راجعة، بنقول للدكتور بهدوء — من غير قفل.
+    if (v != null && !v.fresh && v.stale) {
+      return Column(children: [
+        Container(
+          width: double.infinity,
+          color: const Color(0xFFFFF7E6),
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+          child: mat.Text(
+            L('مش قادرين نتأكد من الاشتراك دلوقتي — شغال بآخر حالة معروفة.', 'Cannot confirm the subscription right now — running on the last known state.'),
+            style: const TextStyle(color: Color(0xFF92400E), fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+        ),
+        Expanded(child: widget.child),
+      ]);
+    }
+    return widget.child;
+  }
+}
+
+// رفع صورة التحويل على مشروع فولتكس. بيرجع true لو اترفعت.
+Future<bool> voltixUploadProof(String base64Data) async {
+  if (!voltixConfigured) return false;
+  try {
+    final path = kVoltixClinicCode + '/' + DateTime.now().millisecondsSinceEpoch.toString() + '.jpg';
+    final up = await html.HttpRequest.request(
+      _voltixBase + '/storage/v1/object/' + kVoltixProofBucket + '/' + path,
+      method: 'POST',
+      requestHeaders: {
+        'Content-Type': 'image/jpeg',
+        'x-upsert': 'true',
+        if (kVoltixKey.isNotEmpty) 'apikey': kVoltixKey,
+        if (kVoltixKey.isNotEmpty) 'Authorization': 'Bearer ' + kVoltixKey,
+      },
+      sendData: base64Data,
+    ).timeout(const Duration(seconds: 20));
+    if (up.status != 200 && up.status != 201) return false;
+    final rq = await html.HttpRequest.request(
+      _voltixBase + kVoltixPaymentRpc,
+      method: 'POST',
+      requestHeaders: {
+        'Content-Type': 'application/json',
+        'Prefer': 'return=minimal',
+        if (kVoltixKey.isNotEmpty) 'apikey': kVoltixKey,
+        if (kVoltixKey.isNotEmpty) 'Authorization': 'Bearer ' + kVoltixKey,
+      },
+      sendData: jsonEncode({
+        'p_code': kVoltixClinicCode,
+        'p_proof_path': path,
+        'p_note': 'طلب تجديد من تطبيق العيادة — ' + DateTime.now().toIso8601String(),
+      }),
+    ).timeout(const Duration(seconds: 15));
+    return rq.status == 200 || rq.status == 201 || rq.status == 204;
+  } catch (_) {
+    return false;
+  }
+}
+
+// شاشة القفل: اشتراكك انتهى + رفع صورة التحويل + تواصل.
+class VoltixLockScreen extends StatefulWidget {
+  final Map clinic;
+  final VoltixStatus? status;
+  final Future<void> Function() onRetry;
+  final bool embedded;
+  const VoltixLockScreen({super.key, required this.clinic, required this.status, required this.onRetry, this.embedded = false});
+  @override
+  State<VoltixLockScreen> createState() => _VoltixLockScreenState();
+}
+
+class _VoltixLockScreenState extends State<VoltixLockScreen> {
+  bool busy = false;
+
+  String get _stateName {
+    final s = widget.status?.status;
+    if (s == 'suspended') return L('اشتراك العيادة متوقف', 'The clinic subscription is paused');
+    if (s == 'trial') return L('فترة التجربة خلصت', 'The trial period ended');
+    return L('اشتراكك انتهى', 'Your subscription has ended');
+  }
+
+  Future<void> uploadProof() async {
+    if (!voltixConfigured) {
+      toast(context, L('التجديد هيتفتح أول ما فولتكس يشتغل. كلمنا على الواتساب دلوقتي.', 'Renewal opens once Voltix is live. Message us on WhatsApp now.'));
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      final picker = ImagePicker();
+      final x = await picker.pickImage(source: ImageSource.gallery, maxWidth: 1400, imageQuality: 70);
+      if (x == null) {
+        setState(() => busy = false);
+        return;
+      }
+      final bytes = await x.readAsBytes();
+      final b64 = base64Encode(bytes);
+      final ok = await voltixUploadProof(b64);
+      if (!ok) {
+        try {
+          lsSet(kVoltixPendingProof, b64);
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() => busy = false);
+      toast(
+          context,
+          ok
+              ? L('وصل طلب التجديد ✅ هنراجعه ونفعّله', 'Renewal request sent ✅')
+              : L('الصورة محفوظة عندك وفي الانتظار — هترفع لوحدها أول ما النت يرجع',
+                  'Saved on your device — it will upload automatically when the connection is back'));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => busy = false);
+      toast(context, L('مقدرتش أرفع الصورة: ', "Couldn't upload the photo: ") + e.toString());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final until = widget.status?.until;
+    final body = Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Panel(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.lock_clock_rounded, size: 56, color: kAmber),
+              const SizedBox(height: 14),
+              mat.Text(_stateName, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: kInk), textAlign: TextAlign.center),
+              const SizedBox(height: 8),
+              if (until != null)
+                mat.Text(L('كان ساري لحد ', 'It was valid until ') + isoDate(until),
+                    style: TextStyle(color: kMuted, fontSize: 13.5), textAlign: TextAlign.center),
+              const SizedBox(height: 6),
+              mat.Text(L('ارفع صورة التحويل، وبعد المراجعة بيرجع الشغل.', 'Upload the transfer photo; after review the app opens again.'),
+                  style: TextStyle(color: kMuted, fontSize: 13), textAlign: TextAlign.center),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: busy ? null : uploadProof,
+                  icon: busy
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.upload_file_rounded),
+                  label: Text(L('جددت — ارفع صورة التحويل', 'Renewed — upload the transfer photo')),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => callPhone(kVoltixSupportPhone),
+                    icon: const Icon(Icons.call_rounded, size: 18),
+                    label: Text(L('اتصال', 'Call')),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => openUrl(voltixSupportWa()),
+                    icon: const Icon(Icons.chat_rounded, size: 18),
+                    label: Text(L('واتساب', 'WhatsApp')),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              TextButton(onPressed: () => widget.onRetry(), child: Text(L('حاول تاني', 'Try again'))),
+            ]),
+          ),
+        ),
+      ),
+    );
+    if (widget.embedded) {
+      return Scaffold(
+        appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0),
+        body: body,
+      );
+    }
+    return Scaffold(body: body);
+  }
+}
+
 class SubscriptionLock extends StatefulWidget {
   final Map clinic;
   final VoidCallback onPaid;
@@ -6751,7 +7098,7 @@ class _PatientDetailState extends State<PatientDetail> {
               ),
           ],
         ),
-        floatingActionButton: gStaffMode ? null : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+        floatingActionButton: (gStaffMode || gVoltixBlockedNew) ? null : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
           FloatingActionButton.extended(
             heroTag: 'chartVisit',
             backgroundColor: kSurface,
