@@ -11814,12 +11814,27 @@ class PatientQuickRow extends StatefulWidget {
 
 class _PatientQuickRowState extends State<PatientQuickRow> {
   bool hasOrtho = false, hasTeeth = false, hasDebt = false;
+  // مش بنعتمد على gStaffMode لوحده — بنقرأ الدور بنفسنا من الداتابيز.
+  bool? isStaff;
   Map? p;
   @override
   void initState() {
     super.initState();
     p = widget.patient;
     flags();
+    whoAmI();
+  }
+
+  Future<void> whoAmI() async {
+    var staff = gStaffMode;
+    try {
+      final uid = sb.auth.currentUser?.id;
+      if (uid != null) {
+        final m = await sb.from('clinic_members').select('role').eq('clinic_id', widget.clinicId).eq('user_id', uid).maybeSingle();
+        staff = m != null && txt(m['role']) == 'staff';
+      }
+    } catch (_) {}
+    if (mounted) setState(() => isStaff = staff);
   }
 
   Future<Map?> patientMap() async {
@@ -11897,17 +11912,20 @@ class _PatientQuickRowState extends State<PatientQuickRow> {
       );
 
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+    final staff = isStaff ?? gStaffMode;
+    return Padding(
         padding: const EdgeInsets.only(top: 10),
         child: Panel(
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
           child: Row(children: [
-            if (!gStaffMode) item(null, L('تقويم الأسنان', 'Braces'), const Color(0xFF7C3AED), hasOrtho, 0),
-            if (!gStaffMode) item(null, L('الأسنان', 'Teeth'), kPrimary, hasTeeth, 1),
+            if (!staff) item(null, L('تقويم الأسنان', 'Braces'), const Color(0xFF7C3AED), hasOrtho, 0),
+            if (!staff) item(null, L('الأسنان', 'Teeth'), kPrimary, hasTeeth, 1),
             item(Icons.account_balance_wallet_rounded, L('الحسابات', 'Accounts'), kCoral, hasDebt, 2),
           ]),
         ),
       );
+  }
 }
 
 // Braces (orthodontics) icon: a row of teeth with brackets and a wire.
