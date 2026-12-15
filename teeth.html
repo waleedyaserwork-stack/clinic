@@ -162,6 +162,80 @@ var ST_AR = {healthy:'سليم',cavity:'تسوس',filling:'حشو',root_canal:'�
 /* كل الأسنان سليمة لحد ما تيجي الحالات من قاعدة البيانات.
    مفيش أي حالة تجريبية هنا — تطبيق طبي مينفعش يعرض تسوس أو زرعة وهمية. */
 var STATUS = {};
+/* بند ٤: الفك اللي بيتعرض — both / upper / lower. التطبيق بيبعتها برسالة. */
+var JAW = 'both';
+function jawOk(f){ return JAW==='both' || (JAW==='upper' ? f<30 : f>=30); }
+/* اللثة قطعة واحدة للفكين، فمش بنخفيها — بنقصّها بمستوى على خط الأسنان. */
+var gumMesh = null;
+function findGum(){
+  if(gumMesh) return;
+  var set = {}; teeth.forEach(function(t){ set[t.mesh.uuid]=1; });
+  window.__scene.traverse(function(o){
+    if(o.isMesh && !set[o.uuid]){
+      var n = o.geometry && o.geometry.attributes.position ? o.geometry.attributes.position.count : 0;
+      if(!gumMesh || n > (gumMesh.__n||0)){ o.__n=n; gumMesh=o; }
+    }
+  });
+}
+/* اللثة قطعة واحدة للفكين: بنقسّمها نصفين حسب ارتفاع الرأس، وكل نص بيقعد
+   مع فكه. كده منظر الفك الواحد زي المنظر الحالي بالظبط، من غير موديل جديد. */
+var gumUp = null, gumLo = null;
+function splitGum(){
+  findGum();
+  if(!gumMesh || gumMesh.__split) return;
+  var g = gumMesh.geometry, pos = g.attributes.position, nor = g.attributes.normal, uv = g.attributes.uv, idx = g.index;
+  if(!pos) return;
+  var n = idx ? idx.count : pos.count;
+  var U = {p:[], n:[], u:[]}, L = {p:[], n:[], u:[]};
+  for(var i=0;i<n;i+=3){
+    var a = idx? idx.getX(i):i, b = idx? idx.getX(i+1):i+1, c = idx? idx.getX(i+2):i+2;
+    var y = (pos.getY(a)+pos.getY(b)+pos.getY(c))/3;
+    var t = y>=0 ? U : L;
+    var tri = [a,b,c];
+    for(var j=0;j<3;j++){
+      var k = tri[j];
+      t.p.push(pos.getX(k), pos.getY(k), pos.getZ(k));
+      if(nor) t.n.push(nor.getX(k), nor.getY(k), nor.getZ(k));
+      if(uv) t.u.push(uv.getX(k), uv.getY(k));
+    }
+  }
+  function mk(t){
+    if(!t.p.length) return null;
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(t.p, 3));
+    if(t.n.length) geo.setAttribute('normal', new THREE.Float32BufferAttribute(t.n, 3));
+    if(t.u.length) geo.setAttribute('uv', new THREE.Float32BufferAttribute(t.u, 2));
+    var m = new THREE.Mesh(geo, gumMesh.material);
+    m.position.copy(gumMesh.position);
+    if(m.quaternion && gumMesh.quaternion) m.quaternion.copy(gumMesh.quaternion);
+    m.scale.copy(gumMesh.scale);
+    m.frustumCulled = false;
+    if(gumMesh.parent) gumMesh.parent.add(m);
+    return m;
+  }
+  gumUp = mk(U); gumLo = mk(L);
+  gumMesh.visible = false;
+  gumMesh.__split = true;
+}
+function applyJawClip(){
+  splitGum();
+  if(gumMesh) gumMesh.visible = false;
+  if(gumUp) gumUp.visible = (JAW!=='lower');
+  if(gumLo) gumLo.visible = (JAW!=='upper');
+}
+/* التطبيق بيكتب الفك في نفس سياق الجلسة (clinicCtx)، وبنقراه هنا كل نص ثانية. */
+function ctxNow(){
+  try{ var w=(window.parent&&window.parent!==window)?window.parent:window; return (w&&w.clinicCtx)||window.clinicCtx; }catch(e){ return null; }
+}
+function syncJaw(){
+  var c=ctxNow(); if(!c) return;
+  var j=(c.jaw==='upper'||c.jaw==='lower') ? c.jaw : 'both';
+  if(j===JAW) return;
+  JAW=j;
+  applyJawClip();
+  paintTeeth(); layoutPanel(); render(); postDet();
+}
+setInterval(syncJaw, 400);
 /* _done في surfaces: '1' = الدكتور علّم السن بإيده · 'auto' = خطة العلاج خلصت لوحدها.
    _cond = اسم مرض كتبه الدكتور بنفسه (حالة السن وقتها other). */
 var DONE = {}, COND = {};
@@ -792,7 +866,7 @@ function centerOf(t){
 function syncMarks(){
   if(!markLayer) return;
   var want={};
-  teeth.forEach(function(t){ var k=markFor(t.fdi); if(k) want[t.fdi]=k; });
+  teeth.forEach(function(t){ if(!jawOk(t.fdi)) return; var k=markFor(t.fdi); if(k) want[t.fdi]=k; });
   for(var f in marks){ if(!want[f]){ if(marks[f].el.parentNode) marks[f].el.parentNode.removeChild(marks[f].el); delete marks[f]; } }
   teeth.forEach(function(t){
     var k=want[t.fdi]; if(!k) return;
@@ -829,6 +903,12 @@ function placeMarks(){
 function paintTeeth(){
   teeth.forEach(function(t){
     var st=stOf(t.fdi), m=t.mesh.material;
+    // الفك المخفي بيتشال من الرسم ومن الضغط.
+    if(!jawOk(t.fdi)){
+      t.mesh.visible=false;
+      t.mesh.raycast=function(){};
+      return;
+    }
     // السن بيفضل ظاهر دايمًا. اللون مش بيقول الحالة — العلامة اللي على وش السن هي اللي بتقولها.
     t.mesh.visible=true;
     t.mesh.raycast=THREE.Mesh.prototype.raycast;
