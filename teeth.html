@@ -843,7 +843,7 @@ canvas.addEventListener('pointermove', function(e){
 canvas.addEventListener('pointerup', function(e){
   if(down && !dragged){
     var fdi=pick(e.clientX,e.clientY);
-    if(fdi!==null){ selFdi=fdi; paintTeeth(); renderSel(); render(); window.__picked=fdi; }
+    if(fdi!==null){ selFdi=fdi; paintTeeth(); renderSel(); render(); window.__picked=fdi; post({type:'teeth-sel', tooth:fdi}); }
   }
   down=null; dragged=false;
 });
