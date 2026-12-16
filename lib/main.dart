@@ -8165,6 +8165,12 @@ class _ChartBlockState extends State<ChartBlock> {
           final v = (m['h'] as num).toDouble();
           if (v > 200 && v < 1400 && (h - v).abs() > 8 && mounted) setState(() => h = v);
         }
+        // الضغط على سن في المجسّم بيدخل/بيشيل الرقم من سطر التشخيص المفتوح.
+        if (m['type'] == 'teeth-sel') {
+          final t = txt(m['tooth']);
+          if (t.isEmpty) return;
+          gToothTap.value = {'tooth': t, 'seq': ++_gToothTapSeq};
+        }
       }
     });
   }
@@ -8191,24 +8197,97 @@ const List<String> kAllFdi = [
 class ToothDiagTable extends StatefulWidget {
   final Map<String, String> notes;
   final ValueChanged<Map<String, String>> onChanged;
-  const ToothDiagTable({super.key, required this.notes, required this.onChanged});
+  final String? patientId;
+  // سطر من غير سن: مفيش مكان ليه في visit_teeth، فبيروح لتشخيص الزيارة العام.
+  final ValueChanged<List<String>>? onToothless;
+  const ToothDiagTable({super.key, required this.notes, required this.onChanged, this.patientId, this.onToothless});
   @override
   State<ToothDiagTable> createState() => _ToothDiagTableState();
 }
 
-/* سطر تشخيص واحد: ممكن يكون عليه أكتر من سن، وكل سن شريحة تتشال لوحدها. */
+/* سطر تشخيص واحد: تشخيص إجباري + صفر أو أكتر من سن بنفس المشكلة.
+   الأسنان بتظهر شرائح صغيرة جانب التشخيص، وكل واحدة تتشال لوحدها. */
 class _DiagLine {
   final List<String> teeth;
   final TextEditingController ctl;
   final FocusNode fn;
+  bool invalid = false; // دوس إنتر من غير تشخيص: الحقل نفسه بيقول إنه إجباري
   _DiagLine(String text, {List<String>? teeth})
       : teeth = teeth ?? <String>[],
         ctl = TextEditingController(text: text),
         fn = FocusNode();
 }
 
+/* نقرة على سن في المجسّم (teeth.html بتبعت teeth-sel) بتروح للسطر المفتوح.
+   seq بيتزوّد كل نقرة عشان نفس السن يتحط/يتشال تاني. */
+final ValueNotifier<Map<String, dynamic>?> gToothTap = ValueNotifier(null);
+int _gToothTapSeq = 0;
+
+/* شرائح التشخيص الجاهزة: حالات الشارت + اللي العيادة بتكتبه فعلاً.
+   الترتيب بيتحرّك بالاستخدام: كل دوسة بتزوّد عدّاد الشريحة في localStorage،
+   فاللي الدكتور بيستخدمه أكتر بيطلع الأول. */
+const List<String> kDiagQuick = [
+  'تسوس',
+  'التهاب عصب',
+  'علاج عصب',
+  'خلع',
+  'حشو',
+  'تاج',
+  'تنظيف',
+  'جير',
+  'كسر',
+  'ضرس عقل',
+  'زرعة',
+  'مفقود',
+  'التهاب لثة',
+  'حساسية',
+  'بقايا جذور',
+  'تسوس سطحي',
+];
+const String _kChipUseKey = 'diag_chip_use';
+
+Map<String, int> _chipCounts() {
+  final out = <String, int>{};
+  try {
+    final raw = lsGet(_kChipUseKey);
+    if (raw != null && raw.trim().startsWith('{')) {
+      final m = jsonDecode(raw);
+      if (m is Map) {
+        m.forEach((k, v) {
+          if (v is num) out[k.toString()] = v.toInt();
+        });
+      }
+    }
+  } catch (_) {}
+  return out;
+}
+
+List<String> _sortedChips() {
+  final counts = _chipCounts();
+  final idx = <String, int>{for (var i = 0; i < kDiagQuick.length; i++) kDiagQuick[i]: i};
+  final out = [...kDiagQuick];
+  out.sort((a, b) {
+    final c = (counts[b] ?? 0).compareTo(counts[a] ?? 0);
+    return c != 0 ? c : (idx[a] ?? 99).compareTo(idx[b] ?? 99);
+  });
+  return out;
+}
+
+void _bumpChip(String label) {
+  try {
+    final counts = _chipCounts();
+    counts[label] = (counts[label] ?? 0) + 1;
+    lsSet(_kChipUseKey, jsonEncode(counts));
+  } catch (_) {}
+}
+
 class _ToothDiagTableState extends State<ToothDiagTable> {
   final List<_DiagLine> lines = [];
+  _DiagLine? active; // السطر اللي جريده مفتوح والشرائح بتروح له
+  bool gridOpen = false;
+  late List<String> chips = _sortedChips();
+  final TextEditingController _numCtl = TextEditingController();
+  int _tapSeq = 0;
 
   @override
   void initState() {
@@ -8224,32 +8303,48 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
       lines.add(_DiagLine(e.key, teeth: e.value));
     }
     if (lines.isEmpty || lines.last.ctl.text.trim().isNotEmpty) lines.add(_DiagLine(''));
+    active = lines.last;
+    gToothTap.addListener(_onModelTap);
   }
 
   @override
   void dispose() {
+    gToothTap.removeListener(_onModelTap);
     for (final l in lines) {
       l.ctl.dispose();
       l.fn.dispose();
     }
+    _numCtl.dispose();
     super.dispose();
   }
 
+  _DiagLine get _target => (active != null && lines.contains(active)) ? active! : lines.last;
+
   void _sync() {
     final out = <String, String>{};
+    final toothless = <String>[];
     for (final l in lines) {
       final text = l.ctl.text.trim();
       if (text.isEmpty) continue;
+      if (l.teeth.isEmpty) {
+        toothless.add(text);
+        continue;
+      }
       for (final t in l.teeth) {
         out[t] = text;
       }
     }
     widget.onChanged(Map<String, String>.from(out));
+    widget.onToothless?.call(toothless);
   }
 
   void _addLine({bool focus = false}) {
     final l = _DiagLine('');
-    setState(() => lines.add(l));
+    setState(() {
+      lines.add(l);
+      active = l;
+      gridOpen = false;
+    });
     if (focus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) l.fn.requestFocus();
@@ -8257,84 +8352,100 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
     }
   }
 
-  /* السهم: قايمة الـ32 رقم مقسومة أربع أرباع */
-  Future<void> _pickTooth(_DiagLine line) async {
-    final used = <String>{};
-    for (final l in lines) {
-      used.addAll(l.teeth);
-    }
-    final sel = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        Widget quad(String title, List<String> ids) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 10, bottom: 6),
-                child: mat.Text(title, style: TextStyle(fontSize: 11.5, color: kMuted, fontWeight: FontWeight.w800)),
-              ),
-              Wrap(spacing: 7, runSpacing: 7, children: [
-                for (final t in ids)
-                  InkWell(
-                    onTap: () => Navigator.pop(ctx, t),
-                    borderRadius: BorderRadius.circular(11),
-                    child: Container(
-                      width: 46,
-                      height: 40,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: used.contains(t) ? const Color(0xFFFDF0E6) : const Color(0xFFF5F6FA),
-                        border: Border.all(color: used.contains(t) ? const Color(0xFFF3DCC4) : kLine),
-                        borderRadius: BorderRadius.circular(11),
-                      ),
-                      child: Text(t, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: used.contains(t) ? const Color(0xFFB45309) : kInk)),
-                    ),
-                  ),
-              ]),
-            ]);
-        return Container(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 22),
-          decoration: BoxDecoration(color: kCard, borderRadius: const BorderRadius.vertical(top: Radius.circular(20))),
-          child: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(child: mat.Text(L('اختار رقم السن', 'Pick the tooth number'), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15))),
-                IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
-              ]),
-              quad(L('علوي يمين 18 → 11', 'Upper right 18 → 11'), const ['18', '17', '16', '15', '14', '13', '12', '11']),
-              quad(L('علوي شمال 21 → 28', 'Upper left 21 → 28'), const ['21', '22', '23', '24', '25', '26', '27', '28']),
-              quad(L('سفلي شمال 31 → 38', 'Lower left 31 → 38'), const ['31', '32', '33', '34', '35', '36', '37', '38']),
-              quad(L('سفلي يمين 48 → 41', 'Lower right 48 → 41'), const ['48', '47', '46', '45', '44', '43', '42', '41']),
-            ]),
-          ),
-        );
-      },
-    );
-    if (sel == null || !mounted) return;
+  void _onModelTap() {
+    final m = gToothTap.value;
+    if (m == null) return;
+    final seq = (m['seq'] as num?)?.toInt() ?? 0;
+    if (seq <= _tapSeq) return;
+    _tapSeq = seq;
+    final t = txt(m['tooth']);
+    if (t.isEmpty || !kAllFdi.contains(t)) return;
+    _toggleTooth(_target, t);
+  }
+
+  void _toggleTooth(_DiagLine line, String t) {
     setState(() {
-      if (!line.teeth.contains(sel)) line.teeth.add(sel);
-      line.teeth.sort((a, b) => kAllFdi.indexOf(a).compareTo(kAllFdi.indexOf(b)));
+      if (line.teeth.contains(t)) {
+        line.teeth.remove(t);
+      } else {
+        line.teeth.add(t);
+        line.teeth.sort((a, b) => kAllFdi.indexOf(a).compareTo(kAllFdi.indexOf(b)));
+      }
+      active = line;
+      line.invalid = false;
     });
     _sync();
   }
 
+  /* إنتر = تسجيل السطر وفتح سطر جديد تحته. التشخيص إجباري، السن اختياري. */
   void _commit(_DiagLine line) {
-    if (line.teeth.isEmpty) {
-      toast(context, L('اختار رقم السن الأول (دوس السهم).', 'Pick the tooth number first (tap the arrow).'));
-      return;
-    }
     if (line.ctl.text.trim().isEmpty) {
+      setState(() {
+        line.invalid = true;
+        active = line;
+      });
       line.fn.requestFocus();
       return;
     }
+    setState(() => line.invalid = false);
     _sync();
-    _addLine(focus: true);
+    final at = lines.indexOf(line);
+    final fresh = _DiagLine('');
+    setState(() {
+      if (at >= 0 && at < lines.length - 1) {
+        lines.insert(at + 1, fresh);
+      } else {
+        lines.add(fresh);
+      }
+      active = fresh;
+      gridOpen = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) fresh.fn.requestFocus();
+    });
+  }
+
+  void _applyChip(String label) {
+    final l = _target;
+    final cur = l.ctl.text.trim();
+    String next;
+    if (cur.isEmpty) {
+      next = label;
+    } else if (cur.contains(label)) {
+      next = cur;
+    } else {
+      next = cur + ' + ' + label;
+    }
+    l.ctl.text = next;
+    l.ctl.selection = TextSelection.collapsed(offset: next.length);
+    _bumpChip(label);
+    setState(() {
+      l.invalid = false;
+      active = l;
+    });
+    chips = _sortedChips();
+    _sync();
+    l.fn.requestFocus();
+  }
+
+  void _addTypedTooth(String v) {
+    final t = v.trim().replaceAll(RegExp(r'[^0-9]'), '');
+    if (t.length != 2 || !kAllFdi.contains(t)) {
+      toast(context, L('رقم السن لازم يكون من 11 لـ 48 (زي 16 أو 36).', 'Tooth number must be 11–48 (e.g. 16 or 36).'));
+      return;
+    }
+    final l = _target;
+    if (!l.teeth.contains(t)) _toggleTooth(l, t);
+    _numCtl.clear();
   }
 
   void _removeTooth(_DiagLine line, String t) {
     setState(() {
       line.teeth.remove(t);
-      if (line.teeth.isEmpty && line.ctl.text.trim().isEmpty && lines.length > 1) lines.remove(line);
+      if (line.teeth.isEmpty && line.ctl.text.trim().isEmpty && lines.length > 1) {
+        lines.remove(line);
+        if (identical(active, line)) active = lines.last;
+      }
     });
     _sync();
   }
@@ -8343,8 +8454,198 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
     setState(() {
       lines.remove(line);
       if (lines.isEmpty) lines.add(_DiagLine(''));
+      if (identical(active, line)) active = lines.last;
     });
     _sync();
+  }
+
+  Widget _toothChip(_DiagLine line, String t, bool elsewhere) {
+    final on = line.teeth.contains(t);
+    return InkWell(
+      onTap: () => _toggleTooth(line, t),
+      borderRadius: BorderRadius.circular(9),
+      child: Container(
+        width: 34,
+        height: 30,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: on ? kPrimary : (elsewhere ? const Color(0xFFFDF0E6) : const Color(0xFFF5F6FA)),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: on ? kPrimary : kLine),
+        ),
+        child: Text(t, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: on ? Colors.white : kInk)),
+      ),
+    );
+  }
+
+  Widget _grid(_DiagLine line) {
+    final elsewhere = <String>{};
+    for (final l in lines) {
+      if (identical(l, line)) continue;
+      elsewhere.addAll(l.teeth);
+    }
+    Widget quad(String title, List<String> ids) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 4),
+            child: mat.Text(title, style: TextStyle(fontSize: 10.5, color: kMuted, fontWeight: FontWeight.w800)),
+          ),
+          Wrap(spacing: 5, runSpacing: 5, children: [
+            for (final t in ids) _toothChip(line, t, elsewhere.contains(t)),
+          ]),
+        ]);
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.fromLTRB(6, 2, 6, 8),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: kLine)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: mat.Text(L('أسنان السطر (اختياري)', 'Teeth for this line (optional)'),
+                style: TextStyle(fontSize: 10.5, color: kMuted, fontWeight: FontWeight.w800)),
+          ),
+          SizedBox(
+            width: 104,
+            child: TextField(
+              controller: _numCtl,
+              textInputAction: TextInputAction.done,
+              style: const TextStyle(fontSize: 12),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: L('اكتب رقم', 'Type no.'),
+                hintStyle: const TextStyle(fontSize: 11),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: kLine)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: kLine)),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: kPrimary, width: 1.2)),
+              ),
+              onSubmitted: _addTypedTooth,
+            ),
+          ),
+        ]),
+        quad(L('علوي يمين 18 → 11', 'Upper right 18 → 11'), const ['18', '17', '16', '15', '14', '13', '12', '11']),
+        quad(L('علوي شمال 21 → 28', 'Upper left 21 → 28'), const ['21', '22', '23', '24', '25', '26', '27', '28']),
+        quad(L('سفلي شمال 31 → 38', 'Lower left 31 → 38'), const ['31', '32', '33', '34', '35', '36', '37', '38']),
+        quad(L('سفلي يمين 48 → 41', 'Lower right 48 → 41'), const ['48', '47', '46', '45', '44', '43', '42', '41']),
+      ]),
+    );
+  }
+
+  Widget _row(_DiagLine line) {
+    final open = gridOpen && identical(line, active);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(8, 6, 6, 8),
+      decoration: BoxDecoration(
+        color: line.teeth.isEmpty ? const Color(0xFFFBFCFE) : const Color(0xFFF8F7FE),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: line.invalid ? const Color(0xFFEF4444) : (line.teeth.isEmpty ? kLine : kPrimary.withAlpha(90)),
+          width: line.invalid ? 1.6 : 1.2,
+        ),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          InkWell(
+            onTap: () {
+              setState(() {
+                gridOpen = !open;
+                active = line;
+              });
+              line.fn.requestFocus();
+            },
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              width: 40,
+              height: 34,
+              decoration: BoxDecoration(
+                color: open ? kPrimary.withAlpha(30) : Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: kPrimary.withAlpha(170), width: 1.3),
+              ),
+              child: Icon(Icons.grid_view_rounded, size: 18, color: kPrimaryDark),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: line.teeth.isEmpty
+                ? mat.Text(L('السن اختياري — دوس الشبكة أو السن في المجسّم', 'Tooth optional — tap the grid or the tooth in the model'),
+                    style: TextStyle(fontSize: 11.5, color: kMuted))
+                : Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final t in line.teeth)
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(9, 5, 5, 5),
+                        decoration: BoxDecoration(color: const Color(0xFFEFEDFB), borderRadius: BorderRadius.circular(9)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text(t, style: const TextStyle(color: kPrimaryDark, fontWeight: FontWeight.w900, fontSize: 13)),
+                          const SizedBox(width: 4),
+                          InkWell(
+                            onTap: () => _removeTooth(line, t),
+                            child: Icon(Icons.close_rounded, size: 15, color: kPrimaryDark.withAlpha(190)),
+                          ),
+                        ]),
+                      ),
+                  ]),
+          ),
+          IconButton(
+            tooltip: L('حذف السطر', 'Delete line'),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _removeLine(line),
+            icon: Icon(Icons.delete_outline_rounded, size: 19, color: kMuted),
+          ),
+        ]),
+        const SizedBox(height: 4),
+        TextField(
+          controller: line.ctl,
+          focusNode: line.fn,
+          minLines: 1,
+          maxLines: 3,
+          textInputAction: TextInputAction.done,
+          style: TextStyle(fontSize: 13, color: kInk),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: L('التشخيص (إجباري)…', 'Diagnosis (required)…'),
+            hintStyle: TextStyle(fontSize: 12.5, color: line.invalid ? const Color(0xFFDC2626) : kMuted),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: kLine)),
+            enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: line.invalid ? const Color(0xFFEF4444) : kLine, width: line.invalid ? 1.4 : 1)),
+            focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: line.invalid ? const Color(0xFFEF4444) : kPrimary, width: 1.4)),
+          ),
+          onTap: () {
+            if (!identical(active, line)) setState(() => active = line);
+          },
+          onChanged: (_) {
+            if (line.invalid) setState(() => line.invalid = false);
+            _sync();
+          },
+          onSubmitted: (_) => _commit(line),
+        ),
+        if (line.invalid)
+          Padding(
+            padding: const EdgeInsets.only(top: 5, right: 2),
+            child: Row(children: [
+              const Icon(Icons.error_outline_rounded, size: 14, color: Color(0xFFDC2626)),
+              const SizedBox(width: 5),
+              Expanded(
+                child: mat.Text(L('التشخيص إجباري — اكتب التشخيص أو دوس شريحة جاهزة فوق.', 'Diagnosis is required — type it or tap a quick chip above.'),
+                    style: TextStyle(fontSize: 11, color: const Color(0xFFDC2626), fontWeight: FontWeight.w700)),
+              ),
+            ]),
+          ),
+        if (line.teeth.isEmpty && line.ctl.text.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 5, right: 2),
+            child: mat.Text(L('من غير سن — هيتحفظ في «تشخيص الزيارة» العام.', 'No tooth — saved in the visit’s general diagnosis.'),
+                style: TextStyle(fontSize: 10.5, color: kMuted, fontWeight: FontWeight.w700)),
+          ),
+        if (open) _grid(line),
+      ]),
+    );
   }
 
   @override
@@ -8354,12 +8655,15 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
       if (l.ctl.text.trim().isEmpty) continue;
       totalTeeth.addAll(l.teeth);
     }
+    final staged = totalTeeth.toList()..sort((a, b) => kAllFdi.indexOf(a).compareTo(kAllFdi.indexOf(b)));
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Icon(Icons.list_alt_rounded, size: 20, color: kPrimary),
           const SizedBox(width: 8),
-          Expanded(child: mat.Text(L('تشخيص اليوم — سن + تشخيص', 'Today’s diagnosis — tooth + diagnosis'), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, color: kInk))),
+          Expanded(
+              child: mat.Text(L('تشخيص اليوم', 'Today’s diagnosis'),
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, color: kInk))),
           if (totalTeeth.isNotEmpty)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
@@ -8368,85 +8672,32 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
             ),
         ]),
         const SizedBox(height: 4),
-        mat.Text(L('دوس السهم واختار رقم السن، اكتب التشخيص، و Enter يفتح سطر جديد. السهم اللي جنب السطر بيضيف سن تانية لنفس التشخيص.',
-            'Tap the arrow and pick the tooth number, type the diagnosis, Enter opens a new line. The arrow beside a line adds another tooth to the same diagnosis.'),
+        mat.Text(
+            L('سطر = تشخيص + السن اللي عليه (اختياري). التشخيص إجباري، والسن ممكن يكون أكتر من واحد. إنتر ينزّل سطر جديد جاهز.',
+                'One line = a diagnosis plus its tooth (optional). The diagnosis is required, and a line can carry several teeth. Enter opens a fresh line.'),
             style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.5)),
-        const SizedBox(height: 10),
-        for (final line in lines)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.fromLTRB(8, 6, 6, 8),
-            decoration: BoxDecoration(
-              color: line.teeth.isEmpty ? const Color(0xFFFBFCFE) : const Color(0xFFF8F7FE),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: line.teeth.isEmpty ? kLine : kPrimary.withAlpha(90), width: 1.2),
-            ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                InkWell(
-                  onTap: () => _pickTooth(line),
-                  borderRadius: BorderRadius.circular(10),
-                  child: Container(
-                    width: 40,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: kPrimary.withAlpha(160), width: 1.3),
-                    ),
-                    child: Icon(Icons.arrow_back_rounded, size: 19, color: kPrimaryDark),
-                  ),
+        const SizedBox(height: 9),
+        mat.Text(L('تشخيص جاهز — دوسة واحدة', 'Quick diagnosis — one tap'),
+            style: TextStyle(fontSize: 10.5, color: kMuted, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 5),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final c in chips)
+            InkWell(
+              onTap: () => _applyChip(c),
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF4F2FD),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: kPrimary.withAlpha(70)),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: line.teeth.isEmpty
-                      ? mat.Text(L('لسه مفيش سن — دوس السهم', 'No tooth yet — tap the arrow'), style: TextStyle(fontSize: 11.5, color: kMuted))
-                      : Wrap(spacing: 6, runSpacing: 6, children: [
-                          for (final t in line.teeth)
-                            Container(
-                              padding: const EdgeInsets.fromLTRB(9, 5, 5, 5),
-                              decoration: BoxDecoration(color: const Color(0xFFEFEDFB), borderRadius: BorderRadius.circular(9)),
-                              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                Text(t, style: const TextStyle(color: kPrimaryDark, fontWeight: FontWeight.w900, fontSize: 13)),
-                                const SizedBox(width: 4),
-                                InkWell(
-                                  onTap: () => _removeTooth(line, t),
-                                  child: Icon(Icons.close_rounded, size: 15, color: kPrimaryDark.withAlpha(190)),
-                                ),
-                              ]),
-                            ),
-                        ]),
-                ),
-                IconButton(
-                  tooltip: L('حذف السطر', 'Delete line'),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _removeLine(line),
-                  icon: Icon(Icons.delete_outline_rounded, size: 19, color: kMuted),
-                ),
-              ]),
-              const SizedBox(height: 4),
-              TextField(
-                controller: line.ctl,
-                focusNode: line.fn,
-                minLines: 1,
-                maxLines: 3,
-                textInputAction: TextInputAction.done,
-                style: TextStyle(fontSize: 13, color: kInk),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: L('اكتب التشخيص…', 'Type the diagnosis…'),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: kLine)),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: kLine)),
-                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: kPrimary, width: 1.4)),
-                ),
-                onChanged: (_) => _sync(),
-                onSubmitted: (_) => _commit(line),
+                child: Text(c, style: TextStyle(fontSize: 12, color: kPrimaryDark, fontWeight: FontWeight.w700)),
               ),
-            ]),
-          ),
+            ),
+        ]),
+        const SizedBox(height: 11),
+        for (final line in lines) _row(line),
         Row(children: [
           TextButton.icon(
             onPressed: () => _addLine(focus: true),
@@ -8462,8 +8713,183 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
                   style: TextStyle(fontSize: 11, color: const Color(0xFF16A34A), fontWeight: FontWeight.w700)),
             ]),
         ]),
+        if (!gStaffMode && widget.patientId != null && widget.patientId!.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          const Divider(height: 18),
+          Row(children: [
+            const Icon(Icons.alt_route_rounded, size: 17, color: kPrimary),
+            const SizedBox(width: 7),
+            Expanded(
+                child: mat.Text(L('مراحل العلاج لكل سن', 'Treatment stages per tooth'),
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: kInk))),
+          ]),
+          const SizedBox(height: 3),
+          mat.Text(L('من خطط العلاج وجلساتها — كل سن لوحده.', 'From treatment plans and their sessions — each tooth on its own.'),
+              style: TextStyle(fontSize: 11, color: kMuted)),
+          const SizedBox(height: 7),
+          ToothStages(patientId: widget.patientId!, teeth: staged),
+        ],
       ]),
     );
+  }
+}
+
+/* مراحل العلاج لكل سن: treatment_plans (فيه tooth) + plan_sessions بتاعته. */
+class ToothStages extends StatefulWidget {
+  final String patientId;
+  final List<String> teeth;
+  const ToothStages({super.key, required this.patientId, required this.teeth});
+  @override
+  State<ToothStages> createState() => _ToothStagesState();
+}
+
+class _ToothStagesState extends State<ToothStages> {
+  List<dynamic> plans = [];
+  bool loading = true;
+  bool failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = List<dynamic>.from(await sb
+          .from('treatment_plans')
+          .select('id, title, tooth, status, total, created_at, plan_sessions(id, session_no, title, done, scheduled_on, amount)')
+          .eq('patient_id', widget.patientId)
+          .order('created_at', ascending: false));
+      if (!mounted) return;
+      setState(() {
+        plans = rows;
+        loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        failed = true;
+        loading = false;
+      });
+    }
+  }
+
+  Widget _sessionChip(dynamic s) {
+    final m = s is Map ? s : const {};
+    final done = m['done'] == true;
+    final title = txt(m['title']);
+    final label = title.isNotEmpty ? title : 'جلسة ${txt(m['session_no'])}';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 3, 8, 3),
+      decoration: BoxDecoration(
+        color: done ? const Color(0xFFEAF7EF) : const Color(0xFFF4F5F8),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: done ? const Color(0xFFBBE5C9) : kLine),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(done ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+            size: 12, color: done ? const Color(0xFF16A34A) : kMuted),
+        const SizedBox(width: 4),
+        Text(label,
+            style: TextStyle(
+                fontSize: 11, color: done ? const Color(0xFF15803D) : kInk, fontWeight: FontWeight.w700)),
+      ]),
+    );
+  }
+
+  Widget _planTile(Map p) {
+    final ss = ((p['plan_sessions'] as List?) ?? const []);
+    final done = ss.where((s) => s is Map && s['done'] == true).length;
+    final active = txt(p['status']) == 'active';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(9, 7, 9, 8),
+      decoration: BoxDecoration(
+        color: active ? const Color(0xFFF8F7FE) : const Color(0xFFFBFCFE),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: active ? kPrimary.withAlpha(80) : kLine),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+              child: Text(txt(p['title']), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: kInk))),
+          if (ss.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(color: kPrimary.withAlpha(22), borderRadius: BorderRadius.circular(999)),
+              child: Text('$done/${ss.length}', style: TextStyle(fontSize: 11, color: kPrimaryDark, fontWeight: FontWeight.w900)),
+            ),
+        ]),
+        if (ss.isNotEmpty) ...[
+          const SizedBox(height: 5),
+          Wrap(spacing: 5, runSpacing: 5, children: [
+            for (final s in ss) _sessionChip(s),
+          ]),
+        ],
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Row(children: [
+          const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+          const SizedBox(width: 8),
+          mat.Text(L('بيحمّل المراحل…', 'Loading stages…'), style: TextStyle(fontSize: 11.5, color: kMuted)),
+        ]),
+      );
+    }
+    if (failed) {
+      return mat.Text(L('مش قادر أقرا خطط العلاج دلوقتي.', 'Could not read treatment plans right now.'),
+          style: TextStyle(fontSize: 11.5, color: kMuted));
+    }
+    // كل خططة ليها سن -> مجموعة بالسن. أسنان السطور الأول، وبعدين أي سن عنده خطة شغالة.
+    final byTooth = <String, List<Map>>{};
+    for (final p in plans) {
+      if (p is! Map) continue;
+      final t = txt(p['tooth']);
+      if (t.isEmpty) continue;
+      byTooth.putIfAbsent(t, () => <Map>[]).add(Map<String, dynamic>.from(p));
+    }
+    final order = <String>[];
+    for (final t in widget.teeth) {
+      if (byTooth.containsKey(t) && !order.contains(t)) order.add(t);
+    }
+    final rest = byTooth.keys.where((t) => !order.contains(t) && byTooth[t]!.any((p) => txt(p['status']) == 'active')).toList()
+      ..sort((a, b) {
+        final ia = kAllFdi.indexOf(a), ib = kAllFdi.indexOf(b);
+        return (ia < 0 ? 99 : ia).compareTo(ib < 0 ? 99 : ib);
+      });
+    order.addAll(rest);
+    if (order.isEmpty) {
+      return mat.Text(
+          L('مفيش خطط علاج مسجّلة لأسنان الكشف ده. لو محتاج مرحلة، افتح «خطة علاج لهذا السن» من صفحة الأسنان.',
+              'No treatment plans recorded for these teeth. If you need a stage, open “Plan for this tooth” from the tooth chart.'),
+          style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.5));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      for (final t in order)
+        Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(color: kPrimary.withAlpha(26), borderRadius: BorderRadius.circular(8)),
+                child: Text('سن $t', style: TextStyle(fontSize: 11.5, color: kPrimaryDark, fontWeight: FontWeight.w900)),
+              ),
+              const SizedBox(width: 7),
+              Expanded(child: Text(toothName(t), style: TextStyle(fontSize: 11, color: kMuted))),
+            ]),
+            const SizedBox(height: 5),
+            for (final p in byTooth[t]!) _planTile(p),
+          ]),
+        ),
+    ]);
   }
 }
 
@@ -8493,6 +8919,8 @@ class _AddVisitState extends State<AddVisit> {
   bool saved = false;
   bool restored = false;
   bool _diagSeeded = false;
+  // النص اللي الجدول كتبه في «تشخيص الزيارة» بنفسه (سطور من غير سن).
+  String _autoDiag = '';
   // تشخيص اليوم لكل سن (سن -> نص). بيندمج في visit_teeth.note وقت الحفظ.
   final Map<String, String> diagNotes = {};
 
@@ -8801,11 +9229,30 @@ class _AddVisitState extends State<AddVisit> {
               final chart = ChartBlock(clinicId: widget.clinicId, patientId: widget.patientId, patient: {'id': widget.patientId, 'full_name': widget.patientName});
               final table = ToothDiagTable(
                 notes: diagNotes,
+                patientId: widget.patientId,
                 onChanged: (m) => setState(() {
                   diagNotes
                     ..clear()
                     ..addAll(m);
                 }),
+                // السطر اللي من غير سن ملهوش مكان في visit_teeth: بيتكتب في
+                // «تشخيص عام للزيارة». بنستبدل اللي كتبناه إحنا بس، ومش بنلمس
+                // أي حاجة الدكتور كتبها بإيده.
+                onToothless: (list) {
+                  final v = list.join(' · ');
+                  if (v == _autoDiag) return;
+                  final cur = diagnosis.text.trim();
+                  if (cur.isEmpty || cur == _autoDiag) {
+                    diagnosis.text = v;
+                  } else if (_autoDiag.isNotEmpty && cur.endsWith(_autoDiag)) {
+                    final head = cur.substring(0, cur.length - _autoDiag.length).trim();
+                    diagnosis.text = (head.isEmpty ? v : (v.isEmpty ? head : head + ' · ' + v)).trim();
+                  } else if (v.isNotEmpty) {
+                    diagnosis.text = cur + ' · ' + v;
+                  }
+                  _autoDiag = v;
+                  saveDraft();
+                },
               );
               // اللاب: الجدول جنب الشارت. الموبايل: الجدول تحت الشارت.
               if (lc.maxWidth >= 1000 && !gPhoneScreen) {
