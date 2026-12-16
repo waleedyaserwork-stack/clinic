@@ -2154,13 +2154,8 @@ class _SecretaryHomeState extends State<SecretaryHome> {
     final days = List<double>.filled(7, 0);
     final start = DateTime(n.year, n.month, n.day - 6);
     double collected = 0;
-    /* «تحصيل النهاردة» = نفس صفوف `payments` اللي استلمتها هي، من نفس الدالة
-       اللي القايمة بتقرا منها — مش مجموع زيارة/قسط/دفعة من تلات جداول. */
-    try {
-      collected = sumAmounts(await secretaryPayments(today, to: today.add(const Duration(days: 1))));
-    } catch (_) {
-      collected = 0;
-    }
+    /* «تحصيل النهاردة» بقى من نفس `add()` تحت — نفس دالة الإيراد اللي شاشة
+       الحسابات بتستخدمها، عشان مايبقاش عندنا أكتر من رقم لمعنى واحد. */
     void add(dynamic ts, double a) {
       if (ts == null) return;
       final d = dt(ts);
@@ -2451,7 +2446,8 @@ class _SecretaryHomeState extends State<SecretaryHome> {
             final waiting = live.where((a) => a['status'] == 'arrived').length;
             final days = List<double>.from(d['days'] as List);
             final top = List<MapEntry<String, double>>.from(d['top'] as List);
-            final revTotal = days.fold<double>(0, (a, b) => a + b);
+            // الرقم اللي برا = إيراد النهاردة بس (آخر خانة في `days`)، مش مجموع الأسبوع.
+            final revTotal = days.isEmpty ? 0.0 : days.last;
             final n = DateTime.now();
             final labels = [for (int i = 0; i < 7; i++) DateFormat('d/M', loc).format(DateTime(n.year, n.month, n.day - 6 + i))];
             const cols = [Color(0xFF8B7CF6), Color(0xFF93C5FD), Color(0xFFF5C98B), Color(0xFF86D9B5)];
@@ -2484,7 +2480,7 @@ class _SecretaryHomeState extends State<SecretaryHome> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(color: kPrimary.withAlpha(24), borderRadius: BorderRadius.circular(10)),
-                        child: Text(L('آخر 7 أيام', 'Last 7 days'), style: const TextStyle(color: kPrimary, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                        child: Text(L('النهاردة', 'Today'), style: const TextStyle(color: kPrimary, fontSize: 11.5, fontWeight: FontWeight.w800)),
                       ),
                     ]),
                     const SizedBox(height: 6),
@@ -2984,10 +2980,16 @@ class _AccountsPageState extends State<AccountsPage> {
   String mode = 'day'; // day, month, year
   late Future<Map<String, dynamic>> f;
 
-  DateTime get pStart => mode == 'day' ? DateTime(month.year, month.month, month.day) : mode == 'year' ? DateTime(month.year, 1, 1) : DateTime(month.year, month.month, 1);
-  DateTime get pEnd => mode == 'day' ? DateTime(month.year, month.month, month.day + 1) : mode == 'year' ? DateTime(month.year + 1, 1, 1) : DateTime(month.year, month.month + 1, 1);
-  String get pLabel => mode == 'day' ? DateFormat('EEEE d MMMM yyyy', loc).format(month) : mode == 'year' ? DateFormat('yyyy', loc).format(month) : DateFormat('MMMM yyyy', loc).format(month);
-  String get pName => mode == 'day' ? L('اليوم ده', 'this day') : mode == 'year' ? L('السنة دي', 'this year') : L('الشهر ده', 'this month');
+  DateTime get pStart => mode == 'day' ? DateTime(month.year, month.month, month.day) : mode == 'week' ? DateTime(month.year, month.month, month.day - 6) : mode == 'year' ? DateTime(month.year, 1, 1) : DateTime(month.year, month.month, 1);
+  DateTime get pEnd => mode == 'day' ? DateTime(month.year, month.month, month.day + 1) : mode == 'week' ? DateTime(month.year, month.month, month.day + 1) : mode == 'year' ? DateTime(month.year + 1, 1, 1) : DateTime(month.year, month.month + 1, 1);
+  String get pLabel => mode == 'day'
+      ? DateFormat('EEEE d MMMM yyyy', loc).format(month)
+      : mode == 'week'
+          ? DateFormat('d/M', loc).format(DateTime(month.year, month.month, month.day - 6)) + '  →  ' + DateFormat('d/M', loc).format(month)
+          : mode == 'year'
+              ? DateFormat('yyyy', loc).format(month)
+              : DateFormat('MMMM yyyy', loc).format(month);
+  String get pName => mode == 'day' ? L('اليوم ده', 'this day') : mode == 'week' ? L('الأسبوع ده', 'this week') : mode == 'year' ? L('السنة دي', 'this year') : L('الشهر ده', 'this month');
   @override
   void initState() {
     super.initState();
@@ -3015,7 +3017,7 @@ class _AccountsPageState extends State<AccountsPage> {
 
   Future<void> pickPeriod() async {
     final now = DateTime.now();
-    if (mode == 'day') {
+    if (mode == 'day' || mode == 'week') {
       final d = await showDatePicker(context: context, initialDate: month.isAfter(now) ? now : month, firstDate: DateTime(2020, 1, 1), lastDate: DateTime(now.year + 1, 12, 31), locale: Locale(gLang.value));
       if (d == null) return;
       setState(() {
@@ -3071,7 +3073,13 @@ class _AccountsPageState extends State<AccountsPage> {
 
   void reload() => setState(() => f = load());
   void shift(int d) => setState(() {
-        month = mode == 'day' ? DateTime(month.year, month.month, month.day + d) : mode == 'year' ? DateTime(month.year + d, month.month, 1) : DateTime(month.year, month.month + d, 1);
+        month = mode == 'day'
+            ? DateTime(month.year, month.month, month.day + d)
+            : mode == 'week'
+                ? DateTime(month.year, month.month, month.day + 7 * d)
+                : mode == 'year'
+                    ? DateTime(month.year + d, month.month, 1)
+                    : DateTime(month.year, month.month + d, 1);
         f = load();
       });
 
@@ -3221,11 +3229,11 @@ class _AccountsPageState extends State<AccountsPage> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    for (final m in const ['day', 'month', 'year'])
+                    for (final m in const ['day', 'week', 'month', 'year'])
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: ChoiceChip(
-                          label: mat.Text(m == 'day' ? L('يوم', 'Day') : m == 'month' ? L('شهر', 'Month') : L('سنة', 'Year')),
+                          label: mat.Text(m == 'day' ? L('يوم', 'Day') : m == 'week' ? L('أسبوع', 'Week') : m == 'month' ? L('شهر', 'Month') : L('سنة', 'Year')),
                           selected: mode == m,
                           onSelected: (_) => setState(() {
                             mode = m;
@@ -4812,8 +4820,20 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
       مفيش أزرار، مفيش FAB. كل اللي باقي هو المجسّم والكاميرا واللمس. */
    Widget _buildPage(BuildContext context) => Scaffold(
         backgroundColor: const Color(0xFFEEF1F7),
-        body: Stack(children: [
-          Positioned.fill(child: Focus(
+        body: Column(children: [
+          /* شريط رفيع فوق الكانفس: السهم هنا مش فوق الـiframe، فاللمسة بتوصله.
+             المجسّم لسه واخد باقي الشاشة كلها. */
+          SizedBox(
+            height: 46,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 10, top: 3),
+                child: _backPill(context),
+              ),
+            ),
+          ),
+          Expanded(child: Focus(
           focusNode: _keyFocus,
           autofocus: true,
           onKeyEvent: _onKey,
@@ -4852,30 +4872,37 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
             });
           },
           ))),
-          /* سهم رجوع واحد هادي فوق الكانفس — مش بار ولا بانل، ومش بيزحزح المجسّم */
-          Positioned(
-            top: 10,
-            left: 10,
-            child: SafeArea(
-              child: Material(
-                color: Colors.white.withOpacity(0.62),
-                shape: const CircleBorder(),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: () {
-                    if (Navigator.canPop(context)) Navigator.pop(context);
-                  },
-                  child: SizedBox(
-                    width: 40,
-                    height: 40,
-                    child: Icon(Icons.arrow_forward_rounded, size: 19, color: kInk.withOpacity(0.72)),
-                  ),
-                ),
-              ),
-            ),
-          ),
         ]),
+      );
+
+  /* سهم رجوع واحد هادي: بيرجع للشاشة اللي جيت منها، ولو مفيش حاجة تحته
+     (الشاشة هي الأولى في الستاك) بيروح لشاشة الأسنان اللي بتتفتح من القائمة —
+     نفس وجهة «رجوع» في الشل، مش شاشة فاضية. */
+  Widget _backPill(BuildContext context) => Material(
+        color: Colors.white.withOpacity(0.62),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: () {
+            final nav = Navigator.of(context);
+            if (nav.canPop()) {
+              nav.pop();
+            } else {
+              nav.pushReplacement(MaterialPageRoute(
+                builder: (_) => PatientPickerPage(
+                  clinicId: widget.clinicId,
+                  title: L('خريطة الأسنان وخطط العلاج', 'Tooth chart & plans'),
+                ),
+              ));
+            }
+          },
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: Icon(Icons.arrow_forward_rounded, size: 19, color: kInk.withOpacity(0.72)),
+          ),
+        ),
       );
 
   Widget planCard(Map p) {
@@ -9049,8 +9076,11 @@ class _AddVisitState extends State<AddVisit> {
         'notes': notes.text.trim(),
         'follow_up_date': followUp == null ? null : isoDate(followUp!),
         'fee': double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0,
-        'paid': (double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0)) >= (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0),
-        'paid_amount': double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0),
+        /* «المدفوع فعلا» فاضية = صفر. الكشف مبيبقاش مدفوع غير لما الرقم اللي
+           الدكتور كتبه يغطي سعر الكشف — مفيش افتراض إنه دفع. */
+        'paid': (double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? 0) > 0 &&
+            (double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? 0) >= (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0),
+        'paid_amount': double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? 0,
       }).select('id').single();
       gLastFee = fee.text.trim();
       // سجل أسنان الزيارة: زيارة + سن + حالة + شكوى/ملاحظة/خطة
@@ -9195,6 +9225,35 @@ class _AddVisitState extends State<AddVisit> {
      return _buildPage(context);
    }
    
+  /* سطور تشخيص اليوم: نفس الجدول اللي تحت الشارت، ومعروض في كل شاشة كشف. */
+  Widget _diagTable() => ToothDiagTable(
+        notes: diagNotes,
+        patientId: widget.patientId,
+        onChanged: (m) => setState(() {
+          diagNotes
+            ..clear()
+            ..addAll(m);
+        }),
+        // السطر اللي من غير سن ملهوش مكان في visit_teeth: بيتكتب في
+        // «تشخيص عام للزيارة». بنستبدل اللي كتبناه إحنا بس، ومش بنلمس
+        // أي حاجة الدكتور كتبها بإيده.
+        onToothless: (list) {
+          final v = list.join(' · ');
+          if (v == _autoDiag) return;
+          final cur = diagnosis.text.trim();
+          if (cur.isEmpty || cur == _autoDiag) {
+            diagnosis.text = v;
+          } else if (_autoDiag.isNotEmpty && cur.endsWith(_autoDiag)) {
+            final head = cur.substring(0, cur.length - _autoDiag.length).trim();
+            diagnosis.text = (head.isEmpty ? v : (v.isEmpty ? head : head + ' · ' + v)).trim();
+          } else if (v.isNotEmpty) {
+            diagnosis.text = cur + ' · ' + v;
+          }
+          _autoDiag = v;
+          saveDraft();
+        },
+      );
+
    Widget _buildPage(BuildContext context) => Scaffold(
         appBar: AppBar(
           title: Text('كشف: ' + widget.patientName, style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -9227,47 +9286,24 @@ class _AddVisitState extends State<AddVisit> {
             const SectionTitle('خريطة الأسنان'),
             LayoutBuilder(builder: (context, lc) {
               final chart = ChartBlock(clinicId: widget.clinicId, patientId: widget.patientId, patient: {'id': widget.patientId, 'full_name': widget.patientName});
-              final table = ToothDiagTable(
-                notes: diagNotes,
-                patientId: widget.patientId,
-                onChanged: (m) => setState(() {
-                  diagNotes
-                    ..clear()
-                    ..addAll(m);
-                }),
-                // السطر اللي من غير سن ملهوش مكان في visit_teeth: بيتكتب في
-                // «تشخيص عام للزيارة». بنستبدل اللي كتبناه إحنا بس، ومش بنلمس
-                // أي حاجة الدكتور كتبها بإيده.
-                onToothless: (list) {
-                  final v = list.join(' · ');
-                  if (v == _autoDiag) return;
-                  final cur = diagnosis.text.trim();
-                  if (cur.isEmpty || cur == _autoDiag) {
-                    diagnosis.text = v;
-                  } else if (_autoDiag.isNotEmpty && cur.endsWith(_autoDiag)) {
-                    final head = cur.substring(0, cur.length - _autoDiag.length).trim();
-                    diagnosis.text = (head.isEmpty ? v : (v.isEmpty ? head : head + ' · ' + v)).trim();
-                  } else if (v.isNotEmpty) {
-                    diagnosis.text = cur + ' · ' + v;
-                  }
-                  _autoDiag = v;
-                  saveDraft();
-                },
-              );
               // اللاب: الجدول جنب الشارت. الموبايل: الجدول تحت الشارت.
               if (lc.maxWidth >= 1000 && !gPhoneScreen) {
                 return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Expanded(child: chart),
                   const SizedBox(width: 16),
-                  SizedBox(width: 440, child: table),
+                  SizedBox(width: 440, child: _diagTable()),
                 ]);
               }
-              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [chart, const SizedBox(height: 12), table]);
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [chart, const SizedBox(height: 12), _diagTable()]);
             }),
             const SectionTitle('التفاصيل'),
           ] else ...[
             PatientQuickRow(key: ValueKey('vqr' + widget.patientId), clinicId: widget.clinicId, patientId: widget.patientId),
             IntakeCard(key: ValueKey('vic' + widget.patientId), clinicId: widget.clinicId, patientId: widget.patientId),
+            /* تشخيص اليوم بيتعرض في كل شاشة كشف — بالشارت أو من غيره.
+               ده اللي كان ناقص لما الدكتور يبدأ الكشف من زرار «ابدأ الكشف». */
+            const SectionTitle('تشخيص اليوم'),
+            _diagTable(),
             const SectionTitle('التفاصيل'),
           ],
           Panel(
@@ -13418,19 +13454,29 @@ class AccPeriod {
   final String mode;
   final DateTime a;
   AccPeriod(this.mode, this.a);
-  DateTime get start => mode == 'day' ? DateTime(a.year, a.month, a.day) : mode == 'year' ? DateTime(a.year, 1, 1) : DateTime(a.year, a.month, 1);
-  DateTime get end => mode == 'day' ? DateTime(a.year, a.month, a.day + 1) : mode == 'year' ? DateTime(a.year + 1, 1, 1) : DateTime(a.year, a.month + 1, 1);
-  DateTime get pstart => mode == 'day' ? DateTime(a.year, a.month, a.day - 1) : mode == 'year' ? DateTime(a.year - 1, 1, 1) : DateTime(a.year, a.month - 1, 1);
-  int get n => mode == 'day' ? 24 : mode == 'year' ? 12 : (DateTime(a.year, a.month + 1, 0).day > DateTime(a.year, a.month, 0).day ? DateTime(a.year, a.month + 1, 0).day : DateTime(a.year, a.month, 0).day);
-  int idx(DateTime x) => mode == 'day' ? x.hour : mode == 'year' ? x.month - 1 : x.day - 1;
-  List<String> get labels => [for (int i = 0; i < n; i++) mode == 'day' ? i.toString() : mode == 'year' ? DateFormat('MMM', loc).format(DateTime(2000, i + 1, 1)) : (i + 1).toString()];
+  // الأسبوع = آخر ٧ أيام تنتهي باليوم المختار (نفس نافذة كارت اللوحة).
+  DateTime get start => mode == 'day' ? DateTime(a.year, a.month, a.day) : mode == 'week' ? DateTime(a.year, a.month, a.day - 6) : mode == 'year' ? DateTime(a.year, 1, 1) : DateTime(a.year, a.month, 1);
+  DateTime get end => mode == 'day' ? DateTime(a.year, a.month, a.day + 1) : mode == 'week' ? DateTime(a.year, a.month, a.day + 1) : mode == 'year' ? DateTime(a.year + 1, 1, 1) : DateTime(a.year, a.month + 1, 1);
+  DateTime get pstart => mode == 'day' ? DateTime(a.year, a.month, a.day - 1) : mode == 'week' ? DateTime(a.year, a.month, a.day - 13) : mode == 'year' ? DateTime(a.year - 1, 1, 1) : DateTime(a.year, a.month - 1, 1);
+  int get n => mode == 'day' ? 24 : mode == 'week' ? 7 : mode == 'year' ? 12 : (DateTime(a.year, a.month + 1, 0).day > DateTime(a.year, a.month, 0).day ? DateTime(a.year, a.month + 1, 0).day : DateTime(a.year, a.month, 0).day);
+  int idx(DateTime x) => mode == 'day' ? x.hour : mode == 'week' ? DateTime(x.year, x.month, x.day).difference(start).inDays : mode == 'year' ? x.month - 1 : x.day - 1;
+  List<String> get labels => [
+        for (int i = 0; i < n; i++)
+          mode == 'day'
+              ? i.toString()
+              : mode == 'week'
+                  ? DateFormat('d/M', loc).format(DateTime(start.year, start.month, start.day + i))
+                  : mode == 'year'
+                      ? DateFormat('MMM', loc).format(DateTime(2000, i + 1, 1))
+                      : (i + 1).toString()
+      ];
   bool get isCurrent {
     final now = DateTime.now();
     return !now.isBefore(start) && now.isBefore(end);
   }
   int get nowIdx => idx(DateTime.now());
-  String get curName => mode == 'day' ? L('اليوم ده', 'This day') : mode == 'year' ? L('السنة دي', 'This year') : L('الشهر ده', 'This month');
-  String get prevName => mode == 'day' ? L('اليوم اللي قبله', 'The day before') : mode == 'year' ? L('السنة اللي فاتت', 'Last year') : L('الشهر اللي فات', 'Last month');
+  String get curName => mode == 'day' ? L('اليوم ده', 'This day') : mode == 'week' ? L('الأسبوع ده', 'This week') : mode == 'year' ? L('السنة دي', 'This year') : L('الشهر ده', 'This month');
+  String get prevName => mode == 'day' ? L('اليوم اللي قبله', 'The day before') : mode == 'week' ? L('الأسبوع اللي فاته', 'The week before') : mode == 'year' ? L('السنة اللي فاتت', 'Last year') : L('الشهر اللي فات', 'Last month');
   List<double> buckets(List<_Inc> inc, DateTime s, DateTime e) {
     final v = List<double>.filled(n, 0);
     for (final x in inc) {
@@ -13672,7 +13718,13 @@ class _AccIncomePageState extends State<AccIncomePage> {
       );
 }
 
-String pLabelOf(AccPeriod p) => p.mode == 'day' ? DateFormat('EEEE d MMMM yyyy', loc).format(p.a) : p.mode == 'year' ? DateFormat('yyyy', loc).format(p.a) : DateFormat('MMMM yyyy', loc).format(p.a);
+String pLabelOf(AccPeriod p) => p.mode == 'day'
+    ? DateFormat('EEEE d MMMM yyyy', loc).format(p.a)
+    : p.mode == 'week'
+        ? DateFormat('d/M', loc).format(DateTime(p.a.year, p.a.month, p.a.day - 6)) + '  →  ' + DateFormat('d/M', loc).format(p.a)
+        : p.mode == 'year'
+            ? DateFormat('yyyy', loc).format(p.a)
+            : DateFormat('MMMM yyyy', loc).format(p.a);
 
 class AccExpensesPage extends StatefulWidget {
   final String clinicId;
