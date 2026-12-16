@@ -1030,7 +1030,7 @@ function scheduleNums(){
   numsT=setTimeout(function(){
     var r=canvas.getBoundingClientRect();
     if(r.height<120 || r.width<120){ numsT=setTimeout(scheduleNums, 250); return; }
-    syncNums();
+    resize();
   }, 120);
 }
 try{
@@ -1242,8 +1242,12 @@ function resize(){
   renderer.setSize(Math.max(1,Math.round(r.width)), Math.max(1,Math.round(r.height)), false);
   camera.aspect=r.width/r.height; camera.updateProjectionMatrix();
   fitRadius();
+  /* لازم نرسم هنا: setSize بيمسح الكانفس، ولو محدش رسم بعده بيفضل أبيض
+     لحد أي حدث تاني. والترقيم بيتحسب بعد الرسم على طول في نفس التكة
+     عشان الاتنين ما يختلفوش. */
+  render();
+  if(teeth.length){ syncNums(); }
   clearTimeout(rzT); rzT=setTimeout(reportH, 140);
-  if(teeth.length){ scheduleNums(); }
 }
 function render(){ renderer.render(scene,camera); placeMarks(); }
 window.addEventListener('resize', resize);
