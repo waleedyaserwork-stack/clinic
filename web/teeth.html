@@ -960,8 +960,17 @@ function syncNums(){
   if(!numsLayer || !teeth.length) return;
   var V;
   try{ V=visPts(); }catch(e){ return; }
-  var list=[];
-  for(var f in V){ list.push({f:f, x:V[f].cx, y:V[f].cy}); }
+  var r0=canvas.getBoundingClientRect(), list=[];
+  /* كل سن ليه رقم. لو مفيش نقطة سطح ظاهرة متاحة (السن بزاوية صعبة)،
+     الرقم بيتحط على مركز السن المسقط — رقم مزحوم أفضل من رقم ناقص. */
+  teeth.forEach(function(t){
+    if(!jawOk(t.fdi)) return;
+    var f=String(t.fdi), o=V[f];
+    if(o){ list.push({f:f, x:o.cx, y:o.cy}); return; }
+    var c=centerOf(t).clone().project(camera);
+    if(!(c.z<1)) return;
+    list.push({f:f, x:(c.x*.5+.5)*r0.width, y:(-c.y*.5+.5)*r0.height});
+  });
   if(!list.length) return;
   /* مركز القوس على الشاشة — الأرقام بتتباعد للخارج منه عشان متتراكبش
      على الجنبين اللي بيتشافوا بزاوية */
