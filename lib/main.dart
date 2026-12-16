@@ -6556,10 +6556,6 @@ Widget todayActions(BuildContext context, Map clinic, Map a, VoidCallback reload
       ),
       ...doctorApptButtons(context, a, reload),
     ]);
-
-load),
-    ]);
-
 // «الجاي»: النهاردة / بكرة / بعد بكرة — نفس القسم في لوحة الدكتور ولوحة السكرتيرة.
 class UpcomingCard extends StatefulWidget {
   final Map clinic;
