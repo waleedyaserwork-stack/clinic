@@ -4812,7 +4812,8 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
       مفيش أزرار، مفيش FAB. كل اللي باقي هو المجسّم والكاميرا واللمس. */
    Widget _buildPage(BuildContext context) => Scaffold(
         backgroundColor: const Color(0xFFEEF1F7),
-        body: Focus(
+        body: Stack(children: [
+          Positioned.fill(child: Focus(
           focusNode: _keyFocus,
           autofocus: true,
           onKeyEvent: _onKey,
@@ -4850,8 +4851,31 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
               return SizedBox.expand(child: chartArea(planned, c.maxWidth, fill: true));
             });
           },
+          ))),
+          /* سهم رجوع واحد هادي فوق الكانفس — مش بار ولا بانل، ومش بيزحزح المجسّم */
+          Positioned(
+            top: 10,
+            left: 10,
+            child: SafeArea(
+              child: Material(
+                color: Colors.white.withOpacity(0.62),
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () {
+                    if (Navigator.canPop(context)) Navigator.pop(context);
+                  },
+                  child: SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: Icon(Icons.arrow_forward_rounded, size: 19, color: kInk.withOpacity(0.72)),
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
+        ]),
       );
 
   Widget planCard(Map p) {
