@@ -44,6 +44,7 @@ main{flex:1;display:flex;min-height:0;position:relative}
   color:#233052;letter-spacing:-.2px;pointer-events:none;white-space:nowrap;
   text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff,0 0 3px #fff,0 0 4px #fff}
 @media (max-width:940px){ .tn{font-size:9.5px} }
+.tn.sm{font-size:7.5px;letter-spacing:-.3px}
 #nums{position:absolute;inset:0;pointer-events:none;z-index:6;transition:opacity .12s}
 .tm{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;box-sizing:border-box;
   display:flex;align-items:center;justify-content:center;border:2px solid #fff;background:#D0554B;
@@ -305,7 +306,7 @@ var target=new THREE.Vector3(0,-0.01,0), radius=5.45, az=0.22, el=0.34;
 var teeth=[], gumMesh=null, selFdi=null, modelR=0;
 var RIM=0.020;   // عرض خط الضل الغامق على حدود كل سن (بوحدات الموديل)
 var RIMLO=0.52;  // أغمق درجة عند الحد نفسه
-function fitRadius(){ if(!modelR) return; var f=camera.fov*Math.PI/180; var v=modelR/Math.tan(f/2); var h=v/Math.max(.55, camera.aspect); radius=Math.max(v,h)*1.02; updateCam(); }
+function fitRadius(){ if(!modelR) return; var f=camera.fov*Math.PI/180; var v=modelR/Math.tan(f/2); var h=v/Math.max(.55, camera.aspect); radius=Math.max(v,h)*1.02; camRev++; updateCam(); }
 
 function updateCam(){
   camera.position.set(target.x+radius*Math.cos(el)*Math.sin(az), target.y+radius*Math.sin(el), target.z+radius*Math.cos(el)*Math.cos(az));
@@ -326,6 +327,8 @@ new THREE.GLTFLoader().load('./upper_s.glb', function(gltf){
   if(mm) selFdi=+mm[1];
   layoutPanel();
   resize(); updateCam(); render();
+  /* بعد أول رندر بالكاميرا المضبوطة: نبطّل الكاش ونعيد تمريرة الأرقام */
+  camRev++; visCache=null; visKey='';
   syncNums(); setTimeout(syncNums, 250); setTimeout(syncNums, 900);
   document.getElementById('loading').style.display='none';
   window.__ready=true;
@@ -965,37 +968,53 @@ function syncNums(){
   var ax=0, ay=0;
   list.forEach(function(p){ ax+=p.x; ay+=p.y; });
   ax/=list.length; ay/=list.length;
-  var OFF=11;
+  /* إزاحة صغيرة للخارج + تزحلق محدود، عشان الرقم يفضل على سنّه
+     وميبعدش عنه أكتر من نص سن */
+  var OFF=6, MAXPUSH=12, STEP=11;
   list.forEach(function(p){
     var dx=p.x-ax, dy=p.y-ay, L=Math.sqrt(dx*dx+dy*dy)||1;
     p.ux=dx/L; p.uy=dy/L;
-    p.baseY=p.y;
-    /* إزاحة للخارج في اتجاه أفقي بس — عشان ترتيب الأرقام من النص للجنب
-       يفضل زي ترتيب الأسنان على القوس */
+    p.baseX=p.x; p.baseY=p.y;
     p.x+=p.ux*OFF;
   });
-  /* ترتيب أفقي ثابت، والتزاحم بيتحل برفع/تنزيل بسيط */
-  var placed=[];
+  /* الزحمة بتتحل بتصغير الرقم مش ببعده عن سنه: لو فيه جار أقرب من 15px
+     الرقم ينزل لمقاس 7.5px ويفضل على سنّه */
   list.sort(function(a,b){ return a.x-b.x; });
+  for(var ci=0;ci<list.length;ci++){
+    var near=1e9;
+    for(var cj=0;cj<list.length;cj++){
+      if(ci===cj) continue;
+      var ddx=Math.abs(list[cj].x-list[ci].x), ddy=Math.abs(list[cj].y-list[ci].y);
+      if(ddy>12) continue;
+      if(ddx<near) near=ddx;
+    }
+    list[ci].sm = near<15;
+  }
+  var placed=[];
   list.forEach(function(p){
-    /* سن علوي يتزح لق فوق، وسفلي لتحت — الفكين ميتلخبطوش */
-    var dir = ((+p.f)<30) ? -1 : 1, k=0;
-    for(var t=0;t<10;t++){
+    var dir=((+p.f)<30)? -1 : 1;
+    for(var t=0;t<5;t++){
       var hit=false;
       for(var i=0;i<placed.length;i++){
         var q=placed[i];
-        if(Math.abs(q.x-p.x)<15 && Math.abs(q.y-p.y)<10.5){ hit=true; break; }
+        var needW = p.sm? 12 : 16, needH = p.sm? 9 : 11;
+        if(Math.abs(q.x-p.x)<needW && Math.abs(q.y-p.y)<needH){ hit=true; break; }
       }
       if(!hit) break;
-      k++;
-      p.y = p.baseY + dir*11*k;
+      if(t<2){
+        p.x=p.baseX+p.ux*(OFF+ (t+1)*4);
+      } else {
+        p.y=p.baseY+dir*STEP*(t-2);
+      }
     }
+    p.x=Math.max(p.baseX-MAXPUSH, Math.min(p.baseX+MAXPUSH+Math.abs(p.ux)*OFF, p.x));
     placed.push(p);
   });
   var seen={};
   placed.forEach(function(p){
     var el=numEls[p.f];
     if(!el){ el=document.createElement('div'); el.className='tn'; el.textContent=p.f; numsLayer.appendChild(el); numEls[p.f]=el; }
+    el.className = p.sm ? 'tn sm' : 'tn';
     seen[p.f]=1;
     p.x=Math.max(10, Math.min(numsLayer.clientWidth-10, p.x));
     p.y=Math.max(9, Math.min(numsLayer.clientHeight-9, p.y));
@@ -1005,6 +1024,20 @@ function syncNums(){
   });
   for(var g in numEls){ if(!seen[g]) numEls[g].style.display='none'; }
 }
+var numsT=null;
+function scheduleNums(){
+  clearTimeout(numsT);
+  numsT=setTimeout(function(){
+    var r=canvas.getBoundingClientRect();
+    if(r.height<120 || r.width<120){ numsT=setTimeout(scheduleNums, 250); return; }
+    syncNums();
+  }, 120);
+}
+try{
+  if(window.ResizeObserver){
+    new ResizeObserver(function(){ scheduleNums(); }).observe(document.getElementById('stage'));
+  }
+}catch(e){}
 function hideNums(){ if(numsLayer) numsLayer.style.opacity='0'; }
 function showNums(){ if(numsLayer) numsLayer.style.opacity='1'; syncNums(); }
 
@@ -1068,9 +1101,13 @@ var ray=new THREE.Raycaster(), ndc=new THREE.Vector2();
    وبنشيل كل نقطة مغطاة بسن تاني باختبار شعاع دقيق (مش خريطة عمق تقريبية).
    بتتحسب مرة واحدة لكل زاوية كاميرا وبتتكاش. */
 var visCache=null, visKey='';
+/* رقم إصدار للكاميرا: بيتزوّد كل مرة الإسقاط يتغير فيها (resize/fit/aspect).
+   الكاش القديم كان بيتعمله key على az/el ومقاس الكانفس بس، فكان بيفضل
+   شايل إحداثيات محسوبة قبل ما الكاميرا تتظبط — وده اللي رمى الأرقام فوق. */
+var camRev=0;
 function visKeyNow(){
   var r=canvas.getBoundingClientRect();
-  return az.toFixed(3)+'|'+el.toFixed(3)+'|'+Math.round(r.width)+'x'+Math.round(r.height)+'|'+(occMode?1:0);
+  return az.toFixed(3)+'|'+el.toFixed(3)+'|'+Math.round(r.width)+'x'+Math.round(r.height)+'|'+(occMode?1:0)+'|'+camRev;
 }
 function buildVis(){
   var r0=canvas.getBoundingClientRect(), W=Math.max(1,r0.width), H=Math.max(1,r0.height);
@@ -1206,7 +1243,7 @@ function resize(){
   camera.aspect=r.width/r.height; camera.updateProjectionMatrix();
   fitRadius();
   clearTimeout(rzT); rzT=setTimeout(reportH, 140);
-  if(teeth.length){ setTimeout(syncNums, 60); }
+  if(teeth.length){ scheduleNums(); }
 }
 function render(){ renderer.render(scene,camera); placeMarks(); }
 window.addEventListener('resize', resize);
