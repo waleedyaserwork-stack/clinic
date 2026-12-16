@@ -4609,40 +4609,10 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
 
   // الشارت اللي بيتعرض: المجسم للكبار، وخريطة الأطفال لما السن يقول كده.
   Widget chartArea(Set<String> planned, double avail, {bool fill = false}) {
-    if (mode != 'adult') {
-      return ListView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), padding: EdgeInsets.zero, children: [
-        Panel(
-          child: Row(children: [
-            const Icon(Icons.child_care_rounded, color: Color(0xFF6C5CE7)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: mat.Text(
-                L('المجسم ثلاثي الأبعاد لأسنان الكبار بس. السن المكتوب (${ageYears?.floor() ?? '-'} سنة) بياخد خريطة الأطفال اللبنية.', 'The 3D model is adult teeth only. The age entered (${ageYears?.floor() ?? '-'}) uses the children chart.'),
-                style: TextStyle(color: kMuted, fontSize: 12.5),
-              ),
-            ),
-          ]),
-        ),
-        const SizedBox(height: 10),
-        if (mode != 'kids') chartSet(planned, avail, false),
-        if (mode == 'both') const SizedBox(height: 14),
-        if (mode != 'adult') chartSet(planned, avail, true),
-      ]);
-    }
-    // Expanded بيتحط بس لما الارتفاع يكون محدود (مسار العرض الكبير).
-    // في مسار الموبايل اللي جوه ListView الارتفاع مش محدود، فبنستخدم الارتفاع الثابت.
-    final double fixedH = chartH > 0 ? chartH : (gPhoneScreen ? 520 : 620);
-    final Widget body = hideChart
-        ? SizedBox(
-            height: fixedH,
-            child: Panel(child: Center(child: mat.Text(L('الشارت مخفي لحد ما تقفل النافذة', 'Chart hidden while the dialog is open'), style: TextStyle(color: kMuted)))),
-          )
-        : (fill ? chart3dFill() : chart3d(avail));
-    return Column(children: [
-      jawRow(),
-      const SizedBox(height: 8),
-      if (fill) Expanded(child: body) else body,
-    ]);
+    /* الماكيت: المجسّم بس. مفيش صف أزرار الفكين (المكبر/العلوي/السفلي)
+       ولا بانل الأطفال — الشاشة كلها للفك. */
+    if (hideChart) return const SizedBox.shrink();
+    return fill ? chart3dFill() : chart3d(avail);
   }
 
   Widget chart3d(double avail) => SizedBox(
@@ -4838,9 +4808,10 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
      return _buildPage(context);
    }
    
+   /* الصفحة ماكيت: الفك ٣دي بس ملء الشاشة. مفيش عنوان، مفيش لوحة، مفيش خطط،
+      مفيش أزرار، مفيش FAB. كل اللي باقي هو المجسّم والكاميرا واللمس. */
    Widget _buildPage(BuildContext context) => Scaffold(
-        appBar: AppBar(title: mat.Text(txt(widget.patient['full_name']), style: const TextStyle(fontWeight: FontWeight.w800)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
-        floatingActionButton: FloatingActionButton.extended(onPressed: () => addPlan(), icon: const Icon(Icons.add_rounded), label: mat.Text(L('خطة علاج', 'New plan'))),
+        backgroundColor: const Color(0xFFEEF1F7),
         body: Focus(
           focusNode: _keyFocus,
           autofocus: true,
@@ -4874,36 +4845,9 @@ class _TeethPageState extends State<TeethPage> with RouteAware {
                   if (plans.isEmpty) Empty(Icons.checklist_rounded, L('مفيش خطط. اضغط "خطة علاج".', 'No plans yet. Tap "New plan".')),
                   for (final p in plans) planCard(p as Map),
                 ]);
+            /* المجسّم بياخد الشاشة كلها على أي مقاس */
             return LayoutBuilder(builder: (context, c) {
-              final wide = c.maxWidth >= 1100 && !gPhoneScreen;
-              if (wide) {
-                // الشارت بياخد عمود كامل بطول الصفحة من أول سطر، وكل الكلام
-                // (العنوان + المفتاح + لوحة التفاصيل + خطط العلاج) في العمود الجانبي.
-                return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 0, 12),
-                      child: LayoutBuilder(builder: (_, cc) => chartArea(planned, cc.maxWidth, fill: true)),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  SizedBox(width: 400, child: ListView(padding: const EdgeInsets.fromLTRB(0, 4, 16, 100), children: [
-                    head(),
-                    const SizedBox(height: 12),
-                    sel != null ? detailPanel(sel!, planned) : Panel(child: Padding(padding: const EdgeInsets.all(20), child: Center(child: mat.Text(L('اضغط على أي سن علشان تشوف تفاصيله وتحدد حالته.', 'Tap a tooth to see its details and set its condition.'), textAlign: TextAlign.center, style: TextStyle(color: kMuted))))),
-                    const SizedBox(height: 12),
-                    plansList(),
-                  ])),
-                ]);
-              }
-              final w = c.maxWidth - 32;
-              return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 4, 16, 100), children: [
-                if (sel != null) ...[detailPanel(sel!, planned), const SizedBox(height: 12)],
-                head(),
-                const SizedBox(height: 12),
-                LayoutBuilder(builder: (_, cc) => chartArea(planned, cc.maxWidth)),
-                plansList(),
-              ]);
+              return SizedBox.expand(child: chartArea(planned, c.maxWidth, fill: true));
             });
           },
           ),
