@@ -1246,8 +1246,28 @@ if(flipBtn) flipBtn.addEventListener('click', function(e){
   setTimeout(reportH, 60);
 });
 
+var lastMob=null, reflowT=null;
 function resize(){
+  /* لو الوضع اتغيّر (موبايل <-> ديسكتوب) من غير reload: نعيد ضبط كثافة البكسل
+     ونسيب المتصفح يعيد حساب التخطيط قبل ما نقيس. */
+  var mob=isMobile();
+  if(lastMob===null) lastMob=mob;
+  else if(mob!==lastMob){
+    lastMob=mob;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, mob?1.6:2));
+    /* المسرح كان بيكبر مع الكانفس بعد ما الصفحة تبقى طويلة في وضع الموبايل،
+       فبيرجع لديسكتوب بارتفاع ١٧٣٣. في الديسكتوب البانل absolute، فالمسرح
+       لازم يساوي الشاشة بالظبط — بنثبّته صريح ونشيل التثبيت في الموبايل. */
+    if(!mob){ wrap.style.height=window.innerHeight+'px'; }
+    else { wrap.style.height=''; }
+    void wrap.offsetHeight;
+  }
   var r=wrap.getBoundingClientRect();
+  /* ستارة أمان: في وضع الديسكتوب ارتفاع المسرح لازم يساوي ارتفاع الشاشة
+     (البانل absolute). لو مش كده يبقى التخطيط لسه قديم — نعيد مرة واحدة. */
+  if(!mob && Math.abs(r.height-window.innerHeight)>8 && !reflowT){
+    reflowT=setTimeout(function(){ reflowT=null; resize(); }, 160);
+  }
   renderer.setSize(Math.max(1,Math.round(r.width)), Math.max(1,Math.round(r.height)), false);
   camera.aspect=r.width/r.height; camera.updateProjectionMatrix();
   fitRadius();
