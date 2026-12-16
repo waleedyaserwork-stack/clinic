@@ -5029,13 +5029,15 @@ class SideItem {
   final IconData icon;
   final String ar, en;
   final bool soon;
-  const SideItem(this.id, this.icon, this.ar, this.en, {this.soon = false});
+  final bool doctorOnly; // للدكتور بس: مبيظهرش للسكرتيرة خالص
+  const SideItem(this.id, this.icon, this.ar, this.en, {this.soon = false, this.doctorOnly = false});
 }
 
 const kSideItems = <SideItem>[
   SideItem('today', Icons.dashboard_rounded, 'Dashboard • لوحة التحكم', 'Dashboard'),
   SideItem('appts', Icons.calendar_month_rounded, 'المواعيد', 'Appointments'),
   SideItem('patients', Icons.groups_rounded, 'المرضى', 'Patients'),
+  SideItem('days', Icons.event_note_rounded, 'سجل الأيام', 'Day log', doctorOnly: true),
   SideItem('follow', Icons.update_rounded, 'متابعات', 'Follow-ups'),
   SideItem('accounts', Icons.account_balance_wallet_rounded, 'الحسابات', 'Accounts'),
   SideItem('procs', Icons.price_change_rounded, 'قائمة الأسعار وساعة الكرسي', 'Price list & chair time'),
@@ -5743,6 +5745,8 @@ class _DoctorShellState extends State<DoctorShell> {
         return StockPage(clinicId: cid);
       case 'teeth':
         return PatientPickerPage(clinicId: cid, title: L('خريطة الأسنان وخطط العلاج', 'Tooth chart & plans'));
+      case 'days':
+        return DayLogPage(clinicId: cid);
       default:
         final it = kSideItems.firstWhere((x) => x.id == id);
         return SoonPage(item: it);
@@ -5818,6 +5822,8 @@ class _DoctorShellState extends State<DoctorShell> {
                         ),
                       ),
                     for (final it in kSideItems) ...[
+                      // اللي للدكتور بس مبيظهرش للسكرتيرة أصلاً — مش بيتقفل بعد الدوس.
+                      if (gStaffMode && it.doctorOnly) const SizedBox.shrink() else ...[
                       if (it.id == 'debts' || it.id == 'teeth') const Padding(padding: EdgeInsets.symmetric(vertical: 6, horizontal: 6), child: Divider(height: 1)),
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
@@ -5839,6 +5845,7 @@ class _DoctorShellState extends State<DoctorShell> {
                           ),
                         ),
                       ),
+                      ],
                     ],
                   ]),
                 ),
@@ -15241,4 +15248,391 @@ class _VoltixDashboardState extends State<VoltixDashboard> {
           },
         ),
       );
+}
+
+// =================== سجل الأيام: إيه اللي اتعمل في كل يوم ===================
+/* كل رقم هنا جاي من صفوف اليوم نفسه: الزيارة (visits.visit_date)، وأسنان الزيارة
+   (visit_teeth اللي اتعملت في نفس اليوم)، والأدوية اللي اتكتبت (med_reminders.created_at).
+   السن اللي جاي من زيارة قديمة مش بيتحسب على النهاردة، والدوا اللي مش مربوط بزيارة
+   بيتكتب جنب المريض وبس — من غير اختراع ربط مش موجود. */
+class DayAgg {
+  final String key;
+  final DateTime day;
+  final Map<String, String> names;
+  final List<Map> visits = [];
+  final Map<String, List<Map>> teeth = {}; // visit_id -> صفوف الأسنان
+  final List<Map> meds = [];
+  final Set<String> patientIds = {};
+  DayAgg(this.key, this.day, this.names);
+
+  List<Map> get allTeeth => [for (final l in teeth.values) ...l];
+  int get teethCount => allTeeth.length;
+  // 'extraction' معناها "محتاج خلع" — مفيش علامة "اتعمل" في الجدول، فمش بنقول اتخلع.
+  int get needsExtractionCount => allTeeth.where((t) => txt(t['status']) == 'extraction').length;
+  int get medCount => meds.length;
+  int get patientCount => patientIds.length;
+  bool get isEmpty => visits.isEmpty && meds.isEmpty;
+
+  String nameOf(String pid) {
+    final n = names[pid] ?? '';
+    return n.isEmpty ? 'مريض' : n;
+  }
+}
+
+String _dayKeyOf(dynamic v) => DateFormat('yyyy-MM-dd', 'en').format(dt(v));
+
+class DayLogPage extends StatefulWidget {
+  final String clinicId;
+  const DayLogPage({super.key, required this.clinicId});
+  @override
+  State<DayLogPage> createState() => _DayLogPageState();
+}
+
+class _DayLogPageState extends State<DayLogPage> {
+  late Future<List<DayAgg>> f;
+  @override
+  void initState() {
+    super.initState();
+    // السكرتيرة: مبنبدأش أي استعلام سريري أصلاً — مش بنستنى الشاشة تتقفل.
+    f = gStaffMode ? Future<List<DayAgg>>.value(const <DayAgg>[]) : load();
+  }
+
+  Future<List<DayAgg>> load() async {
+    if (gStaffMode) return const <DayAgg>[]; // حزام تاني: حتى لو اتنادى من مكان تاني
+    final now = DateTime.now();
+    final from = DateTime(now.year, now.month, now.day - 45);
+    final to = DateTime(now.year, now.month, now.day + 1);
+    final s = from.toUtc().toIso8601String(), e = to.toUtc().toIso8601String();
+
+    List<dynamic> vis = [];
+    try {
+      vis = List<dynamic>.from(await sb
+          .from('visits')
+          .select('id, patient_id, visit_date, diagnosis, complaint, patients(full_name)')
+          .eq('clinic_id', widget.clinicId)
+          .gte('visit_date', s)
+          .lt('visit_date', e)
+          .order('visit_date', ascending: false));
+    } catch (_) {
+      try {
+        vis = List<dynamic>.from(await sb
+            .from('visits')
+            .select('id, patient_id, visit_date, diagnosis, complaint')
+            .eq('clinic_id', widget.clinicId)
+            .gte('visit_date', s)
+            .lt('visit_date', e)
+            .order('visit_date', ascending: false));
+      } catch (_) {}
+    }
+
+    // أسنان الزيارة: بنقرا اللي اتعمل في المدى ده وبعدين نربطه بزيارات اليوم.
+    List<dynamic> tt = [];
+    try {
+      tt = List<dynamic>.from(await sb
+          .from('visit_teeth')
+          .select('visit_id, patient_id, tooth, status, note, complaint')
+          .eq('clinic_id', widget.clinicId)
+          .gte('created_at', s)
+          .lt('created_at', e));
+    } catch (_) {}
+
+    List<dynamic> meds = [];
+    try {
+      meds = List<dynamic>.from(await sb
+          .from('med_reminders')
+          .select('*')
+          .eq('clinic_id', widget.clinicId)
+          .gte('created_at', s)
+          .lt('created_at', e));
+    } catch (_) {}
+
+    // الأسماء: من الـembed، ولو مش موجودة بنجيبها مرة واحدة.
+    final names = <String, String>{};
+    for (final v in vis) {
+      final p = v['patients'];
+      if (p is Map && txt(p['full_name']).isNotEmpty) names[txt(v['patient_id'])] = txt(p['full_name']);
+    }
+    final missing = <String>{};
+    for (final v in vis) {
+      final pid = txt(v['patient_id']);
+      if (pid.isNotEmpty && !names.containsKey(pid)) missing.add(pid);
+    }
+    for (final m in meds) {
+      final pid = txt(m['patient_id']);
+      if (pid.isNotEmpty && !names.containsKey(pid)) missing.add(pid);
+    }
+    if (missing.isNotEmpty) {
+      try {
+        final ps = List<dynamic>.from(await sb.from('patients').select('id, full_name').inFilter('id', missing.toList()));
+        for (final p in ps) {
+          names[txt(p['id'])] = txt(p['full_name']);
+        }
+      } catch (_) {}
+    }
+
+    final byDay = <String, DayAgg>{};
+    DayAgg agg(dynamic at) {
+      final k = _dayKeyOf(at);
+      final d = dt(at);
+      return byDay.putIfAbsent(k, () => DayAgg(k, DateTime(d.year, d.month, d.day), names));
+    }
+
+    final visitDay = <String, String>{}; // visit_id -> day key
+    for (final v in vis) {
+      final a = agg(v['visit_date']);
+      a.visits.add(Map<String, dynamic>.from(v as Map));
+      final pid = txt(v['patient_id']);
+      if (pid.isNotEmpty) a.patientIds.add(pid);
+      visitDay[txt(v['id'])] = a.key;
+    }
+    for (final t in tt) {
+      final vid = txt(t['visit_id']);
+      final k = visitDay[vid];
+      if (k == null) continue; // السن مش من زيارة في المدى ده — مش بنحسبه
+      byDay[k]!.teeth.putIfAbsent(vid, () => <Map>[]).add(Map<String, dynamic>.from(t as Map));
+    }
+    for (final m in meds) {
+      final at = m['created_at'];
+      if (at == null) continue;
+      final a = agg(at);
+      a.meds.add(Map<String, dynamic>.from(m as Map));
+    }
+
+    final out = byDay.values.where((d) => !d.isEmpty).toList()
+      ..sort((a, b) => b.day.compareTo(a.day));
+    return out;
+  }
+
+  Widget _stat(IconData ic, Color col, String n, String label) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(ic, size: 14, color: col),
+        const SizedBox(width: 4),
+        Text(n, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: col)),
+        const SizedBox(width: 3),
+        Text(label, style: TextStyle(fontSize: 11.5, color: kMuted)),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    // السجل فيه تشخيصات وملاحظات أسنان وروشتات: للدكتور بس.
+    if (gStaffMode) return const StaffBlocked();
+    return Scaffold(
+        appBar: pageBar(context, 'سجل الأيام'),
+        body: FutureBuilder<List<DayAgg>>(
+          future: f,
+          builder: (c, s) {
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            if (s.hasError) return Empty(Icons.error_outline, s.error.toString());
+            final days = s.data ?? const <DayAgg>[];
+            if (days.isEmpty) {
+              return const Empty(Icons.event_note_outlined, 'مفيش أيام فيها شغل في آخر ٤٥ يوم.');
+            }
+            return RefreshIndicator(
+              onRefresh: () async => setState(() => f = load()),
+              child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 40), children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text('دوس على أي يوم تشوف عملت فيه إيه بالظبط: مين جه، اشتغلت على أنهي أسنان، أنهي سنين محتاجة خلع، وكتبت إيه دوا.',
+                      style: TextStyle(fontSize: 12, color: kMuted, height: 1.5)),
+                ),
+                for (final d in days)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DayDetailPage(clinicId: widget.clinicId, day: d))),
+                      child: Panel(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Row(children: [
+                            Expanded(
+                              child: Text(fmtDay(d.day),
+                                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, color: kInk)),
+                            ),
+                            Icon(Icons.chevron_left_rounded, color: kMuted),
+                          ]),
+                          const SizedBox(height: 7),
+                          Wrap(spacing: 12, runSpacing: 6, children: [
+                            _stat(Icons.people_alt_rounded, kPrimaryDark, '${d.patientCount}', 'مريض'),
+                            _stat(Icons.healing_rounded, const Color(0xFF8B5CF6), '${d.teethCount}', 'سن'),
+                            _stat(Icons.content_cut_rounded, const Color(0xFFDC2626), '${d.needsExtractionCount}', 'محتاج خلع'),
+                            _stat(Icons.medication_rounded, const Color(0xFF0F766E), '${d.medCount}', 'دوا'),
+                          ]),
+                        ]),
+                      ),
+                    ),
+                  ),
+              ]),
+            );
+          },
+        ),
+      );
+  }
+}
+
+class DayDetailPage extends StatelessWidget {
+  final String clinicId;
+  final DayAgg day;
+  const DayDetailPage({super.key, required this.clinicId, required this.day});
+
+  String _statusName(String st) {
+    final e = kToothStatus[st];
+    return e == null ? st : L(e[0] as String, e[1] as String);
+  }
+
+  Widget _bigStat(IconData ic, Color col, int n, String label) => Expanded(
+        child: Column(children: [
+          Icon(ic, size: 18, color: col),
+          const SizedBox(height: 3),
+          Text('$n', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: col)),
+          Text(label, style: TextStyle(fontSize: 10.5, color: kMuted)),
+        ]),
+      );
+
+  Widget _toothChip(Map t) {
+    final st = txt(t['status']);
+    final cut = st == 'extraction';
+    final note = txt(t['note']);
+    // 'extraction' = محتاج خلع. مفيش في الجدول علامة إن الخلع اتعمل فعلاً.
+    final label = 'سن ' + txt(t['tooth']) + ' · ' + (cut ? 'محتاج خلع' : (note.isEmpty ? _statusName(st) : note)) +
+        (cut && note.isNotEmpty ? ' — ' + note : '');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 5, left: 5),
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+      decoration: BoxDecoration(
+        color: cut ? const Color(0xFFFDECEC) : const Color(0xFFF3F1FD),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: cut ? const Color(0xFFF5C2C2) : kPrimary.withAlpha(60)),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(cut ? Icons.content_cut_rounded : Icons.healing_rounded, size: 12, color: cut ? const Color(0xFFDC2626) : kPrimaryDark),
+        const SizedBox(width: 4),
+        Flexible(
+            child: Text(label,
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: cut ? const Color(0xFFB91C1C) : kInk))),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (gStaffMode) return const StaffBlocked();
+    // المرضى: اللي ليهم زيارة، واللي ليهم دوا بس.
+    final pids = <String>{...day.patientIds};
+    final order = <String>[
+      for (final v in day.visits) txt(v['patient_id']),
+      for (final m in day.meds) txt(m['patient_id']),
+    ].where((x) => x.isNotEmpty).toList();
+    final seen = <String>[];
+    for (final p in order) {
+      if (!seen.contains(p)) seen.add(p);
+    }
+    for (final p in pids) {
+      if (!seen.contains(p)) seen.add(p);
+    }
+    return Scaffold(
+      appBar: pageBar(context, fmtDay(day.day)),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 40), children: [
+        Panel(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('ملخص اليوم', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: kInk)),
+            const SizedBox(height: 10),
+            Row(children: [
+              _bigStat(Icons.people_alt_rounded, kPrimaryDark, day.patientCount, 'مريض'),
+              _bigStat(Icons.healing_rounded, const Color(0xFF8B5CF6), day.teethCount, 'سن اشتغلت عليه'),
+              _bigStat(Icons.content_cut_rounded, const Color(0xFFDC2626), day.needsExtractionCount, 'محتاج خلع'),
+              _bigStat(Icons.medication_rounded, const Color(0xFF0F766E), day.medCount, 'دوا مكتوب'),
+            ]),
+            const SizedBox(height: 8),
+            Text('«محتاج خلع» = السن حالته في الشارت إنه محتاج خلع — مش تأكيد إنه اتخلع النهاردة. عدد المرضى من زيارات اليوم بس.',
+                style: TextStyle(fontSize: 10.5, color: kMuted, height: 1.45)),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        if (seen.isEmpty) const Empty(Icons.event_busy_outlined, 'اليوم ده مفيهوش أي زيارة ولا دوا.'),
+        for (final pid in seen)
+          Builder(builder: (_) {
+            final visits = [for (final v in day.visits) if (txt(v['patient_id']) == pid) v];
+            final meds = [for (final m in day.meds) if (txt(m['patient_id']) == pid) m];
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Panel(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    const Icon(Icons.person_rounded, size: 17, color: kPrimary),
+                    const SizedBox(width: 6),
+                    Expanded(
+                        child: Text(day.nameOf(pid),
+                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: kInk))),
+                    if (visits.isEmpty)
+                      Text('دوا بس', style: TextStyle(fontSize: 10.5, color: kMuted, fontWeight: FontWeight.w800)),
+                  ]),
+                  for (final v in visits) ...[
+                    const SizedBox(height: 7),
+                    Row(children: [
+                      Icon(Icons.schedule_rounded, size: 13, color: kMuted),
+                      const SizedBox(width: 4),
+                      Text(fmtTime(v['visit_date']), style: TextStyle(fontSize: 11.5, color: kMuted)),
+                      if (txt(v['diagnosis']).isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text('تشخيص الزيارة: ' + txt(v['diagnosis']),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, color: kInk, fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ]),
+                    Builder(builder: (_) {
+                      final rows = day.teeth[txt(v['id'])] ?? const <Map>[];
+                      if (rows.isEmpty) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 4, right: 2),
+                          child: Text('الزيارة دي من غير أسنان متسجلة.', style: TextStyle(fontSize: 11, color: kMuted)),
+                        );
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Wrap(spacing: 0, runSpacing: 0, children: [for (final t in rows) _toothChip(t)]),
+                      );
+                    }),
+                  ],
+                  if (meds.isNotEmpty) ...[
+                    const SizedBox(height: 9),
+                    Row(children: [
+                      const Icon(Icons.medication_rounded, size: 14, color: Color(0xFF0F766E)),
+                      const SizedBox(width: 5),
+                      Text('الدوا اللي اتكتب', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: kInk)),
+                    ]),
+                    const SizedBox(height: 4),
+                    for (final m in meds)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('• ', style: TextStyle(color: kMuted, fontSize: 12)),
+                          Expanded(
+                            child: Text(
+                              txt(m['medicine']) +
+                                  (txt(m['dose']).isEmpty ? '' : ' — ' + txt(m['dose'])) +
+                                  (m['times'] is List && (m['times'] as List).isNotEmpty
+                                      ? '  (' + (m['times'] as List).map((x) => txt(x)).where((x) => x.isNotEmpty).join('، ') + ')'
+                                      : ''),
+                              style: TextStyle(fontSize: 12, color: kInk, height: 1.45),
+                            ),
+                          ),
+                        ]),
+                      ),
+                    // الربط بزيارة مش موجود في الجدول، فبنقول الحقيقة بدل ما نخترعها.
+                    if (visits.isEmpty || meds.every((m) => txt(m['visit_id']).isEmpty))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text('الدوا متسجل على المريض في اليوم ده — مش مربوط بزيارة معينة.',
+                            style: TextStyle(fontSize: 10.5, color: kMuted, fontStyle: FontStyle.italic)),
+                      ),
+                  ],
+                ]),
+              ),
+            );
+          }),
+      ]),
+    );
+  }
 }
