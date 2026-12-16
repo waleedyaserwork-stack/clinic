@@ -6413,7 +6413,23 @@ List<Widget> apptActionBar(BuildContext context, Map a, VoidCallback refresh) {
   final phone = p is Map ? txt(p['phone']) : '';
   final name = p is Map ? txt(p['full_name']) : '';
   return [
-    apptBtn(Icons.edit_calendar_rounded, L('تأجيل', 'Reschedule'), () async {
+    if (!gStaffMode && (txt(a['status']) == 'booked' || txt(a['status']) == 'confirmed'))
+      FilledButton.icon(
+        icon: const Icon(Icons.edit_note_rounded),
+        label: const Text('ابدأ الكشف'),
+        onPressed: () async {
+          final patient = a['patients'];
+          if (patient is! Map) return;
+          await Navigator.push(context, MaterialPageRoute(builder: (_) => AddVisit(
+                clinicId: txt(a['clinic_id']),
+                patientId: txt(patient['id']),
+                patientName: txt(patient['full_name']),
+                appointmentId: a['id'].toString(),
+              )));
+          refresh();
+        },
+      ),
+    if (gStaffMode) apptBtn(Icons.edit_calendar_rounded, L('تأجيل', 'Reschedule'), () async {
       await Navigator.push(context, MaterialPageRoute(builder: (ctx) => BookPage(
             clinicId: a['clinic_id'].toString(),
             doctorId: a['doctor_id'].toString(),
@@ -6423,7 +6439,7 @@ List<Widget> apptActionBar(BuildContext context, Map a, VoidCallback refresh) {
           )));
       refresh();
     }),
-    apptBtn(Icons.event_busy_rounded, L('إلغاء', 'Cancel'), () async {
+    if (gStaffMode) apptBtn(Icons.event_busy_rounded, L('إلغاء', 'Cancel'), () async {
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -6488,22 +6504,8 @@ Widget todayActions(BuildContext context, Map clinic, Map a, VoidCallback reload
             );
             reload();
           },
-        )
-      else
-        FilledButton.icon(
-          icon: const Icon(Icons.edit_note_rounded),
-          label: const Text('ابدأ الكشف'),
-          onPressed: () async {
-            await Navigator.push(context, MaterialPageRoute(builder: (_) => AddVisit(
-                  clinicId: clinic['id'].toString(),
-                  patientId: a['patients']['id'].toString(),
-                  patientName: txt(a['patients']['full_name']),
-                  appointmentId: a['id'].toString(),
-                )));
-            reload();
-          },
         ),
-      OutlinedButton.icon(
+      if (gStaffMode) OutlinedButton.icon(
         icon: const Icon(Icons.person_off_outlined),
         label: const Text('لم يحضر'),
         onPressed: () async {
