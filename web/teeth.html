@@ -40,6 +40,11 @@ main{flex:1;display:flex;min-height:0;position:relative}
 #hint{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-size:10.5px;color:#8A93A3;
   background:rgba(255,255,255,.85);border:1px solid var(--line);border-radius:999px;padding:4px 11px;pointer-events:none;white-space:nowrap}
 #marks{position:absolute;inset:0;pointer-events:none;z-index:6}
+.tn{position:absolute;transform:translate(-50%,-50%);font:800 10px/1 system-ui,-apple-system,"Segoe UI",sans-serif;
+  color:#233052;letter-spacing:-.2px;pointer-events:none;white-space:nowrap;
+  text-shadow:0 0 2px #fff,0 0 2px #fff,0 0 3px #fff,0 0 3px #fff,0 0 4px #fff}
+@media (max-width:940px){ .tn{font-size:9.5px} }
+#nums{position:absolute;inset:0;pointer-events:none;z-index:6;transition:opacity .12s}
 .tm{position:absolute;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;box-sizing:border-box;
   display:flex;align-items:center;justify-content:center;border:2px solid #fff;background:#D0554B;
   box-shadow:0 1px 4px rgba(15,23,42,.28)}
@@ -103,13 +108,14 @@ main{flex:1;display:flex;min-height:0;position:relative}
     <section id="stage">
       <canvas id="c"></canvas>
       <div id="marks"></div>
+      <div id="nums"></div>
       <div id="loading"><div class="spin"></div><div>بيجهّز خريطة الأسنان…</div></div>
       <button id="flip" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>منظر العضّ</button>
-      <div id="hint">اضغط على أي سن · اسحب لتدوير الموديل</div>
+      <div id="hint">اسحب لتدوير الموديل · رقم كل سن مكتوب عليه</div>
     </section>
     <aside id="panel">
-      <div><h2>خريطة الأسنان</h2><div class="sub">اضغط على السن في المجسّم</div></div>
-      <div class="card tint" id="selCard"><div class="empty">مفيش سن مختار<br>اضغط على أي سن في المجسّم</div></div>
+      <div><h2>خريطة الأسنان</h2><div class="sub">الترقيم على كل سن في المجسّم · التعليم من خريطة الأسنان</div></div>
+      <div class="card tint" id="selCard"><div class="empty">الأرقام على كل سن في المجسّم<br>التعليم بيتعمل من خريطة الأسنان فوق</div></div>
       <div class="card"><div class="lg" id="lg"></div></div>
       <div class="note">الحفظ تلقائي</div>
     </aside>
@@ -320,6 +326,7 @@ new THREE.GLTFLoader().load('./upper_s.glb', function(gltf){
   if(mm) selFdi=+mm[1];
   layoutPanel();
   resize(); updateCam(); render();
+  syncNums(); setTimeout(syncNums, 250); setTimeout(syncNums, 900);
   document.getElementById('loading').style.display='none';
   window.__ready=true;
   reportH(); setTimeout(reportH,300); setTimeout(reportH,900);
@@ -891,8 +898,18 @@ function syncMarks(){
 }
 function placeMarks(){
   var r=wrap.getBoundingClientRect();
+  var V=null;
+  try{ V=visPts(); }catch(e){}
   for(var f in marks){
     var m=marks[f], t=m.tooth, c=centerOf(t);
+    /* العلامة بتتحط على نفس نقطة السطح الظاهرة اللي رقم السن بيتحط عليها،
+       عشان العلامة والرقم ميتلخبطوش على الأسنان اللي بتتشاف بزاوية */
+    if(V && V[f]){
+      m.el.style.display='flex';
+      m.el.style.left=Math.round(V[f].cx)+'px';
+      m.el.style.top=Math.round(V[f].cy)+'px';
+      continue;
+    }
     // العلامة بتتحسب من الكاميرا: أول نقطة على وش السن اللي قدام الكاميرا،
     // فبتفضل على وش السن في المنظر العادي وفي منظر العضّ.
     var dir=c.clone().sub(camera.position).normalize();
@@ -934,6 +951,63 @@ function paintTeeth(){
   syncMarks();
 }
 
+/* ---------- ترقيم الأسنان على المجسّم ---------- */
+var numsLayer=document.getElementById('nums'), numEls={};
+function syncNums(){
+  if(!numsLayer || !teeth.length) return;
+  var V;
+  try{ V=visPts(); }catch(e){ return; }
+  var list=[];
+  for(var f in V){ list.push({f:f, x:V[f].cx, y:V[f].cy}); }
+  if(!list.length) return;
+  /* مركز القوس على الشاشة — الأرقام بتتباعد للخارج منه عشان متتراكبش
+     على الجنبين اللي بيتشافوا بزاوية */
+  var ax=0, ay=0;
+  list.forEach(function(p){ ax+=p.x; ay+=p.y; });
+  ax/=list.length; ay/=list.length;
+  var OFF=11;
+  list.forEach(function(p){
+    var dx=p.x-ax, dy=p.y-ay, L=Math.sqrt(dx*dx+dy*dy)||1;
+    p.ux=dx/L; p.uy=dy/L;
+    p.baseY=p.y;
+    /* إزاحة للخارج في اتجاه أفقي بس — عشان ترتيب الأرقام من النص للجنب
+       يفضل زي ترتيب الأسنان على القوس */
+    p.x+=p.ux*OFF;
+  });
+  /* ترتيب أفقي ثابت، والتزاحم بيتحل برفع/تنزيل بسيط */
+  var placed=[];
+  list.sort(function(a,b){ return a.x-b.x; });
+  list.forEach(function(p){
+    /* سن علوي يتزح لق فوق، وسفلي لتحت — الفكين ميتلخبطوش */
+    var dir = ((+p.f)<30) ? -1 : 1, k=0;
+    for(var t=0;t<10;t++){
+      var hit=false;
+      for(var i=0;i<placed.length;i++){
+        var q=placed[i];
+        if(Math.abs(q.x-p.x)<15 && Math.abs(q.y-p.y)<10.5){ hit=true; break; }
+      }
+      if(!hit) break;
+      k++;
+      p.y = p.baseY + dir*11*k;
+    }
+    placed.push(p);
+  });
+  var seen={};
+  placed.forEach(function(p){
+    var el=numEls[p.f];
+    if(!el){ el=document.createElement('div'); el.className='tn'; el.textContent=p.f; numsLayer.appendChild(el); numEls[p.f]=el; }
+    seen[p.f]=1;
+    p.x=Math.max(10, Math.min(numsLayer.clientWidth-10, p.x));
+    p.y=Math.max(9, Math.min(numsLayer.clientHeight-9, p.y));
+    el.style.left=Math.round(p.x)+'px';
+    el.style.top=Math.round(p.y)+'px';
+    el.style.display='block';
+  });
+  for(var g in numEls){ if(!seen[g]) numEls[g].style.display='none'; }
+}
+function hideNums(){ if(numsLayer) numsLayer.style.opacity='0'; }
+function showNums(){ if(numsLayer) numsLayer.style.opacity='1'; syncNums(); }
+
 /* ---------- panel ---------- */
 function counts(){
   var c={}; teeth.forEach(function(t){ var s=stOf(t.fdi); c[s]=(c[s]||0)+1; }); return c;
@@ -950,7 +1024,7 @@ function layoutPanel(){
 function renderSel(){
   var el=document.getElementById('selCard');
   if(selFdi===null){
-    el.innerHTML='<div class="empty">مفيش سن مختار<br>اضغط على أي سن في المجسّم</div>';
+    el.innerHTML='<div class="empty">الأرقام على كل سن في المجسّم<br>التعليم بيتعمل من خريطة الأسنان فوق</div>';
     return;
   }
   var upper = selFdi<30;
@@ -990,33 +1064,61 @@ function renderSel(){
 
 /* ---------- pick + orbit ---------- */
 var ray=new THREE.Raycaster(), ndc=new THREE.Vector2();
-function pick(clientX, clientY){
+/* نقط السطح الظاهرة لكل سن: بنسقط مثلثات كل سن اللي وشها للكاميرا،
+   وبنشيل كل نقطة مغطاة بسن تاني باختبار شعاع دقيق (مش خريطة عمق تقريبية).
+   بتتحسب مرة واحدة لكل زاوية كاميرا وبتتكاش. */
+var visCache=null, visKey='';
+function visKeyNow(){
   var r=canvas.getBoundingClientRect();
-  ndc.x=((clientX-r.left)/r.width)*2-1;
-  ndc.y=-((clientY-r.top)/r.height)*2+1;
-  ray.setFromCamera(ndc,camera);
-  var objs=teeth.map(function(t){ return t.mesh; });
-  if(gumMesh) objs.push(gumMesh);
-  var hits=ray.intersectObjects(objs, false);
-  if(!hits.length) return null;
-  var hit=hits[0];
-  if(hit.object && hit.object.userData && hit.object.userData.fdi!=null) return hit.object.userData.fdi;
-  // ضرب اللثة أو أي جزء مش تابع لسن: نختار أقرب سن لسطح النقطة اللي اتضربت
-  // (أقرب مثلث مش أقرب مركز — المركز ممكن يقع جوه اللثة أو عند سن تاني)
-  // الضربة على اللثة: نختار السن اللي مركزه أقرب للنقطة على الشاشة
-  var r0=canvas.getBoundingClientRect();
-  var tapX=clientX-r0.left, tapY=clientY-r0.top;
-  var pt=hit.point, best=null, bd=1e18;
+  return az.toFixed(3)+'|'+el.toFixed(3)+'|'+Math.round(r.width)+'x'+Math.round(r.height)+'|'+(occMode?1:0);
+}
+function buildVis(){
+  var r0=canvas.getBoundingClientRect(), W=Math.max(1,r0.width), H=Math.max(1,r0.height);
+  var objs=[];
+  teeth.forEach(function(t){ if(jawOk(t.fdi)) objs.push(t.mesh); });
+  var rc=new THREE.Raycaster(), cp=camera.position.clone(), out={};
+  var vA=new THREE.Vector3(), vB=new THREE.Vector3(), vC=new THREE.Vector3(),
+      cen=new THREE.Vector3(), nrm=new THREE.Vector3(), e1=new THREE.Vector3(),
+      e2=new THREE.Vector3(), toCam=new THREE.Vector3();
   teeth.forEach(function(t){
-    t.mesh.geometry.computeBoundingBox();
-    var c=t.mesh.geometry.boundingBox.getCenter(new THREE.Vector3());
-    var ex=c.distanceToSquared(pt);
-    c.project(camera);
-    var sx=(c.x*.5+.5)*r0.width, sy=(-c.y*.5+.5)*r0.height;
-    var d2=(sx-tapX)*(sx-tapX)+(sy-tapY)*(sy-tapY) + ex*1e-6;
-    if(d2<bd){ bd=d2; best=t.fdi; }
+    if(!jawOk(t.fdi)) return;
+    var g=t.mesh.geometry, pa=g.attributes.position;
+    if(!pa) return;
+    t.mesh.updateWorldMatrix(true,false);
+    var mw=t.mesh.matrixWorld, tri=Math.floor(pa.count/3), cand=[];
+    for(var i=0;i<tri;i++){
+      vA.fromBufferAttribute(pa,i*3).applyMatrix4(mw);
+      vB.fromBufferAttribute(pa,i*3+1).applyMatrix4(mw);
+      vC.fromBufferAttribute(pa,i*3+2).applyMatrix4(mw);
+      cen.copy(vA).add(vB).add(vC).multiplyScalar(1/3);
+      e1.copy(vB).sub(vA); e2.copy(vC).sub(vA); nrm.copy(e1).cross(e2);
+      toCam.copy(cp).sub(cen);
+      if(nrm.dot(toCam)<=0) continue;
+      cand.push(cen.clone());
+    }
+    if(!cand.length) return;
+    var step=Math.max(1,Math.floor(cand.length/28));
+    var sx=0, sy=0, n=0, pts=[];
+    for(var j=0;j<cand.length;j+=step){
+      var p=cand[j];
+      rc.set(cp, p.clone().sub(cp).normalize());
+      var h=rc.intersectObjects(objs,false);
+      if(!h.length || h[0].object!==t.mesh) continue;
+      var pp=p.clone().project(camera);
+      if(!(pp.z<1)) continue;
+      var x=(pp.x*.5+.5)*W, y=(-pp.y*.5+.5)*H;
+      if(x<0||y<0||x>=W||y>=H) continue;
+      pts.push(x,y); sx+=x; sy+=y; n++;
+    }
+    if(n) out[t.fdi]={cx:sx/n, cy:sy/n, n:n, pts:pts};
   });
-  return best;
+  return out;
+}
+function visPts(){
+  var k=visKeyNow();
+  if(visCache && visKey===k) return visCache;
+  visCache=buildVis(); visKey=k;
+  return visCache;
 }
 var down=null, dragged=false;
 /* تفاصيل كل سن في الزيارة الحالية */
@@ -1065,17 +1167,18 @@ canvas.addEventListener('pointermove', function(e){
   var dx=e.clientX-down.x, dy=e.clientY-down.y;
   if(Math.abs(dx)+Math.abs(dy)>6) dragged=true;
   if(dragged){
+    hideNums();
     az=down.az-dx*0.002;
     el=Math.max(-0.5,Math.min(1.1, down.el+dy*0.002));
     updateCam(); render();
   }
 });
 canvas.addEventListener('pointerup', function(e){
-  if(down && !dragged){
-    var fdi=pick(e.clientX,e.clientY);
-    if(fdi!==null){ selFdi=fdi; paintTeeth(); renderSel(); render(); window.__picked=fdi; post({type:'teeth-sel', tooth:fdi}); }
-  }
+  /* الضغط على المجسّم مبقاش بعلّم سن — التعليم بقى من خريطة الأسنان.
+     المجسّم للعرض والتدوير بس، والأرقام مكتوبة على كل سن. */
+  var wasDrag=dragged;
   down=null; dragged=false;
+  if(wasDrag){ showNums(); }
 });
 canvas.addEventListener('pointercancel', function(){ down=null; dragged=false; });
 
@@ -1092,6 +1195,7 @@ if(flipBtn) flipBtn.addEventListener('click', function(e){
   if(occMode){ az=0; el=OCC_EL; } else { az=DEF_AZ; el=DEF_EL; }
   updateCam(); render();
   selFdi=null; paintTeeth(); layoutPanel(); render();
+  syncNums(); setTimeout(syncNums, 120);
   setFlipLabel();
   setTimeout(reportH, 60);
 });
@@ -1102,6 +1206,7 @@ function resize(){
   camera.aspect=r.width/r.height; camera.updateProjectionMatrix();
   fitRadius();
   clearTimeout(rzT); rzT=setTimeout(reportH, 140);
+  if(teeth.length){ setTimeout(syncNums, 60); }
 }
 function render(){ renderer.render(scene,camera); placeMarks(); }
 window.addEventListener('resize', resize);
