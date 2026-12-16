@@ -6979,7 +6979,8 @@ class _DoctorTodayState extends State<DoctorToday> {
       );
 
   Widget revenueCard(List<double> days, VoidCallback onTap) {
-    final total = days.fold<double>(0, (a, b) => a + b);
+    // الرقم = إيراد النهاردة بس (آخر خانة)، والرسم تحت فضل اتجاه ٧ أيام.
+    final total = days.isEmpty ? 0.0 : days.last;
     final n = DateTime.now();
     final labels = [for (int i = 0; i < 7; i++) DateFormat('d/M', loc).format(DateTime(n.year, n.month, n.day - 6 + i))];
     return Panel(
@@ -6991,7 +6992,7 @@ class _DoctorTodayState extends State<DoctorToday> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(color: kPrimary.withAlpha(24), borderRadius: BorderRadius.circular(10)),
-            child: Text(L('آخر 7 أيام', 'Last 7 days'), style: const TextStyle(color: kPrimary, fontSize: 12, fontWeight: FontWeight.w700)),
+            child: Text(L('النهاردة', 'Today'), style: const TextStyle(color: kPrimary, fontSize: 12, fontWeight: FontWeight.w700)),
           ),
         ]),
         const SizedBox(height: 8),
@@ -7083,7 +7084,7 @@ class _DoctorTodayState extends State<DoctorToday> {
                   tile(L('كل المرضى', 'Total patients'), s.data!['patients'].toString(), Icons.groups_rounded, kPrimary,
                       () => go(Scaffold(body: PatientsTab(clinicId: clinicId)))),
                   tile(L('تحصيل النهاردة', 'Collected today'), money(s.data!['collected']), Icons.account_balance_wallet_rounded, const Color(0xFF16A34A),
-                      () => go(TodayApptsPage(clinic: widget.clinic, title: 'تم الكشف', status: 'completed'))),
+                      () => go(TodayCollectionsPage(clinicId: clinicId))),
                 ),
                 if (wide)
                   IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Expanded(flex: 3, child: rev), const SizedBox(width: 12), Expanded(flex: 2, child: svc)]))
@@ -9083,11 +9084,10 @@ class _AddVisitState extends State<AddVisit> {
         'notes': notes.text.trim(),
         'follow_up_date': followUp == null ? null : isoDate(followUp!),
         'fee': double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0,
-        /* «المدفوع فعلا» فاضية = صفر. الكشف مبيبقاش مدفوع غير لما الرقم اللي
-           الدكتور كتبه يغطي سعر الكشف — مفيش افتراض إنه دفع. */
-        'paid': (double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? 0) > 0 &&
-            (double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? 0) >= (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0),
-        'paid_amount': double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? 0,
+        /* زي ما هو مطلوب: حفظ الكشف بيسجله مدفوع بالكامل بسعر الكشف لو خانة
+           «المدفوع فعلا» فاضية — مفيش كتابة يدوية مطلوبة. */
+        'paid': (double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0)) >= (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0),
+        'paid_amount': double.tryParse(paidNow.text.trim().replaceAll(',', '.')) ?? (double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0),
       }).select('id').single();
       gLastFee = fee.text.trim();
       // سجل أسنان الزيارة: زيارة + سن + حالة + شكوى/ملاحظة/خطة
@@ -15635,4 +15635,174 @@ class DayDetailPage extends StatelessWidget {
       ]),
     );
   }
+}
+
+
+// =================== تحصيل النهاردة: نفس رقم اللوحة، بس بقايمته ===================
+/* نفس قاعدة الإيراد بالحرف (زي collectIncome): الجزء المدفوع من الكشف + دفعات
+   السكرتيرة + المدفوع من البنود. الكشف اللي عليه سعر ومفيش مدفوع مش تحصيل
+   ومش بيظهر هنا، والدفعة اللي مربوطة بموعد بتشيل الكشف بتاعه عشان مايتحسبش مرتين. */
+class TodayCollectionsPage extends StatefulWidget {
+  final String clinicId;
+  const TodayCollectionsPage({super.key, required this.clinicId});
+  @override
+  State<TodayCollectionsPage> createState() => _TodayCollectionsPageState();
+}
+
+class _TodayCollectionsPageState extends State<TodayCollectionsPage> {
+  late Future<List<Map<String, dynamic>>> f;
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<List<Map<String, dynamic>>> load() async {
+    final n = DateTime.now();
+    final s = DateTime(n.year, n.month, n.day);
+    final e = DateTime(n.year, n.month, n.day + 1);
+    final a = s.toUtc().toIso8601String(), b = e.toUtc().toIso8601String();
+    List<dynamic> vis = [], pays = [], chg = [];
+    try {
+      vis = List<dynamic>.from(await sb
+          .from('visits')
+          .select('visit_date, appointment_id, fee, paid, paid_amount, patient_id')
+          .eq('clinic_id', widget.clinicId)
+          .gte('visit_date', a)
+          .lt('visit_date', b));
+    } catch (_) {}
+    try {
+      pays = List<dynamic>.from(await sb
+          .from('payments')
+          .select('created_at, amount, voided, method, appointment_id')
+          .eq('clinic_id', widget.clinicId)
+          .gte('created_at', a)
+          .lt('created_at', b));
+    } catch (_) {}
+    try {
+      chg = List<dynamic>.from(await sb
+          .from('patient_charges')
+          .select('created_at, title, amount, paid_amount, patient_id')
+          .eq('clinic_id', widget.clinicId)
+          .gte('created_at', a)
+          .lt('created_at', b));
+    } catch (_) {}
+
+    // الأسماء: مرة واحدة لكل المرضى اللي في اليوم.
+    final names = <String, String>{};
+    final ids = <String>{};
+    for (final v in vis) {
+      final pid = txt(v['patient_id']);
+      if (pid.isNotEmpty) ids.add(pid);
+    }
+    for (final c in chg) {
+      final pid = txt(c['patient_id']);
+      if (pid.isNotEmpty) ids.add(pid);
+    }
+    if (ids.isNotEmpty) {
+      try {
+        final ps = List<dynamic>.from(await sb.from('patients').select('id, full_name').inFilter('id', ids.toList()));
+        for (final p in ps) {
+          names[txt(p['id'])] = txt(p['full_name']);
+        }
+      } catch (_) {}
+    }
+
+    final payAppts = <String>{};
+    for (final p in pays) {
+      if (p['voided'] != true && p['appointment_id'] != null) payAppts.add(txt(p['appointment_id']));
+    }
+    final byAppt = <String, String>{}; // appointment_id -> اسم المريض
+    for (final v in vis) {
+      final ap = txt(v['appointment_id']);
+      if (ap.isNotEmpty) byAppt[ap] = names[txt(v['patient_id'])] ?? '';
+    }
+
+    final rows = <Map<String, dynamic>>[];
+    for (final v in vis) {
+      final got = vPaid(v);
+      if (got <= 0) continue;
+      if (payAppts.contains(txt(v['appointment_id']))) continue; // اتحسب في الدفعة
+      rows.add({
+        'at': v['visit_date'],
+        'name': names[txt(v['patient_id'])] ?? 'مريض',
+        'what': L('كشف', 'Checkup'),
+        'amount': got,
+      });
+    }
+    for (final p in pays) {
+      if (p['voided'] == true) continue;
+      final amt0 = amt(p['amount']);
+      if (amt0 <= 0) continue;
+      final ap = txt(p['appointment_id']);
+      rows.add({
+        'at': p['created_at'],
+        'name': (ap.isNotEmpty ? (byAppt[ap] ?? '') : '').isEmpty ? L('تحصيل', 'Payment') : byAppt[ap],
+        'what': txt(p['method']).isEmpty ? L('دفعة', 'Payment') : txt(p['method']),
+        'amount': amt0,
+      });
+    }
+    for (final c in chg) {
+      final got = amt(c['paid_amount']);
+      if (got <= 0) continue;
+      rows.add({
+        'at': c['created_at'],
+        'name': names[txt(c['patient_id'])] ?? 'مريض',
+        'what': txt(c['title']).isEmpty ? L('بند', 'Item') : txt(c['title']),
+        'amount': got,
+      });
+    }
+    rows.sort((x, y) => txt(y['at']).compareTo(txt(x['at'])));
+    return rows;
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: pageBar(context, 'تحصيل النهاردة'),
+        body: FutureBuilder<List<Map<String, dynamic>>>(
+          future: f,
+          builder: (c, snap) {
+            if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            if (snap.hasError) return Empty(Icons.error_outline, snap.error.toString());
+            final rows = snap.data ?? const <Map<String, dynamic>>[];
+            final total = rows.fold<double>(0, (a, r) => a + amt(r['amount']));
+            return RefreshIndicator(
+              onRefresh: () async => setState(() => f = load()),
+              child: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 40), children: [
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), gradient: const LinearGradient(colors: [kPrimary, kPrimaryDark], begin: Alignment.topRight, end: Alignment.bottomLeft)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    mat.Text(L('اللي اتحصّل النهاردة', 'Collected today'), style: const TextStyle(color: Color(0xCCFFFFFF))),
+                    mat.Text(money(total), style: const TextStyle(color: Colors.white, fontSize: 30, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 4),
+                    mat.Text(L('${rows.length} عملية — نفس رقم الكارت في اللوحة', '${rows.length} entries — the same figure as the dashboard card'),
+                        style: const TextStyle(color: Color(0xCCFFFFFF), fontSize: 12)),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                if (rows.isEmpty)
+                  const Empty(Icons.savings_outlined, 'مفيش أي تحصيل النهاردة — الكشوف اللي مفيش عليها مدفوع مش بتتحسب.')
+                else
+                  for (final r in rows)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Panel(
+                        child: Row(children: [
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              mat.Text(txt(r['name']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 14)),
+                              const SizedBox(height: 2),
+                              mat.Text(fmtTime(r['at']) + '  •  ' + txt(r['what']), style: TextStyle(color: kMuted, fontSize: 12)),
+                            ]),
+                          ),
+                          mat.Text(money(r['amount']), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: Color(0xFF16A34A))),
+                        ]),
+                      ),
+                    ),
+              ]),
+            );
+          },
+        ),
+      );
 }

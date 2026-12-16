@@ -110,6 +110,17 @@ Stream<String> chartKeys() {
   html.window.onKeyDown.listen((e) {
     final k = e.key ?? '';
     if (!_scrollKeys.contains(k)) return;
+    /* لو الكيرسر جوه خانة كتابة، الزرار ملك الخانة مش للتمرير.
+       من غير السطر ده المسافة كانت بتتاكل في كل التطبيق بعد أول مرة يفتح
+       فيها المجسّم (الهاندلر ده بيتسجل على النافذة مرة واحدة وبيفضل شغال). */
+    bool editable(dynamic el) {
+      if (el is! html.HtmlElement) return false;
+      final tag = el.tagName.toLowerCase();
+      return tag == 'input' || tag == 'textarea' || tag == 'select' || (el.isContentEditable ?? false);
+    }
+
+    final ae = html.document.activeElement;
+    if (editable(e.target) || editable(ae)) return;
     // منع تمرير الصفحة نفسها مرتين: التمرير بيتحسب هنا وبيتبعت للتطبيق.
     e.preventDefault();
     c.add(k);
