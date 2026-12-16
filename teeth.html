@@ -98,28 +98,11 @@ main{flex:1;display:flex;min-height:0;position:relative}
 </head>
 <body>
 <div id="app">
-  <header>
-    <div class="av">م</div>
-    <div class="who"><div class="n">د/ محمد العزب</div><div class="s">عيادة أسنان</div></div>
-    <div class="vr"></div>
-    <div class="pchip"><div class="d"></div><div><b>أحمد محمود</b> <span>· 32 سنة</span></div></div>
-    <div class="spacer"></div>
-  </header>
   <main>
     <section id="stage">
       <canvas id="c"></canvas>
-      <div id="marks"></div>
-      <div id="nums"></div>
       <div id="loading"><div class="spin"></div><div>بيجهّز خريطة الأسنان…</div></div>
-      <button id="flip" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>منظر العضّ</button>
-      <div id="hint">اسحب لتدوير الموديل · رقم كل سن مكتوب عليه</div>
     </section>
-    <aside id="panel">
-      <div><h2>خريطة الأسنان</h2><div class="sub">الترقيم على كل سن في المجسّم · التعليم من خريطة الأسنان</div></div>
-      <div class="card tint" id="selCard"><div class="empty">الأرقام على كل سن في المجسّم<br>التعليم بيتعمل من خريطة الأسنان فوق</div></div>
-      <div class="card"><div class="lg" id="lg"></div></div>
-      <div class="note">الحفظ تلقائي</div>
-    </aside>
   </main>
 </div>
 <script src="three_s.js"></script>
@@ -882,6 +865,7 @@ function centerOf(t){
 }
 function syncMarks(){
   if(!markLayer) return;
+  if(!markLayer) return;
   var want={};
   teeth.forEach(function(t){ if(!jawOk(t.fdi)) return; var k=markFor(t.fdi); if(k) want[t.fdi]=k; });
   for(var f in marks){ if(!want[f]){ if(marks[f].el.parentNode) marks[f].el.parentNode.removeChild(marks[f].el); delete marks[f]; } }
@@ -900,6 +884,7 @@ function syncMarks(){
   placeMarks();
 }
 function placeMarks(){
+  if(!markLayer) return;
   var r=wrap.getBoundingClientRect();
   var V=null;
   try{ V=visPts(); }catch(e){}
@@ -1055,6 +1040,7 @@ function counts(){
   var c={}; teeth.forEach(function(t){ var s=stOf(t.fdi); c[s]=(c[s]||0)+1; }); return c;
 }
 function layoutPanel(){
+  if(!document.getElementById('lg')) return;   /* الماكيت: مفيش لوحة */
   var tr=0, pr=0, ms=0;
   teeth.forEach(function(t){ var k=markFor(t.fdi); if(k==='t') tr++; else if(k==='p') pr++; else if(k==='m') ms++; });
   document.getElementById('lg').innerHTML=
@@ -1064,6 +1050,7 @@ function layoutPanel(){
   renderSel();
 }
 function renderSel(){
+  if(!document.getElementById('selCard')) return;
   var el=document.getElementById('selCard');
   if(selFdi===null){
     el.innerHTML='<div class="empty">الأرقام على كل سن في المجسّم<br>التعليم بيتعمل من خريطة الأسنان فوق</div>';
