@@ -8915,6 +8915,116 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
   }
 }
 
+/* «الجلسة الجاية»: لكل سن لسه ماتعالجش، أول جلسة مش متعمولة في ترتيب خطته.
+   قراءة بس — مفيش تواريخ ومفيش أي كتابة على الداتابيز. */
+class NextSessions extends StatefulWidget {
+  final String patientId;
+  const NextSessions({super.key, required this.patientId});
+  @override
+  State<NextSessions> createState() => _NextSessionsState();
+}
+
+class _NextSessionsState extends State<NextSessions> {
+  List<Map<String, String>> rows = []; // {tooth, title, n, total}
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (widget.patientId.isEmpty) {
+      if (mounted) setState(() => loading = false);
+      return;
+    }
+    try {
+      final plans = List<dynamic>.from(await sb
+          .from('treatment_plans')
+          .select('id, tooth, status, plan_sessions(session_no, title, done)')
+          .eq('patient_id', widget.patientId)
+          .eq('status', 'active')
+          .order('created_at', ascending: true));
+      final out = <Map<String, String>>[];
+      for (final p in plans) {
+        final tooth = txt(p['tooth']);
+        if (tooth.isEmpty) continue;
+        final sess = (p['plan_sessions'] is List) ? List<dynamic>.from(p['plan_sessions'] as List) : <dynamic>[];
+        sess.sort((a, b) => num.tryParse(txt(a['session_no']))?.compareTo(num.tryParse(txt(b['session_no'])) ?? 0) ?? 0);
+        Map? next;
+        for (final x in sess) {
+          if (x['done'] != true) {
+            next = Map<String, dynamic>.from(x as Map);
+            break;
+          }
+        }
+        if (next == null) continue; // كل جلساته خلصت
+        out.add({
+          'tooth': tooth,
+          'title': txt(next['title']),
+          'n': txt(next['session_no']),
+          'total': '${sess.length}',
+        });
+      }
+      if (!mounted) return;
+      setState(() {
+        rows = out;
+        loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading || rows.isEmpty) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBF2),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFDE3B8)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.event_repeat_rounded, size: 15, color: Color(0xFFB45309)),
+          const SizedBox(width: 5),
+          Text(L('الجلسة الجاية', 'Next session'),
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Color(0xFF92400E))),
+        ]),
+        for (final r in rows)
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(6)),
+                child: Text('سن ' + r['tooth']!,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: Color(0xFF92400E))),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                    (r['title']!.isEmpty ? L('جلسة', 'Session') : r['title']!) +
+                        '  ·  ' +
+                        L('جلسة ', 'session ') +
+                        (r['n'] ?? '') +
+                        ' ' +
+                        L('من ', 'of ') +
+                        (r['total'] ?? ''),
+                    style: TextStyle(fontSize: 11.5, color: kInk, fontWeight: FontWeight.w700)),
+              ),
+            ]),
+          ),
+      ]),
+    );
+  }
+}
+
 /* مراحل العلاج لكل سن: treatment_plans (فيه tooth) + plan_sessions بتاعته. */
 class ToothStages extends StatefulWidget {
   final String patientId;
@@ -9532,6 +9642,7 @@ class _AddVisitState extends State<AddVisit> {
                   }
                 },
               ),
+              if (widget.patientId.isNotEmpty) NextSessions(patientId: widget.patientId),
             ]),
           ),
           const SectionTitle('الحساب'),
