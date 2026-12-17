@@ -506,6 +506,28 @@ String gClinicLogo = '';
 // عشان شاشة الدخول تبان باسم العيادة، مش باسم ثابت في الكود.
 final ValueNotifier<int> gBrandingTick = ValueNotifier<int>(0);
 
+// اللوجو اللي اترفع على bucket العيادة الخاص بيتنقل مرة واحدة على الـ bucket العام
+// عشان يظهر في شاشة الدخول قبل تسجيل الدخول. بتشتغل بعد الدخول (محتاجة حساب).
+Future<bool> ensurePublicLogo(Map clinic) async {
+  final raw = txt(clinic['logo_url']);
+  if (raw.isEmpty || !isClinicPhoto(raw)) return false;
+  try {
+    final oldPath = clinicPhotoPath(raw);
+    if (oldPath.isEmpty) return false;
+    final bytes = await sb.storage.from('clinic-photos').download(oldPath);
+    final path = txt(clinic['id']) + '/logo.jpg';
+    await sb.storage.from('clinic-logo').uploadBinary(path, bytes,
+        fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
+    final url = sb.storage.from('clinic-logo').getPublicUrl(path);
+    await sb.from('clinics').update({'logo_url': url}).eq('id', clinic['id']);
+    clinic['logo_url'] = url;
+    gClinicLogo = url;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 Future<void> loadClinicBranding() async {
   try {
     final r = await sb.rpc('clinic_branding');
@@ -2040,6 +2062,13 @@ class _RoleRouterState extends State<RoleRouter> {
     if (gSubMonths < 1) gSubMonths = 1;
     final me = sb.auth.currentUser!.id;
     final member = await sb.from('clinic_members').select().eq('clinic_id', clinic['id']).eq('user_id', me).maybeSingle();
+    // نقل اللوجو العام يتم للدكتور العضو فقط، وليس للمريض أو السكرتير.
+    if (member != null && member['role'] == 'doctor' &&
+        txt(clinic['logo_url']).isNotEmpty && isClinicPhoto(txt(clinic['logo_url']))) {
+      try {
+        await ensurePublicLogo(clinic);
+      } catch (_) {}
+    }
     // الدكتور بنقراه من دالة clinic_doctor (مش من الجدول) عشان الجدول يتقفل على الأعضاء بس.
     Map? doc;
     try {
@@ -12160,23 +12189,8 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
   // اللوجو اللي اترفع زمان على bucket خاص بيتنقل مرة واحدة على الـ bucket العام
   // عشان يظهر في شاشة الدخول من غير ما الدكتور يرفعه تاني.
   Future<void> _moveLogoToPublic() async {
-    final raw = txt(widget.clinic['logo_url']);
-    if (raw.isEmpty || !isClinicPhoto(raw)) return;
-    try {
-      final oldPath = clinicPhotoPath(raw);
-      if (oldPath.isEmpty) return;
-      final bytes = await sb.storage.from('clinic-photos').download(oldPath);
-      final path = widget.clinic['id'].toString() + '/logo.jpg';
-      await sb.storage.from('clinic-logo').uploadBinary(path, bytes,
-          fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
-      final url = sb.storage.from('clinic-logo').getPublicUrl(path);
-      await sb.from('clinics').update({'logo_url': url}).eq('id', widget.clinic['id']);
-      widget.clinic['logo_url'] = url;
-      gClinicLogo = url;
-      if (mounted) setState(() => logo = url);
-    } catch (_) {
-      // لو النقل فشل، اللوجو القديم بيفضل زي ما هو والشاشة بتكمل عادي.
-    }
+    final ok = await ensurePublicLogo(widget.clinic);
+    if (ok && mounted) setState(() => logo = txt(widget.clinic['logo_url']));
   }
 
   Future<void> pickPhoto() async {
