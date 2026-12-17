@@ -2262,6 +2262,35 @@ class SecretaryHome extends StatefulWidget {
 }
 
 class _SecretaryHomeState extends State<SecretaryHome> {
+
+  /* التحديث التلقائي - الشاشة بتعيد تحميل نفسها لوحدها:
+     أول ما ترجع للتركيز (تبويب أو نافذة تانية وترجع)، وكل ١٥ ثانية.
+     الهدف: أي حاجة السكرتيرة بتسجّلها تظهر عند الدكتور، وأي حاجة الدكتور
+     بيسجّلها تظهر عند السكرتيرة، من غير ما حد يدوس ريفريش. */
+  Timer? _auto;
+  AppLifecycleListener? _life;
+
+  void _autoStart() {
+    _auto?.cancel();
+    _auto = Timer.periodic(const Duration(seconds: 15), (_) => _autoReload());
+    _life?.dispose();
+    _life = AppLifecycleListener(onResume: _autoReload);
+  }
+
+  void _autoReload() {
+    if (!mounted) return;
+    setState(() {
+      f = load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _auto?.cancel();
+    _life?.dispose();
+    super.dispose();
+  }
+
   late Future<Map<String, dynamic>> f;
   bool busy = false;
   String get cid => widget.clinic['id'].toString();
@@ -2270,6 +2299,7 @@ class _SecretaryHomeState extends State<SecretaryHome> {
   void initState() {
     super.initState();
     f = load();
+    _autoStart();
   }
 
   Future<Map<String, dynamic>> load() async {
@@ -3021,12 +3051,42 @@ class MyPayments extends StatefulWidget {
 }
 
 class _MyPaymentsState extends State<MyPayments> {
+
+  /* التحديث التلقائي - الشاشة بتعيد تحميل نفسها لوحدها:
+     أول ما ترجع للتركيز (تبويب أو نافذة تانية وترجع)، وكل ١٥ ثانية.
+     الهدف: أي حاجة السكرتيرة بتسجّلها تظهر عند الدكتور، وأي حاجة الدكتور
+     بيسجّلها تظهر عند السكرتيرة، من غير ما حد يدوس ريفريش. */
+  Timer? _auto;
+  AppLifecycleListener? _life;
+
+  void _autoStart() {
+    _auto?.cancel();
+    _auto = Timer.periodic(const Duration(seconds: 15), (_) => _autoReload());
+    _life?.dispose();
+    _life = AppLifecycleListener(onResume: _autoReload);
+  }
+
+  void _autoReload() {
+    if (!mounted) return;
+    setState(() {
+      f = load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _auto?.cancel();
+    _life?.dispose();
+    super.dispose();
+  }
+
   late Future<List<dynamic>> f;
   String period = 'month'; // month | q3 | all
   @override
   void initState() {
     super.initState();
     f = load();
+    _autoStart();
   }
 
   Future<List<dynamic>> load() async {
@@ -7029,11 +7089,41 @@ class _DonutPainter extends CustomPainter {
 }
 
 class _DoctorTodayState extends State<DoctorToday> {
+
+  /* التحديث التلقائي - الشاشة بتعيد تحميل نفسها لوحدها:
+     أول ما ترجع للتركيز (تبويب أو نافذة تانية وترجع)، وكل ١٥ ثانية.
+     الهدف: أي حاجة السكرتيرة بتسجّلها تظهر عند الدكتور، وأي حاجة الدكتور
+     بيسجّلها تظهر عند السكرتيرة، من غير ما حد يدوس ريفريش. */
+  Timer? _auto;
+  AppLifecycleListener? _life;
+
+  void _autoStart() {
+    _auto?.cancel();
+    _auto = Timer.periodic(const Duration(seconds: 15), (_) => _autoReload());
+    _life?.dispose();
+    _life = AppLifecycleListener(onResume: _autoReload);
+  }
+
+  void _autoReload() {
+    if (!mounted) return;
+    setState(() {
+      f = load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _auto?.cancel();
+    _life?.dispose();
+    super.dispose();
+  }
+
   late Future<Map<String, dynamic>> f;
   @override
   void initState() {
     super.initState();
     f = load();
+    _autoStart();
   }
 
   Future<Map<String, dynamic>> load() async {
@@ -7257,6 +7347,35 @@ class DoctorAppointments extends StatefulWidget {
 }
 
 class _DoctorAppointmentsState extends State<DoctorAppointments> {
+
+  /* التحديث التلقائي - الشاشة بتعيد تحميل نفسها لوحدها:
+     أول ما ترجع للتركيز (تبويب أو نافذة تانية وترجع)، وكل ١٥ ثانية.
+     الهدف: أي حاجة السكرتيرة بتسجّلها تظهر عند الدكتور، وأي حاجة الدكتور
+     بيسجّلها تظهر عند السكرتيرة، من غير ما حد يدوس ريفريش. */
+  Timer? _auto;
+  AppLifecycleListener? _life;
+
+  void _autoStart() {
+    _auto?.cancel();
+    _auto = Timer.periodic(const Duration(seconds: 15), (_) => _autoReload());
+    _life?.dispose();
+    _life = AppLifecycleListener(onResume: _autoReload);
+  }
+
+  void _autoReload() {
+    if (!mounted) return;
+    setState(() {
+      f = load();
+    });
+  }
+
+  @override
+  void dispose() {
+    _auto?.cancel();
+    _life?.dispose();
+    super.dispose();
+  }
+
   // mode: all (all upcoming), today, tomorrow, d3 (exactly 3 days from today), week (next 7 days), pick (a chosen day), past
   String mode = 'all';
   DateTime? picked;
@@ -7266,6 +7385,7 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
   void initState() {
     super.initState();
     f = load();
+    _autoStart();
   }
 
   DateTime day0(int plus) {
