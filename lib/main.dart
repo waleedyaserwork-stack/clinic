@@ -8273,8 +8273,8 @@ class ToothDiagTable extends StatefulWidget {
   final ValueChanged<List<String>>? onToothless;
   // السن خلص ولا لسه (بيتكتب في visit_teeth.treated).
   final ValueChanged<Map<String, bool>>? onTreated;
-  // خطط الأسنان اللي لسه ماتعالجتش: سن -> أيام، وكل يوم فيه هيعمل إيه.
-  final ValueChanged<Map<String, List<String>>>? onPlans;
+  // الخطط اللي لسه ماتعالجتش: كل خطة (سن أو حالة من غير سن) + أيامها.
+  final ValueChanged<List<Map<String, dynamic>>>? onPlans;
   const ToothDiagTable({
     super.key,
     required this.notes,
@@ -8291,12 +8291,17 @@ class ToothDiagTable extends StatefulWidget {
 /* سطر تشخيص واحد: تشخيص إجباري + صفر أو أكتر من سن بنفس المشكلة.
    الأسنان بتظهر شرائح صغيرة جانب التشخيص، وكل واحدة تتشال لوحدها. */
 class _DiagLine {
+  /* id ثابت للسطر، بيتولد مرة واحدة عند إنشائه ومابيتغيرش لو النص اتعدّل.
+     ده اللي بيربط أيام الخطة (ومراحل العلاج) بالسطر نفسه، مش بنص التشخيص. */
+  static int _seq = 0;
+  final String id;
   final List<String> teeth;
   final TextEditingController ctl;
   final FocusNode fn;
   bool invalid = false; // دوس إنتر من غير تشخيص: الحقل نفسه بيقول إنه إجباري
   _DiagLine(String text, {List<String>? teeth})
-      : teeth = teeth ?? <String>[],
+      : id = 'L${++_seq}',
+        teeth = teeth ?? <String>[],
         ctl = TextEditingController(text: text),
         fn = FocusNode();
 }
@@ -8422,16 +8427,47 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
     widget.onChanged(Map<String, String>.from(out));
     widget.onToothless?.call(toothless);
     widget.onTreated?.call(Map<String, bool>.from(_treated));
-    final plans = <String, List<String>>{};
+    /* الخطط بتتبعت جاهزة: (السن أو null) + العنوان النهائي + أيامها.
+       العنوان بيتقرا من السطر وقت الإرسال، فلو الدكتور عدّل النص الخطة بتاخد
+       النص الجديد وأيامها زي ما هي. */
+    final plans = <Map<String, dynamic>>[];
     for (final e in _days.entries) {
       if (_treated[e.key] == true) continue;
       final list = [for (final c in e.value) c.text.trim()].where((x) => x.isNotEmpty).toList();
-      if (list.isNotEmpty) plans[e.key] = list;
+      if (list.isEmpty) continue;
+      if (e.key.startsWith('G|')) {
+        final id = e.key.substring(2);
+        _DiagLine? line;
+        for (final l in lines) {
+          if (l.id == id) {
+            line = l;
+            break;
+          }
+        }
+        final t = line == null ? '' : line.ctl.text.trim();
+        if (t.isEmpty) continue; // السطر فضى: مفيش خطة
+        plans.add({'tooth': null, 'title': 'خطة علاج ' + t, 'days': list});
+      } else {
+        final diag = (diagTextOf(e.key)).trim();
+        plans.add({
+          'tooth': e.key,
+          'title': 'خطة علاج سن ' + e.key + (diag.isEmpty ? '' : ' ($diag)'),
+          'days': list,
+        });
+      }
     }
     widget.onPlans?.call(plans);
   }
 
   List<TextEditingController> _dayCtls(String t) => _days.putIfAbsent(t, () => <TextEditingController>[TextEditingController()]);
+
+  // نص تشخيص السن الحالي (من السطر اللي شايله)
+  String diagTextOf(String tooth) {
+    for (final l in lines) {
+      if (l.teeth.contains(tooth)) return l.ctl.text.trim();
+    }
+    return '';
+  }
 
   void _setDays(String t, int n) {
     final list = _dayCtls(t);
@@ -8453,9 +8489,11 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
     _sync();
   }
 
-  /* خطة السن: سطر لكل سن لسه ماتعالجش، وتحته أيامه (اليوم الأول…). */
-  Widget _planBlock(String t, String diag) {
-    final ctls = _dayCtls(t);
+  /* خطة الحالة: سطر لكل سن لسه ماتعالجش **أو** لكل حالة من غير سن (التهاب لثة،
+     تقويم، تنظيف…)، وتحته أيامها (يوم ١، يوم ٢ …). نفس الشكل ونفس السلوك.
+     key = مفتاح التخزين ('12' لسن، 'G|التهاب لثة' لحالة عامة). */
+  Widget _planBlock(String key, String title, String diag) {
+    final ctls = _dayCtls(key);
     return Container(
       margin: const EdgeInsets.only(top: 6),
       padding: const EdgeInsets.fromLTRB(8, 4, 6, 8),
@@ -8469,13 +8507,13 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
           const Icon(Icons.event_note_rounded, size: 15, color: Color(0xFFB45309)),
           const SizedBox(width: 5),
           Expanded(
-            child: Text('خطة علاج سن ' + t + (diag.isEmpty ? '' : ' (' + diag + ')'),
+            child: Text(title + (diag.isEmpty ? '' : ' (' + diag + ')'),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF92400E))),
           ),
           InkWell(
-            onTap: () => _setDays(t, ctls.length - 1),
+            onTap: () => _setDays(key, ctls.length - 1),
             borderRadius: BorderRadius.circular(6),
             child: const Padding(padding: EdgeInsets.all(3), child: Icon(Icons.remove_circle_outline_rounded, size: 17, color: Color(0xFFB45309))),
           ),
@@ -8484,13 +8522,13 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
             child: Text('${ctls.length}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: Color(0xFF92400E))),
           ),
           InkWell(
-            onTap: () => _setDays(t, ctls.length + 1),
+            onTap: () => _setDays(key, ctls.length + 1),
             borderRadius: BorderRadius.circular(6),
             child: const Padding(padding: EdgeInsets.all(3), child: Icon(Icons.add_circle_outline_rounded, size: 17, color: Color(0xFFB45309))),
           ),
           const SizedBox(width: 4),
           InkWell(
-            onTap: () => _toggleTreated(t),
+            onTap: () => _toggleTreated(key),
             borderRadius: BorderRadius.circular(8),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -8638,6 +8676,9 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
   void _removeTooth(_DiagLine line, String t) {
     setState(() {
       line.teeth.remove(t);
+      // السن اتشال من السطر: أيام خطته وعلامته يتمسحوا معاه.
+      _days.remove(t);
+      _treated.remove(t);
       if (line.teeth.isEmpty && line.ctl.text.trim().isEmpty && lines.length > 1) {
         lines.remove(line);
         if (identical(active, line)) active = lines.last;
@@ -8649,6 +8690,13 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
   void _removeLine(_DiagLine line) {
     setState(() {
       lines.remove(line);
+      // السطر اتمسح: خطة الحالة العامة بتتمسح معاه.
+      _days.remove('G|' + line.id);
+      _treated.remove('G|' + line.id);
+      for (final t in line.teeth) {
+        _days.remove(t);
+        _treated.remove(t);
+      }
       if (lines.isEmpty) lines.add(_DiagLine(''));
       if (identical(active, line)) active = lines.last;
     });
@@ -8859,7 +8907,11 @@ class _ToothDiagTableState extends State<ToothDiagTable> {
                 style: TextStyle(fontSize: 10.5, color: kMuted, fontWeight: FontWeight.w700)),
           ),
         for (final t in line.teeth)
-          if (_treated[t] != true) _planBlock(t, line.ctl.text.trim()),
+          if (_treated[t] != true) _planBlock(t, 'خطة علاج سن ' + t, line.ctl.text.trim()),
+        // سطر من غير سن: الحالة نفسها هي الخطة (التهاب لثة، تقويم، تنظيف…).
+        // المفتاح = id السطر، فلو النص اتعدّل الأيام بتفضل على نفس السطر.
+        if (line.teeth.isEmpty && line.ctl.text.trim().isNotEmpty && _treated['G|' + line.id] != true)
+          _planBlock('G|' + line.id, 'خطة علاج ' + line.ctl.text.trim(), ''),
         if (open) _grid(line),
       ]),
     );
@@ -9516,8 +9568,9 @@ class _ToothStagesState extends State<ToothStages> {
     for (final p in plans) {
       if (p is! Map) continue;
       final t = txt(p['tooth']);
-      if (t.isEmpty) continue;
-      byTooth.putIfAbsent(t, () => <Map>[]).add(Map<String, dynamic>.from(p));
+      // خطة من غير سن (حالة عامة): مفتاحها عنوانها، وبتتعرض زي أي خطة.
+      final key = t.isEmpty ? ('gen:' + txt(p['title'])) : t;
+      byTooth.putIfAbsent(key, () => <Map>[]).add(Map<String, dynamic>.from(p));
     }
     final order = <String>[];
     for (final t in widget.teeth) {
@@ -9525,6 +9578,8 @@ class _ToothStagesState extends State<ToothStages> {
     }
     final rest = byTooth.keys.where((t) => !order.contains(t) && byTooth[t]!.any((p) => txt(p['status']) == 'active')).toList()
       ..sort((a, b) {
+        final ga = a.startsWith('gen:'), gb = b.startsWith('gen:');
+        if (ga != gb) return ga ? 1 : -1; // الخطط العامة في الآخر
         final ia = kAllFdi.indexOf(a), ib = kAllFdi.indexOf(b);
         return (ia < 0 ? 99 : ia).compareTo(ib < 0 ? 99 : ib);
       });
@@ -9544,10 +9599,15 @@ class _ToothStagesState extends State<ToothStages> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(color: kPrimary.withAlpha(26), borderRadius: BorderRadius.circular(8)),
-                child: Text('سن $t', style: TextStyle(fontSize: 11.5, color: kPrimaryDark, fontWeight: FontWeight.w900)),
+                child: Text(t.startsWith('gen:') ? L('من غير سن', 'No tooth') : 'سن $t',
+                    style: TextStyle(fontSize: 11.5, color: kPrimaryDark, fontWeight: FontWeight.w900)),
               ),
               const SizedBox(width: 7),
-              Expanded(child: Text(toothName(t), style: TextStyle(fontSize: 11, color: kMuted))),
+              Expanded(
+                  child: Text(t.startsWith('gen:') ? t.substring(4) : toothName(t),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: kMuted))),
             ]),
             const SizedBox(height: 5),
             for (final p in byTooth[t]!) _planTile(p),
@@ -9588,7 +9648,7 @@ class _AddVisitState extends State<AddVisit> {
   // تشخيص اليوم لكل سن (سن -> نص). بيندمج في visit_teeth.note وقت الحفظ.
   final Map<String, String> diagNotes = {};
   final Map<String, bool> diagTreated = {}; // سن -> خلصت
-  final Map<String, List<String>> diagPlans = {}; // سن -> أيام خطته
+  List<Map<String, dynamic>> diagPlans = []; // الخطط وأيامها (سن أو من غير سن)
 
   // التشخيص بيتولد من حالات الشارت — كل سن بيتكتب في حالته، والدكتور يعدله براحته.
   static const List<String> _diagOrder = ['cavity', 'root_canal', 'extraction', 'filling', 'crown', 'implant', 'missing'];
@@ -9780,26 +9840,27 @@ class _AddVisitState extends State<AddVisit> {
       } catch (_) {}
       // خطط الأسنان اللي لسه ماتعالجتش: خطة لكل سن + أيامها (المراحل)
       try {
-        for (final e in diagPlans.entries) {
-          if (diagTreated[e.key] == true) continue;
-          final diagTxt = diagNotes[e.key] ?? '';
+        for (final plan in diagPlans) {
+          final toothKey = plan['tooth'] == null ? null : txt(plan['tooth']);
+          final days = (plan['days'] is List) ? List<dynamic>.from(plan['days'] as List) : <dynamic>[];
+          if (days.isEmpty) continue;
           final pl = await sb.from('treatment_plans').insert({
             'clinic_id': widget.clinicId,
             'patient_id': widget.patientId,
-            'title': 'خطة علاج سن ${e.key}' + (diagTxt.isEmpty ? '' : ' ($diagTxt)'),
-            'tooth': e.key,
+            'title': txt(plan['title']),
+            'tooth': toothKey,
             'total': 0,
           }).select('id').single();
           final planId = txt(pl['id']);
           if (planId.isEmpty) continue;
           await sb.from('plan_sessions').insert([
-            for (var i = 0; i < e.value.length; i++)
+            for (var i = 0; i < days.length; i++)
               {
                 'plan_id': planId,
                 'clinic_id': widget.clinicId,
                 'patient_id': widget.patientId,
                 'session_no': i + 1,
-                'title': e.value[i],
+                'title': txt(days[i]),
                 'amount': 0,
               }
           ]);
@@ -16281,7 +16342,8 @@ class _DayLogPageState extends State<DayLogPage> {
       final pl = x['treatment_plans'];
       final tooth = pl is Map ? txt(pl['tooth']) : '';
       final ttl = txt(x['title']);
-      if (tooth.isEmpty || ttl.isEmpty) continue;
+      if (ttl.isEmpty) continue;
+      // من غير سن: بنخزنه تحت مفتاح فاضي، وبيتعرض كسطر «من غير سن» في اليوم.
       final k = txt(x['patient_id']) + '|' + tooth;
       agg(at).doneByTooth.putIfAbsent(k, () => <String>[]).add(ttl);
     }
@@ -16484,9 +16546,31 @@ class DayDetailPage extends StatelessWidget {
                           child: Text('الزيارة دي من غير أسنان متسجلة.', style: TextStyle(fontSize: 11, color: kMuted)),
                         );
                       }
+                      final general = day.doneByTooth[pid + '|'] ?? const <String>[];
                       return Padding(
                         padding: const EdgeInsets.only(top: 6),
-                        child: Wrap(spacing: 0, runSpacing: 0, children: [for (final t in rows) _toothChip(t)]),
+                        child: Wrap(spacing: 0, runSpacing: 0, children: [
+                          for (final t in rows) _toothChip(t),
+                          // شغل اتاخد من خطة من غير سن (حالة عامة)
+                          if (general.isNotEmpty)
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 5, left: 5),
+                              padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(9),
+                                border: Border.all(color: const Color(0xFFFDE68A)),
+                              ),
+                              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                const Icon(Icons.healing_rounded, size: 12, color: Color(0xFFB45309)),
+                                const SizedBox(width: 4),
+                                Flexible(
+                                  child: Text('من غير سن · اتعمل: ' + general.join(' + '),
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF92400E))),
+                                ),
+                              ]),
+                            ),
+                        ]),
                       );
                     }),
                   ],
