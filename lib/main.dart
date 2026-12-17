@@ -6444,7 +6444,10 @@ List<Widget> apptActionBar(BuildContext context, Map a, VoidCallback refresh) {
     if (!gStaffMode && (txt(a['status']) == 'booked' || txt(a['status']) == 'confirmed' || txt(a['status']) == 'arrived'))
       FilledButton.icon(
         icon: const Icon(Icons.edit_note_rounded),
-        label: const Text('ابدأ الكشف'),
+        // الزرار بيتسمى على نوع الموعد: كشف ولا متابعة.
+        label: Text(txt(a['kind']) == 'followup' || txt(a['reason']).contains('متابعة')
+            ? L('ابدأ المتابعة', 'Start follow-up')
+            : L('ابدأ الكشف', 'Start visit')),
         onPressed: () async {
           final patient = a['patients'];
           if (patient is! Map) return;
@@ -7289,28 +7292,8 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
                       child: ApptTile(
                         a: a,
                         showPatient: true,
-                        actions: a['status'] == 'booked'
-                            ? Wrap(spacing: 8, runSpacing: 8, children: [
-                                if (!gStaffMode && p is Map)
-                                  FilledButton.icon(
-                                    icon: const Icon(Icons.edit_note_rounded),
-                                    label: const Text('ابدأ الكشف'),
-                                    onPressed: () async {
-                                      await Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                              builder: (_) => AddVisit(
-                                                    clinicId: txt(a['clinic_id']),
-                                                    patientId: txt(p['id']),
-                                                    patientName: txt(p['full_name']),
-                                                    appointmentId: txt(a['id']),
-                                                  )));
-                                      if (mounted) setState(() => f = load());
-                                    },
-                                  ),
-                                ...apptActionBar(context, a, () => setState(() => f = load())),
-                              ])
-                            : null,
+                        // الأزرار كلها من apptActionBar: زرار بدء واحد بس (كشف أو متابعة).
+                        actions: Wrap(spacing: 8, runSpacing: 8, children: apptActionBar(context, a, () => setState(() => f = load()))),
                       ),
                     ),
                   ));
