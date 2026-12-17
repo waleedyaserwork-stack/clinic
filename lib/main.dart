@@ -1968,6 +1968,7 @@ class _RoleRouterState extends State<RoleRouter> {
     gStaffRole = null;
     gIsPlatformAdmin = false;
     gPaidUntil = null;
+    gVoltixBlockedNew = false;
     Map<String, dynamic>? clinic;
     try {
       clinic = await sb.from('clinics').select().limit(1).maybeSingle();
@@ -5408,7 +5409,7 @@ const kSideItems = <SideItem>[
 ];
 
 // =================== Subscription lock (paid-until date, doctor renews) ===================
-// بوابة فولتكس: بتلف شاشة الدكتور والسكرتيرة. مفيش قفل بسبب الشبكة.
+// قفل شاشة الدكتور مبني على clinic_subscription.paid_until في RoleRouter. VoltixGuard لا يقفل الدكتور.
 class VoltixGuard extends StatefulWidget {
   final Map clinic;
   final Widget child;
@@ -5440,7 +5441,8 @@ class _VoltixGuardState extends State<VoltixGuard> {
     final v = await voltixCheck();
     if (!mounted) return;
     setState(() => st = v);
-    gVoltixBlockedNew = v?.blocked ?? false;
+    final appPaidOk = gPaidUntil != null && gPaidUntil!.isAfter(DateTime.now());
+    gVoltixBlockedNew = gStaffMode && (v?.blocked ?? false) && !appPaidOk;
   }
 
   // لو الدكتور رفع صورة التحويل وفولتكس كان واقف، بنحاول نرفعها أول ما يرجع.
@@ -5457,7 +5459,12 @@ class _VoltixGuardState extends State<VoltixGuard> {
   @override
   Widget build(BuildContext context) {
     final v = st;
-    final locked = v?.blocked == true;
+    /* قفل الدكتور يعتمد فقط على clinic_subscription.paid_until في RoleRouter.
+       حالة Voltix لا تقفل شاشة الدكتور ولا تعطل أزراره. للسكرتارية يبقى قفل Voltix
+       كما هو، مع تجاهله إذا كان اشتراك العيادة في التطبيق ساريا. */
+    final appPaidOk = gPaidUntil != null && gPaidUntil!.isAfter(DateTime.now());
+    // App-subscription expiry is enforced by RoleRouter for doctors. Voltix never locks doctor screens.
+    final locked = gStaffMode && v?.blocked == true && !appPaidOk;
     if (locked && kVoltixLockAllWork) {
       return VoltixLockScreen(clinic: widget.clinic, status: v, onRetry: refresh);
     }
@@ -5486,7 +5493,7 @@ class _VoltixGuardState extends State<VoltixGuard> {
       ]);
     }
     // لو الكاش قديم والنت مش راجعة، بنقول للدكتور بهدوء — من غير قفل.
-    if (v != null && !v.fresh && v.stale) {
+    if (gStaffMode && v != null && !v.fresh && v.stale) {
       return Column(children: [
         Container(
           width: double.infinity,
@@ -11804,6 +11811,8 @@ class DoctorSettingsPage extends StatelessWidget {
           item(context, Icons.manage_accounts_rounded, L('المرضى والباسوردات', 'Patients & passwords'), L('إنشاء حساب مريض أو باسورد جديد', 'Create a patient login or reset a password'), () => PatientPasswordsPage(clinicId: clinic['id'].toString())),
           if (gIsPlatformAdmin)
             item(context, Icons.shield_moon_rounded, 'لوحة فولتكس', 'العيادات والاشتراكات والطلبات والفلوس', () => VoltixDashboard(clinic: clinic)),
+          if (gIsPlatformAdmin)
+            item(context, Icons.workspace_premium_rounded, 'الاشتراكات (تمدّد)', 'تاريخ انتهاء كل عيادة وتمدّد بضغطة', () => const SubscriptionsAdminPage()),
           item(context, Icons.alarm_rounded, L('تذكيراتي', 'Reminders'), L('تذكيرات الأدوية والإشعارات', 'Medicine reminders and notifications'), () => const RemindersPage()),
           Panel(
             child: Row(children: [
@@ -14878,6 +14887,136 @@ class _DayClosingPageState extends State<DayClosingPage> {
             const SizedBox(height: 4),
             Text(txt(r['note']), style: TextStyle(color: kMuted, fontSize: 11.5)),
           ],
+        ]),
+      ),
+    );
+  }
+}
+
+// ---------------- إدارة الاشتراكات (مالك المنصة) ----------------
+class SubscriptionsAdminPage extends StatefulWidget {
+  const SubscriptionsAdminPage({super.key});
+  @override
+  State<SubscriptionsAdminPage> createState() => _SubscriptionsAdminPageState();
+}
+
+class _SubscriptionsAdminPageState extends State<SubscriptionsAdminPage> {
+  late Future<List<Map<String, dynamic>>> f;
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<List<Map<String, dynamic>>> load() async {
+    final clinics = List<dynamic>.from(await sb.from('clinics').select('id, name, phone').order('name'));
+    List<dynamic> subs = [];
+    try {
+      subs = List<dynamic>.from(await sb.from('clinic_subscription').select('clinic_id, paid_until'));
+    } catch (_) {}
+    final byClinic = <String, dynamic>{};
+    for (final s in subs) {
+      byClinic[txt((s as Map)['clinic_id'])] = s['paid_until'];
+    }
+    return [
+      for (final c in clinics)
+        {
+          'id': txt((c as Map)['id']),
+          'name': txt(c['name']),
+          'phone': txt(c['phone']),
+          'paid_until': byClinic[txt(c['id'])],
+        }
+    ];
+  }
+
+  Future<void> extend(Map<String, dynamic> c, {int? months, DateTime? until}) async {
+    setState(() => busy = true);
+    try {
+      await sb.rpc('extend_subscription', params: {
+        'p_clinic': c['id'],
+        'p_months': months,
+        'p_until': until == null ? null : isoDate(until),
+        'p_note': null,
+      });
+      if (mounted) toast(context, L('اتمدد الاشتراك ✅', 'Subscription extended ✅'));
+    } catch (x) {
+      if (mounted) toast(context, L('مقدرتش أمدد: ', 'Could not extend: ') + x.toString());
+    }
+    if (mounted) {
+      setState(() {
+        busy = false;
+        f = load();
+      });
+    }
+  }
+
+  Future<void> pickDate(Map<String, dynamic> c) async {
+    final d = await showDatePicker(
+        context: context,
+        initialDate: DateTime.now().add(const Duration(days: 30)),
+        firstDate: DateTime.now(),
+        lastDate: DateTime(2100));
+    if (d != null) await extend(c, until: d);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: pageBar(context, L('الاشتراكات', 'Subscriptions')),
+        body: FutureBuilder<List<Map<String, dynamic>>>(
+          future: f,
+          builder: (ctx, s) {
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            if (s.hasError) return LoadError(onRetry: () => setState(() => f = load()));
+            final rows = s.data ?? [];
+            if (rows.isEmpty) return const Empty(Icons.storefront_outlined, 'مفيش عيادات');
+            return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+              for (final c in rows) _clinicCard(c),
+            ]);
+          },
+        ),
+      );
+
+  Widget _clinicCard(Map<String, dynamic> c) {
+    final until = DateTime.tryParse(txt(c['paid_until']));
+    final days = until == null ? null : until.difference(DateTime.now()).inDays;
+    final expired = days == null || days < 0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text(txt(c['name']), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk))),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(
+                  color: expired ? const Color(0xFFFEF2F2) : const Color(0xFFF0FDF4),
+                  borderRadius: BorderRadius.circular(99)),
+              child: Text(
+                until == null
+                    ? 'مفيش اشتراك'
+                    : expired
+                        ? 'منتهي'
+                        : 'باقي $days يوم',
+                style: TextStyle(
+                    color: expired ? const Color(0xFFDC2626) : const Color(0xFF16A34A),
+                    fontWeight: FontWeight.w800,
+                    fontSize: 11),
+              ),
+            ),
+          ]),
+          if (txt(c['phone']).isNotEmpty) Text(txt(c['phone']), style: TextStyle(color: kMuted, fontSize: 11.5)),
+          const SizedBox(height: 6),
+          Text(until == null ? 'مفيش تاريخ انتهاء مسجل' : 'ساري لحد ' + DateFormat('d MMMM y', loc).format(until),
+              style: TextStyle(color: kInk, fontSize: 12.5)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton(onPressed: busy ? null : () => extend(c, months: 1), child: const Text('+ شهر')),
+            OutlinedButton(onPressed: busy ? null : () => extend(c, months: 3), child: const Text('+ ٣ شهور')),
+            OutlinedButton(onPressed: busy ? null : () => extend(c, months: 12), child: const Text('+ سنة')),
+            TextButton(onPressed: busy ? null : () => pickDate(c), child: const Text('تاريخ')),
+          ]),
         ]),
       ),
     );
