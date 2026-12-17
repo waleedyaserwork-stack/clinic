@@ -9008,6 +9008,306 @@ class _NextSessionsState extends State<NextSessions> {
   }
 }
 
+
+// =================== شاشة التقويم للمريض (قراءة بس) ===================
+/* المريض بيشوف حالته في التقويم: هو في شهر كام، دفع كام وباقي كام، الأقساط
+   (اللي دفعها واللي جاي)، والزيارات اللي اتعملت واتعمل فيها إيه.
+   كلها قراءة — مفيش أي زرار بيكتب. نفس أرقام شاشة الدكتور بالظبط. */
+class PatientOrthoPage extends StatefulWidget {
+  final String clinicId;
+  final String patientId;
+  const PatientOrthoPage({super.key, required this.clinicId, required this.patientId});
+  @override
+  State<PatientOrthoPage> createState() => _PatientOrthoPageState();
+}
+
+class _PatientOrthoPageState extends State<PatientOrthoPage> {
+  bool loading = true;
+  String error = '';
+  Map<String, dynamic>? c; // ortho_cases
+  Map<String, dynamic>? ch; // patient_charges
+  List<dynamic> visits = [];
+  InstPlan? plan;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final cs = List<dynamic>.from(await sb
+          .from('ortho_cases')
+          .select()
+          .eq('clinic_id', widget.clinicId)
+          .eq('patient_id', widget.patientId)
+          .order('created_at', ascending: false)
+          .limit(1));
+      if (cs.isEmpty) {
+        if (mounted) setState(() => loading = false);
+        return;
+      }
+      c = Map<String, dynamic>.from(cs.first as Map);
+      visits = List<dynamic>.from(await sb
+          .from('ortho_visits')
+          .select()
+          .eq('case_id', c!['id'])
+          .order('visit_date', ascending: false)
+          .order('created_at', ascending: false));
+      Map<String, dynamic>? charge;
+      if (c!['charge_id'] != null) {
+        final r = await sb.from('patient_charges').select().eq('id', c!['charge_id']).maybeSingle();
+        if (r != null) charge = Map<String, dynamic>.from(r as Map);
+      }
+      ch = charge;
+      final visitsPaid = visits.fold<double>(0, (a, v) => a + amt(v['paid']));
+      plan = buildInstPlan(c!, ch, visitsPaid);
+      if (mounted) setState(() => loading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        error = e.toString();
+        loading = false;
+      });
+    }
+  }
+
+  String _kindName(String k) {
+    switch (k) {
+      case 'metal':
+        return L('معدني', 'Metal');
+      case 'ceramic':
+        return L('سيراميك', 'Ceramic');
+      case 'clear':
+        return L('شفاف', 'Clear');
+      case 'lingual':
+        return L('من ورا', 'Lingual');
+      default:
+        return L('تقويم', 'Braces');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (error.isNotEmpty) {
+      return Scaffold(appBar: pageBar(context, L('التقويم', 'Orthodontics')), body: Empty(Icons.error_outline, error));
+    }
+    if (c == null) {
+      return Scaffold(
+        appBar: pageBar(context, L('التقويم', 'Orthodontics')),
+        body: const Empty(Icons.sentiment_satisfied_alt_rounded, 'مفيش حالة تقويم ليك لحد دلوقتي.'),
+      );
+    }
+    final start = dt(c!['start_date']);
+    final months = int.tryParse(txt(c!['months'])) ?? 18;
+    // الشهر الحالي = عدد الشهور اللي عدت من البداية + ١، وبسقف عدد شهور الخطة.
+    final now = DateTime.now();
+    var monthNo = (now.year - start.year) * 12 + (now.month - start.month) + 1;
+    if (monthNo < 1) monthNo = 1;
+    if (monthNo > months) monthNo = months;
+    final total = ch == null ? 0.0 : amt(ch!['amount']);
+    final paid = ch == null ? 0.0 : amt(ch!['paid_amount']);
+    final left = (total - paid) > 0 ? total - paid : 0.0;
+    final monthly = amt(c!['monthly_amount']);
+    final covered = plan?.covered ?? 0;
+    final leftCount = plan == null ? 0 : (plan!.n - covered).clamp(0, plan!.n);
+    final next = plan?.nextDue;
+
+    Widget stat(String label, String value, Color col) => Expanded(
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+            decoration: BoxDecoration(color: col.withAlpha(22), borderRadius: BorderRadius.circular(14)),
+            child: Column(children: [
+              Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: col)),
+              const SizedBox(height: 2),
+              Text(label, style: TextStyle(fontSize: 10.5, color: kMuted, fontWeight: FontWeight.w700)),
+            ]),
+          ),
+        );
+
+    return Scaffold(
+      appBar: pageBar(context, L('التقويم', 'Orthodontics')),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 10, 16, 32), children: [
+        // ١) هو فين في الخطة
+        Panel(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: const Color(0xFFF3E8FF), borderRadius: BorderRadius.circular(999)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.sentiment_satisfied_alt_rounded, size: 14, color: Color(0xFF7C3AED)),
+                  const SizedBox(width: 4),
+                  Text(_kindName(txt(c!['kind'])), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: Color(0xFF6D28D9))),
+                ]),
+              ),
+              const Spacer(),
+              Text(L('بدأت ', 'Started ') + fmtDay(start), style: TextStyle(fontSize: 11.5, color: kMuted)),
+            ]),
+            const SizedBox(height: 10),
+            Text(L('الشهر $monthNo من $months', 'Month $monthNo of $months'),
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: kInk)),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: months == 0 ? 0 : (monthNo / months).clamp(0, 1).toDouble(),
+                minHeight: 9,
+                backgroundColor: kPrimary.withAlpha(24),
+                valueColor: const AlwaysStoppedAnimation(Color(0xFF7C3AED)),
+              ),
+            ),
+            if (next != null) ...[
+              const SizedBox(height: 9),
+              Row(children: [
+                Icon(Icons.event_available_rounded, size: 14, color: kMuted),
+                const SizedBox(width: 5),
+                Text(L('الجلسة الجاية: ', 'Next visit: ') + fmtDay(next), style: TextStyle(fontSize: 12, color: kInk, fontWeight: FontWeight.w700)),
+              ]),
+            ],
+            if (txt(c!['goal']).isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(txt(c!['goal']), style: TextStyle(fontSize: 11.5, color: kMuted, height: 1.5)),
+            ],
+          ]),
+        ),
+        const SizedBox(height: 10),
+        // ٢) الفلوس
+        Panel(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(Icons.payments_rounded, size: 17, color: kPrimary),
+              const SizedBox(width: 6),
+              Text(L('الحساب', 'Money'), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5, color: kInk)),
+            ]),
+            const SizedBox(height: 9),
+            Row(children: [
+              stat(L('الإجمالي', 'Total'), money(total), kPrimaryDark),
+              stat(L('دفعت', 'Paid'), money(paid), const Color(0xFF16A34A)),
+              stat(L('الباقي', 'Left'), money(left), const Color(0xFFDC2626)),
+            ]),
+            if (monthly > 0) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                decoration: BoxDecoration(color: const Color(0xFFF8F7FE), borderRadius: BorderRadius.circular(12)),
+                child: Row(children: [
+                  const Icon(Icons.event_repeat_rounded, size: 15, color: kPrimaryDark),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                        L('القسط الشهري ${money(monthly)}', 'Monthly installment ${money(monthly)}') +
+                            (leftCount > 0 ? L('  ·  باقي $leftCount قسط', '  ·  $leftCount left') : L('  ·  خلّصت الأقساط', '  ·  all paid')),
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kInk)),
+                  ),
+                ]),
+              ),
+            ],
+          ]),
+        ),
+        // ٣) الأقساط
+        if (plan != null) ...[
+          const SectionTitle('الأقساط'),
+          Panel(
+            child: Column(children: [
+              for (int k = 1; k <= plan!.n; k++)
+                Builder(builder: (_) {
+                  final d = plan!.due(k);
+                  final isPaid = k <= covered;
+                  final isNext = k == covered + 1;
+                  final amount = k == plan!.n ? (plan!.total - plan!.down - plan!.monthly * (plan!.n - 1)) : plan!.monthly;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 7),
+                    child: Row(children: [
+                      Icon(isPaid ? Icons.check_circle_rounded : (isNext ? Icons.radio_button_checked_rounded : Icons.circle_outlined),
+                          size: 16,
+                          color: isPaid ? const Color(0xFF16A34A) : (isNext ? kPrimary : kMuted.withAlpha(120))),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(L('القسط $k', 'Installment $k') + '  ·  ' + fmtDay(d),
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: isNext ? FontWeight.w900 : FontWeight.w600,
+                                color: isPaid ? kMuted : kInk)),
+                      ),
+                      Text(money(amount),
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: isPaid ? kMuted : kInk)),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: isPaid ? const Color(0xFFEAF7EF) : (isNext ? kPrimary.withAlpha(26) : const Color(0xFFF4F5F8)),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(isPaid ? L('مدفوع', 'Paid') : (isNext ? L('الجاي', 'Next') : L('لسه', 'Later')),
+                            style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900,
+                                color: isPaid ? const Color(0xFF15803D) : (isNext ? kPrimaryDark : kMuted))),
+                      ),
+                    ]),
+                  );
+                }),
+            ]),
+          ),
+        ],
+        // ٤) الزيارات
+        const SectionTitle('زيارات التقويم'),
+        if (visits.isEmpty)
+          const Empty(Icons.event_busy_outlined, 'مفيش زيارات تقويم مسجلة لسه.')
+        else
+          Panel(
+            child: Column(children: [
+              for (final v in visits)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 9),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      margin: const EdgeInsets.only(top: 6, left: 6),
+                      decoration: const BoxDecoration(color: Color(0xFF7C3AED), shape: BoxShape.circle),
+                    ),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Row(children: [
+                          Text(fmtDay(v['visit_date']), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: kInk)),
+                          const SizedBox(width: 8),
+                          if (txt(v['step']).isNotEmpty)
+                            Flexible(
+                              child: Text(txt(v['step']),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, color: kInk, fontWeight: FontWeight.w700)),
+                            ),
+                          const Spacer(),
+                          if (amt(v['paid']) > 0)
+                            Text(L('دفعت ', 'Paid ') + money(amt(v['paid'])),
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF15803D))),
+                        ]),
+                        if (txt(v['next_date']).isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(L('الجلسة اللي بعدها: ', 'Next: ') + fmtDay(dt(v['next_date'])),
+                                style: TextStyle(fontSize: 10.5, color: kMuted)),
+                          ),
+                      ]),
+                    ),
+                  ]),
+                ),
+            ]),
+          ),
+        const SizedBox(height: 12),
+        Text(L('الأرقام دي من ملفك في العيادة، ولو حابب تعدّل أي حاجة كلّم العيادة.', 'These numbers come from your clinic file. Ask the clinic for any change.'),
+            textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, color: kMuted, height: 1.5)),
+      ]),
+    );
+  }
+}
+
 /* مراحل العلاج لكل سن: treatment_plans (فيه tooth) + plan_sessions بتاعته. */
 class ToothStages extends StatefulWidget {
   final String patientId;
@@ -9959,10 +10259,14 @@ class _PatientShellState extends State<PatientShell> {
   int i = 0;
   late Future<dynamic> reg;
   bool? mustChange;
+  // تاب «تقويمي» بيظهر بس لو المريض عنده حالة تقويم.
+  bool hasOrtho = false;
+  String myPatientId = '';
   @override
   void initState() {
     super.initState();
     loadMustChange();
+    loadOrtho();
     final m = sb.auth.currentUser!.userMetadata ?? {};
     reg = sb.rpc('register_as_patient', params: {
       'p_clinic': widget.clinic['id'],
@@ -9974,6 +10278,25 @@ class _PatientShellState extends State<PatientShell> {
         if (mounted) maybeAskPush(context);
       });
     }).catchError((_) {});
+  }
+
+  // هل المريض ده عنده حالة تقويم؟ لو أيوه بيظهر له تاب «تقويمي».
+  Future<void> loadOrtho() async {
+    try {
+      final uid = sb.auth.currentUser?.id;
+      if (uid == null) return;
+      final row = await sb.from('patients').select('id').eq('user_id', uid).maybeSingle();
+      final pid = row == null ? '' : txt(row['id']);
+      if (pid.isEmpty) return;
+      final cs = await sb.from('ortho_cases').select('id').eq('patient_id', pid).limit(1);
+      if (!mounted) return;
+      setState(() {
+        myPatientId = pid;
+        hasOrtho = (cs as List).isNotEmpty;
+      });
+    } catch (_) {
+      // أي فشل قراءة: التاب مايظهرش، وباقي الشاشات شغالة عادي.
+    }
   }
 
   // أول دخول: المريض لازم يغيّر الباسورد اللي اتعمله.
@@ -10029,7 +10352,10 @@ class _PatientShellState extends State<PatientShell> {
             DoctorProfilePage(clinic: widget.clinic, doctor: widget.doctor, onBooked: () => setState(() => i = 2)),
             const MyAppointments(),
             const MyVisits(),
+            if (hasOrtho) PatientOrthoPage(clinicId: txt(widget.clinic['id']), patientId: myPatientId),
           ];
+          // لو التاب اختفى والشاشة مفتوحة عليه، بنرجع لأول تاب.
+          if (i >= pages.length) i = 0;
           return Scaffold(
             body: Column(children: [
               if (mustChange == true) _pwBanner(),
@@ -10038,11 +10364,12 @@ class _PatientShellState extends State<PatientShell> {
             bottomNavigationBar: NotchNav(
               index: i,
               onTap: (v) => setState(() => i = v),
-              items: const [
-                NavItem(Icons.home_rounded, 'الرئيسية'),
-                NavItem(Icons.add_circle_rounded, 'احجز'),
-                NavItem(Icons.event_rounded, 'مواعيدي'),
-                NavItem(Icons.history_rounded, 'سجلي'),
+              items: [
+                const NavItem(Icons.home_rounded, 'الرئيسية'),
+                const NavItem(Icons.add_circle_rounded, 'احجز'),
+                const NavItem(Icons.event_rounded, 'مواعيدي'),
+                const NavItem(Icons.history_rounded, 'سجلي'),
+                if (hasOrtho) const NavItem(Icons.sentiment_satisfied_alt_rounded, 'تقويمي'),
               ],
             ),
           );
