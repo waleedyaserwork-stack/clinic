@@ -2859,6 +2859,7 @@ class _StaffShellState extends State<StaffShell> {
         return SafeArea(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const SizedBox(height: 8),
+            it(Icons.lock_clock_rounded, 'إقفال اليوم', 'Day closing', DayClosingPage(clinicId: cid)),
             it(Icons.add_card_rounded, 'تحصيل جديد', 'New payment', StaffNewPayment(clinicId: cid)),
             it(Icons.account_balance_wallet_rounded, 'المديونيات والأقساط', 'Debts', RouteScaffold(child: DebtsPage(clinicId: cid))),
             it(Icons.receipt_long_rounded, 'قائمة الأسعار', 'Price list', RouteScaffold(child: ProceduresPage(clinic: widget.clinic))),
@@ -14449,6 +14450,220 @@ class _OrthoDuesPageState extends State<OrthoDuesPage> {
           mat.Text(L('$count قسط', '$count inst.'), style: TextStyle(color: kMuted, fontSize: 10)),
         ]),
       );
+}
+
+// ---------------- إقفال اليوم ----------------
+// كل الأرقام من payments على السيرفر (clinic_period_totals)، والإقفال نفسه بيتحسب على السيرفر
+// في close_day. مفيش رقم بيتجمع هنا في الواجهة.
+class DayClosingPage extends StatefulWidget {
+  final String clinicId;
+  const DayClosingPage({super.key, required this.clinicId});
+  @override
+  State<DayClosingPage> createState() => _DayClosingPageState();
+}
+
+class _DayClosingPageState extends State<DayClosingPage> {
+  late Future<Map<String, dynamic>> f;
+  final handedCtl = TextEditingController();
+  final noteCtl = TextEditingController();
+  bool busy = false;
+  bool handedTouched = false;
+
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<Map<String, dynamic>> load() async {
+    Map<String, dynamic> t = {};
+    try {
+      final r = await sb.rpc('clinic_period_totals', params: {'p_clinic': widget.clinicId});
+      if (r is Map) t = Map<String, dynamic>.from(r);
+    } catch (_) {}
+    List<Map<String, dynamic>> today = [];
+    List<Map<String, dynamic>> log = [];
+    try {
+      final d = DateTime.now();
+      final day = DateTime(d.year, d.month, d.day);
+      final rows = await sb
+          .from('day_closings')
+          .select()
+          .eq('clinic_id', widget.clinicId)
+          .gte('closed_on', isoDate(DateTime(d.year, d.month, d.day - 60)))
+          .order('closed_at', ascending: false)
+          .limit(200);
+      for (final r in List<dynamic>.from(rows)) {
+        final m = Map<String, dynamic>.from(r as Map);
+        final c = DateTime.tryParse(txt(m['closed_on'])) ?? DateTime(2000);
+        if (DateTime(c.year, c.month, c.day) == day) today.add(m);
+        log.add(m);
+      }
+    } catch (_) {}
+    return {'totals': t, 'today': today, 'log': log};
+  }
+
+  double _d(dynamic v) => amt(v);
+
+  Future<void> close() async {
+    final t = (await f)['totals'] as Map<String, dynamic>;
+    final cash = _d(t['cash']);
+    final handed = handedTouched ? (double.tryParse(handedCtl.text.trim().replaceAll(',', '.')) ?? cash) : cash;
+    final total = _d(t['total']);
+    final diff = total - handed;
+    if (diff.abs() > 0.009 && noteCtl.text.trim().isEmpty) {
+      toast(context, L('الفرق مش صفر — اكتب ملاحظة توضح السبب.', 'The difference is not zero - add a note explaining why.'));
+      return;
+    }
+    setState(() => busy = true);
+    try {
+      final res = await sb.rpc('close_day', params: {
+        'p_clinic': widget.clinicId,
+        'p_handed': handed,
+        'p_note': noteCtl.text.trim().isEmpty ? null : noteCtl.text.trim(),
+      });
+      if (!mounted) return;
+      setState(() {
+        busy = false;
+        handedTouched = false;
+        handedCtl.clear();
+        noteCtl.clear();
+        f = load();
+      });
+      final m = res is Map ? res : const {};
+      toast(context, L('اتقفل اليوم ✅ اتحصّل ${money(m['total'] ?? total)} واتسلّم ${money(m['handed'] ?? handed)}', 'Day closed'));
+    } catch (x) {
+      if (!mounted) return;
+      setState(() => busy = false);
+      final m = x.toString();
+      toast(context, m.contains('note_required')
+          ? L('الفرق مش صفر — الملاحظة مطلوبة.', 'Difference is not zero - a note is required.')
+          : m.contains('nothing_to_close')
+              ? L('مفيش أي مبلغ يتقفل في الفترة دي.', 'Nothing to close in this period.')
+              : L('مقدرتش أقفل اليوم: ', 'Could not close: ') + m);
+    }
+  }
+
+  Widget _methodRow(String label, double v) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(children: [
+          Expanded(child: Text(label, style: TextStyle(color: kMuted, fontSize: 12.5))),
+          Text(money(v), style: TextStyle(color: kInk, fontWeight: FontWeight.w700, fontSize: 13)),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: pageBar(context, L('إقفال اليوم', 'Day closing')),
+        body: FutureBuilder<Map<String, dynamic>>(
+          future: f,
+          builder: (c, s) {
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            if (s.hasError) return LoadError(onRetry: () => setState(() => f = load()));
+            final d = s.data ?? {};
+            final t = (d['totals'] ?? {}) as Map<String, dynamic>;
+            final today = List<Map<String, dynamic>>.from((d['today'] ?? []) as List);
+            final log = List<Map<String, dynamic>>.from((d['log'] ?? []) as List);
+            final total = _d(t['total']);
+            final cash = _d(t['cash']);
+            final start = DateTime.tryParse(txt(t['period_start']))?.toLocal();
+            final handed = handedTouched ? (double.tryParse(handedCtl.text.trim().replaceAll(',', '.')) ?? cash) : cash;
+            final diff = total - handed;
+            final already = today.isNotEmpty;
+            return ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: [
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: kPrimary.withAlpha(22), borderRadius: BorderRadius.circular(20)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(L('المتحصّل في الفترة المفتوحة', 'Collected in the open period'), style: TextStyle(color: kMuted, fontSize: 12)),
+                  const SizedBox(height: 4),
+                  Text(money(total), style: TextStyle(color: kPrimaryDark, fontWeight: FontWeight.w900, fontSize: 26)),
+                  if (start != null)
+                    Text(L('من آخر إقفال — ', 'Since last closing - ') + DateFormat('d MMMM, h:mm a', loc).format(start),
+                        style: TextStyle(color: kMuted, fontSize: 11.5)),
+                  const Divider(height: 22),
+                  _methodRow(L('كاش', 'Cash'), cash),
+                  _methodRow(L('فيزا', 'Card'), _d(t['card'])),
+                  _methodRow(L('محفظة', 'Wallet'), _d(t['wallet'])),
+                  _methodRow(L('تحويل', 'Transfer'), _d(t['transfer'])),
+                  if (_d(t['other']) > 0) _methodRow(L('غير محدد', 'Other'), _d(t['other'])),
+                ]),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: handedCtl,
+                keyboardType: TextInputType.number,
+                onChanged: (_) => setState(() => handedTouched = true),
+                decoration: deco(L('المبلغ اللي بيتسلّم للدكتور (افتراضي: الكاش)', 'Amount handed to the doctor (default: cash)'), Icons.payments_outlined),
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: diff.abs() < 0.01 ? const Color(0xFFF0FDF4) : const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(children: [
+                  Icon(diff.abs() < 0.01 ? Icons.check_circle_rounded : Icons.error_outline_rounded,
+                      size: 18, color: diff.abs() < 0.01 ? const Color(0xFF16A34A) : const Color(0xFFDC2626)),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(L('الفرق: ', 'Difference: ') + money(diff),
+                      style: TextStyle(color: diff.abs() < 0.01 ? const Color(0xFF16A34A) : const Color(0xFFDC2626), fontWeight: FontWeight.w800, fontSize: 13))),
+                ]),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: noteCtl,
+                decoration: deco(L('ملاحظة (مطلوبة لو فيه فرق)', 'Note (required if there is a difference)'), Icons.notes_rounded),
+              ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: busy ? null : close,
+                icon: const Icon(Icons.lock_clock_rounded),
+                label: Text(already ? L('تسليم إضافي', 'Additional handover') : L('إقفال اليوم', 'Close the day')),
+              ),
+              if (already) ...[
+                const SizedBox(height: 18),
+                SectionTitle(L('تسليمات النهاردة', "Today handovers")),
+                for (final r in today) _closingRow(r),
+              ],
+              const SizedBox(height: 18),
+              SectionTitle(L('سجل الإقفالات', 'Closing log')),
+              if (log.isEmpty) const Empty(Icons.lock_clock_outlined, 'مفيش إقفالات لسه'),
+              for (final r in log) _closingRow(r),
+            ]);
+          },
+        ),
+      );
+
+  Widget _closingRow(Map<String, dynamic> r) {
+    final total = _d(r['total_collected']);
+    final handed = _d(r['handed_amount']);
+    final diff = total - handed;
+    final at = DateTime.tryParse(txt(r['closed_at']))?.toLocal();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text(DateFormat('EEEE d MMMM', loc).format(at ?? DateTime.now()),
+                style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 13.5))),
+            Text(at == null ? '' : DateFormat('h:mm a', loc).format(at), style: TextStyle(color: kMuted, fontSize: 11.5)),
+          ]),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(child: Text(L('اتحصّل ', 'Collected ') + money(total), style: TextStyle(color: kInk, fontSize: 12.5))),
+            Expanded(child: Text(L('اتسلّم ', 'Handed ') + money(handed), style: TextStyle(color: kInk, fontSize: 12.5))),
+            Text(money(diff), style: TextStyle(color: diff.abs() < 0.01 ? const Color(0xFF16A34A) : const Color(0xFFDC2626), fontWeight: FontWeight.w800, fontSize: 12.5)),
+          ]),
+          if (txt(r['note']).isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(txt(r['note']), style: TextStyle(color: kMuted, fontSize: 11.5)),
+          ],
+        ]),
+      ),
+    );
+  }
 }
 
 class StockPage extends StatefulWidget {
