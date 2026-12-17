@@ -637,6 +637,8 @@ DateTime dt(dynamic v) => DateTime.parse(v.toString()).toLocal();
 String fmtTime(dynamic v) => DateFormat('h:mm a', loc).format(dt(v));
 String fmtDay(dynamic v) => DateFormat('EEEE d MMMM', loc).format(dt(v));
 String fmtFull(dynamic v) => fmtDay(v) + '  •  ' + fmtTime(v);
+// التاريخ كامل: اليوم + التاريخ + الشهر + السنة + الساعة
+String fmtFullYear(dynamic v) => DateFormat('EEEE d MMMM yyyy', loc).format(dt(v)) + '  •  ' + fmtTime(v);
 String isoDate(DateTime d) => DateFormat('yyyy-MM-dd', 'en').format(d);
 String txt(dynamic v) => (v ?? '').toString().trim();
 
@@ -665,7 +667,7 @@ void printPrescription(Map v, String patientName) {
     rows.write('<div class="m"><b>' + n.toString() + '. ' + esc(txt(m['medicine'])) + '</b><div>' + esc(parts) + '</div></div>');
     n++;
   }
-  final follow = v['follow_up_date'] == null ? '' : '<p>موعد المتابعة: ' + esc(txt(v['follow_up_date'])) + '</p>';
+  final follow = v['follow_up_date'] == null ? '' : '<p>موعد المتابعة: ' + esc(fmtFullYear(v['follow_up_date'])) + '</p>';
   final diag = txt(v['diagnosis']).isEmpty ? '' : '<p>التشخيص: ' + esc(txt(v['diagnosis'])) + '</p>';
   final html = '<html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>روشتة</title>' +
       '<style>body{font-family:Tahoma,Arial,sans-serif;margin:32px;color:#111}h1{margin:0;color:#0f766e}' +
@@ -1000,7 +1002,18 @@ class VisitCard extends StatelessWidget {
   final String patientName;
   final Future<void> Function(bool)? onPaid;
   final Future<void> Function(double)? onPayAmount;
-  const VisitCard({super.key, required this.v, this.showPrivate = false, this.patientName = '', this.onPaid, this.onPayAmount});
+  /* عرض المريض: تاريخ بالسنة، وأسنان الزيارة (السن + الحالة + خلصت/لسه)،
+     والفلوس بالتلاتة (مطلوب/مدفوع/باقي)، والجلسة الجاية. قراءة بس. */
+  final bool patientView;
+  const VisitCard({
+    super.key,
+    required this.v,
+    this.showPrivate = false,
+    this.patientName = '',
+    this.onPaid,
+    this.onPayAmount,
+    this.patientView = false,
+  });
 
   Widget row(String label, String value) => Padding(
         padding: const EdgeInsets.only(bottom: 8),
@@ -1026,14 +1039,67 @@ class VisitCard extends StatelessWidget {
           const Icon(Icons.event_note_rounded, color: kPrimary, size: 20),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(fmtFull(v['visit_date']),
-                style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+            child: Text(patientView ? fmtFullYear(v['visit_date']) : fmtFull(v['visit_date']),
+                style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: patientView ? 14 : 15)),
           ),
         ]),
         const Divider(height: 24, color: kLine),
         if (txt(v['complaint']).isNotEmpty) row('الشكوى', txt(v['complaint'])),
         if (txt(v['diagnosis']).isNotEmpty) row('التشخيص', txt(v['diagnosis'])),
         if (txt(v['notes']).isNotEmpty) row('ملاحظات الدكتور', txt(v['notes'])),
+        // أسنان الزيارة: السن + اسم الحالة + خلصت ولا لسه
+        if (patientView && (v['_teeth'] is List) && (v['_teeth'] as List).isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('الأسنان اللي اتعالجت في الزيارة دي', style: TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 5),
+              Wrap(spacing: 5, runSpacing: 5, children: [
+                for (final t in (v['_teeth'] as List))
+                  Builder(builder: (_) {
+                    final st = txt((t as Map)['status']);
+                    final note = txt(t['note']);
+                    final e = kToothStatus[st];
+                    // حالة مش في القاموس (زي deep_caries): منعرضش المفتاح الخام للمريض.
+                    final name = e == null ? '' : L(e[0] as String, e[1] as String);
+                    final tr = t['treated'];
+                    final doneTxt = tr == true ? ' · خلصت ✓' : (tr == false ? ' · لسه' : '');
+                    return Container(
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                      decoration: BoxDecoration(
+                        color: tr == true ? const Color(0xFFEAF7EF) : const Color(0xFFF3F1FD),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(color: tr == true ? const Color(0xFFBBE5C9) : kPrimary.withAlpha(60)),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text('سن ' + txt(t['tooth']), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: tr == true ? const Color(0xFF15803D) : kPrimaryDark)),
+                        if (name.isNotEmpty || note.isNotEmpty) ...[
+                          const SizedBox(width: 5),
+                          Text(name + (note.isEmpty ? '' : (name.isEmpty ? note : ' — ' + note)),
+                              style: TextStyle(fontSize: 11, color: kInk, fontWeight: FontWeight.w600)),
+                        ],
+                        if (doneTxt.isNotEmpty)
+                          Text(doneTxt, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: tr == true ? const Color(0xFF15803D) : kMuted)),
+                      ]),
+                    );
+                  }),
+              ]),
+            ]),
+          ),
+        ],
+        // الجلسة الجاية (لو الدكتور حدد متابعة)
+        if (patientView && txt(v['follow_up_date']).isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              const Icon(Icons.event_available_rounded, size: 16, color: Color(0xFF16A34A)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('الجلسة الجاية: ' + fmtFullYear(v['follow_up_date']),
+                    style: TextStyle(color: kInk, fontSize: 13, fontWeight: FontWeight.w700)),
+              ),
+            ]),
+          ),
         if (items.isNotEmpty) ...[
           Container(
             width: double.infinity,
@@ -1069,6 +1135,26 @@ class VisitCard extends StatelessWidget {
           final paid = vOwed(v) <= 0;
           final got = vPaid(v);
           if (fee <= 0) return const SizedBox.shrink();
+          if (patientView) {
+            // للمريض: المطلوب / المدفوع / الباقي — من غير أي زرار دفع.
+            Widget cell(String label, String value, Color col) => Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(label, style: TextStyle(fontSize: 10.5, color: kMuted, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(value, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900, color: col)),
+                  ]),
+                );
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+              decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(12)),
+              child: Row(children: [
+                cell('المطلوب', money(fee), kInk),
+                cell('المدفوع', money(got), const Color(0xFF16A34A)),
+                cell('الباقي', money(vOwed(v) <= 0 ? 0 : vOwed(v)), vOwed(v) <= 0 ? const Color(0xFF16A34A) : const Color(0xFFDC2626)),
+              ]),
+            );
+          }
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Row(children: [
@@ -1104,11 +1190,12 @@ class VisitCard extends StatelessWidget {
             ]),
           );
         }),
-        if (v['follow_up_date'] != null)
+        if (!patientView && v['follow_up_date'] != null)
           Row(children: [
             Icon(Icons.update_rounded, size: 18, color: kMuted),
             const SizedBox(width: 6),
-            Text('المتابعة: ' + txt(v['follow_up_date']), style: TextStyle(color: kInk)),
+            // نفس الصيغة الكاملة (تاريخ + سنة + ساعة) — قبل كده كان بيطبع القيمة الخام
+            Text('المتابعة: ' + fmtFullYear(v['follow_up_date']), style: TextStyle(color: kInk)),
           ]),
         if (items.isNotEmpty)
           Align(
@@ -9773,7 +9860,8 @@ class _AddVisitState extends State<AddVisit> {
         'complaint': complaint.text.trim(),
         'diagnosis': diagnosis.text.trim(),
         'notes': notes.text.trim(),
-        'follow_up_date': followUp == null ? null : isoDate(followUp!),
+        // الوقت بيتحفظ كامل: isoDate كانت بترمي الساعة فيبقى الميعاد ١٢ بالليل.
+        'follow_up_date': followUp == null ? null : followUp!.toUtc().toIso8601String(),
         'fee': double.tryParse(fee.text.trim().replaceAll(',', '.')) ?? 0,
         /* زي ما هو مطلوب: حفظ الكشف بيسجله مدفوع بالكامل بسعر الكشف لو خانة
            «المدفوع فعلا» فاضية — مفيش كتابة يدوية مطلوبة. */
@@ -9920,7 +10008,7 @@ class _AddVisitState extends State<AddVisit> {
       if (reminderError.isNotEmpty && mounted) toast(context, 'اتحفظ الكشف لكن التذكيرات مااتسجلتش: ' + reminderError);
       if (followUpSlot != null) {
         try {
-          await sb.rpc('doctor_book_appointment', params: {
+          final aid = await sb.rpc('doctor_book_appointment', params: {
             'p_clinic': widget.clinicId,
             'p_doctor': me,
             'p_patient': widget.patientId,
@@ -9928,6 +10016,19 @@ class _AddVisitState extends State<AddVisit> {
             'p_kind': 'followup',
             'p_reason': 'متابعة',
           });
+          // تأكيد: الموعد اللي اتحجز فعلاً وقته هو اللي الدكتور اختاره؟
+          // لو مختلف بنقوله بصراحة بدل ما يكتشفه بعدين.
+          try {
+            final row = await sb.from('appointments').select('starts_at').eq('id', txt(aid)).maybeSingle();
+            final got = row == null ? null : DateTime.tryParse(txt(row['starts_at']));
+            final want = DateTime.tryParse(followUpSlot!);
+            if (got != null && want != null) {
+              final diffMin = got.difference(want).inMinutes.abs();
+              if (diffMin > 1 && mounted) {
+                toast(context, 'الميعاد اتحجز بس الوقت مختلف عن اللي اخترته (${fmtTime(got)} بدل ${fmtTime(want)}) — عدّله من المواعيد.');
+              }
+            }
+          } catch (_) {}
         } catch (e) {
           if (mounted) toast(context, 'اتحفظ الكشف لكن حجز المتابعة مااتمش: ' + e.toString());
         }
@@ -10375,6 +10476,7 @@ class _PatientShellState extends State<PatientShell> {
   bool? mustChange;
   // تاب «تقويمي» بيظهر بس لو المريض عنده حالة تقويم.
   bool hasOrtho = false;
+  bool orthoFailed = false; // الاستعلام فشل: بنقول للمريض، مش بنخفي في السكوت
   String myPatientId = '';
   @override
   void initState() {
@@ -10394,17 +10496,33 @@ class _PatientShellState extends State<PatientShell> {
     try {
       final uid = sb.auth.currentUser?.id;
       if (uid == null) return;
-      final row = await sb.from('patients').select('id').eq('user_id', uid).maybeSingle();
-      final pid = row == null ? '' : txt(row['id']);
+      final clinicId = txt(widget.clinic['id']);
+      // limit(1) مش maybeSingle: لو الحساب عنده أكتر من صف مريض، maybeSingle بيرمي
+      // error و«جرّب تاني» هيفضل يرمي نفس الخطأ. بناخد أول صف في العيادة دي.
+      final rows = List<dynamic>.from(await sb
+          .from('patients')
+          .select('id')
+          .eq('clinic_id', clinicId)
+          .eq('user_id', uid)
+          .limit(1));
+      final pid = rows.isEmpty ? '' : txt(rows.first['id']);
       if (pid.isEmpty) return;
-      final cs = await sb.from('ortho_cases').select('id').eq('patient_id', pid).limit(1);
+      final cs = List<dynamic>.from(await sb
+          .from('ortho_cases')
+          .select('id')
+          .eq('patient_id', pid)
+          .eq('clinic_id', clinicId)
+          .limit(1));
       if (!mounted) return;
       setState(() {
         myPatientId = pid;
-        hasOrtho = (cs as List).isNotEmpty;
+        hasOrtho = cs.isNotEmpty;
+        orthoFailed = false;
       });
     } catch (_) {
-      // أي فشل قراءة: التاب مايظهرش، وباقي الشاشات شغالة عادي.
+      // فشل قراءة: التاب مايظهرش، بس بنقول للمريض إن فيه حاجة مش قادرة تحمّل.
+      if (!mounted) return;
+      setState(() => orthoFailed = true);
     }
   }
 
@@ -10436,6 +10554,31 @@ class _PatientShellState extends State<PatientShell> {
       if (mounted) setState(() => mustChange = false);
     }
   }
+
+  Widget _orthoBanner() => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
+        color: const Color(0xFFFFF7ED),
+        child: Row(children: [
+          const Icon(Icons.sync_problem_rounded, size: 18, color: kAmber),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(L('مش قادرين نحمّل بيانات التقويم دلوقتي.', 'We could not load your orthodontic data right now.'),
+                style: TextStyle(fontSize: 12.5, color: kInk, fontWeight: FontWeight.w700)),
+          ),
+          TextButton(
+            onPressed: () {
+              // بنشيل البانر وبنعيد المحاولة
+              setState(() {
+                orthoFailed = false;
+                hasOrtho = false;
+              });
+              loadOrtho();
+            },
+            child: Text(L('جرّب تاني', 'Retry')),
+          ),
+        ]),
+      );
 
   Widget _pwBanner() => Container(
         width: double.infinity,
@@ -10485,6 +10628,7 @@ class _PatientShellState extends State<PatientShell> {
           return Scaffold(
             body: Column(children: [
               if (mustChange == true) _pwBanner(),
+              if (orthoFailed) _orthoBanner(),
               Expanded(child: pages[i]),
             ]),
             bottomNavigationBar: NotchNav(
@@ -11039,7 +11183,38 @@ class _MyVisitsState extends State<MyVisits> {
 
   Future<List<dynamic>> load() async {
     final r = await sb.from('visits').select('*, prescription_items(*)').order('visit_date', ascending: false);
-    return List<dynamic>.from(r);
+    final list = List<dynamic>.from(r);
+    // أسنان كل زيارة (السن + الحالة + خلصت/لسه) — قراءة بس.
+    try {
+      final ids = [for (final v in list) if (v['id'] != null) txt(v['id'])];
+      if (ids.isNotEmpty) {
+        final tt = List<dynamic>.from(await sb
+            .from('visit_teeth')
+            .select('visit_id, tooth, status, note, treated')
+            .inFilter('visit_id', ids));
+        final byVisit = <String, List<dynamic>>{};
+        for (final t in tt) {
+          byVisit.putIfAbsent(txt(t['visit_id']), () => <dynamic>[]).add(t);
+        }
+        for (final v in list) {
+          if (v is Map) v['_teeth'] = byVisit[txt(v['id'])] ?? <dynamic>[];
+        }
+      }
+    } catch (_) {
+      // لو العمود treated لسه مش موجود أو الجدول مش متاح: الكارت بيشتغل من غيره.
+      try {
+        final ids = [for (final v in list) if (v['id'] != null) txt(v['id'])];
+        final tt = List<dynamic>.from(await sb.from('visit_teeth').select('visit_id, tooth, status, note').inFilter('visit_id', ids));
+        final byVisit = <String, List<dynamic>>{};
+        for (final t in tt) {
+          byVisit.putIfAbsent(txt(t['visit_id']), () => <dynamic>[]).add(t);
+        }
+        for (final v in list) {
+          if (v is Map) v['_teeth'] = byVisit[txt(v['id'])] ?? <dynamic>[];
+        }
+      } catch (_) {}
+    }
+    return list;
   }
 
   @override
@@ -11054,7 +11229,15 @@ class _MyVisitsState extends State<MyVisits> {
             return RefreshIndicator(
               onRefresh: () async => setState(() => f = load()),
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-                for (final v in s.data!) Padding(padding: const EdgeInsets.only(bottom: 10), child: VisitCard(v: v, patientName: txt((sb.auth.currentUser?.userMetadata ?? {})['full_name']))),
+                for (final v in s.data!)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: VisitCard(
+                      v: v,
+                      patientView: true,
+                      patientName: txt((sb.auth.currentUser?.userMetadata ?? {})['full_name']),
+                    ),
+                  ),
               ]),
             );
           },
@@ -11083,7 +11266,8 @@ class _FollowUpsState extends State<FollowUps> {
     final r = await sb
         .from('visits')
         .select('id, follow_up_date, diagnosis, clinic_id, patients(id, full_name, phone)')
-        .gte('follow_up_date', isoDate(from))
+        // بداية اليوم بتوقيت القاهرة، محوّلة UTC — عشان ميعاد بعد نص الليل بشوية مايتقصّش
+        .gte('follow_up_date', from.toUtc().toIso8601String())
         .order('follow_up_date')
         .limit(100);
     return List<dynamic>.from(r);
@@ -11107,7 +11291,9 @@ class _FollowUpsState extends State<FollowUps> {
                     final p = v['patients'];
                     final name = p is Map ? txt(p['full_name']) : '';
                     final phone = p is Map ? txt(p['phone']) : '';
-                    final d = DateTime.parse(txt(v['follow_up_date']));
+                    // dt() بتحوّل لوقت القاهرة المحلي. قبل كده DateTime.parse كانت
+                    // بتقرا UTC، فميعاد ٦:٣٠ م كان بيتحسب على اليوم اللي قبله.
+                    final d = dt(v['follow_up_date']);
                     final diff = DateTime(d.year, d.month, d.day).difference(today).inDays;
                     final label = diff == 0 ? 'النهاردة' : (diff > 0 ? 'بعد ' + diff.toString() + ' يوم' : 'فات ' + (-diff).toString() + ' يوم');
                     final color = diff < 0 ? const Color(0xFFDC2626) : (diff == 0 ? const Color(0xFFEA580C) : const Color(0xFF2563EB));
@@ -11121,7 +11307,7 @@ class _FollowUpsState extends State<FollowUps> {
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text(name, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk)),
-                              Text(txt(v['follow_up_date']) + (txt(v['diagnosis']).isEmpty ? '' : '  •  ' + txt(v['diagnosis'])),
+                              Text(fmtFullYear(v['follow_up_date']) + (txt(v['diagnosis']).isEmpty ? '' : '  •  ' + txt(v['diagnosis'])),
                                   style: TextStyle(color: kMuted), maxLines: 1, overflow: TextOverflow.ellipsis),
                               const SizedBox(height: 6),
                               Container(
@@ -14719,8 +14905,15 @@ Future<Map<String, dynamic>?> myPatientRow(String clinicId) async {
   final uid = sb.auth.currentUser?.id;
   if (uid == null || clinicId.isEmpty) return null;
   try {
-    final r = await sb.from('patients').select('id, full_name').eq('clinic_id', clinicId).eq('user_id', uid).maybeSingle();
-    return r == null ? null : Map<String, dynamic>.from(r as Map);
+    // limit(1) مش maybeSingle: صفين لنفس الحساب في نفس العيادة (بيحصل) كانوا
+    // بيخلّوا maybeSingle يرمي، فالصفحة تفضل فاضية من غير سبب واضح.
+    final rows = List<dynamic>.from(await sb
+        .from('patients')
+        .select('id, full_name')
+        .eq('clinic_id', clinicId)
+        .eq('user_id', uid)
+        .limit(1));
+    return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first as Map);
   } catch (_) {
     return null;
   }
