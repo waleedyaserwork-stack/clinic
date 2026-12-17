@@ -375,6 +375,16 @@ class HomeTopBar extends StatelessWidget {
               child: const ClipOval(child: ClinicLogo(size: 42)),
             ),
             const SizedBox(width: 10),
+            if (gClinicName.trim().isNotEmpty)
+              Flexible(
+                child: Text(
+                  gClinicName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 13.5),
+                ),
+              ),
+            const SizedBox(width: 10),
             const LangToggle(),
             const Spacer(),
             if (extra != null) ...[extra!, const SizedBox(width: 8)],
@@ -1986,7 +1996,7 @@ class _RoleRouterState extends State<RoleRouter> {
       if (clinic == null) throw const _NoClinicError();
     }
     gClinicName = txt(clinic['name']);
-    gClinicLogo = txt(clinic['photo_url']);
+    gClinicLogo = txt(clinic['logo_url']).isNotEmpty ? txt(clinic['logo_url']) : txt(clinic['photo_url']);
     gClinicAddress = txt(clinic['address']);
     gClinicPhone = txt(clinic['phone']);
     gDefaultFee = amt(clinic['default_fee']);
@@ -11868,6 +11878,7 @@ class ProfileEditPage extends StatefulWidget {
 class _ProfileEditPageState extends State<ProfileEditPage> {
   final Map<String, TextEditingController> c = {};
   String photo = '';
+  String logo = '';
   bool busy = false;
   static const fields = [
     ['doctor_name', 'اسم الدكتور (عربي)', 'Doctor name (Arabic)'],
@@ -11894,11 +11905,12 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       c[f[0]] = TextEditingController(text: txt(widget.clinic[f[0]]));
     }
     photo = txt(widget.clinic['photo_url']);
+    logo = txt(widget.clinic['logo_url']);
   }
 
   Future<void> pickPhoto() async {
     try {
-      final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 900, imageQuality: 85);
+      final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 512, imageQuality: 78);
       if (x == null) return;
       setState(() => busy = true);
       final bytes = await x.readAsBytes();
@@ -11916,6 +11928,32 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       }
     } catch (e) {
       if (mounted) toast(context, L('مقدرتش أرفع الصورة: ', "Couldn't upload the photo: ") + e.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> pickLogo() async {
+    try {
+      final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 512, imageQuality: 78);
+      if (x == null) return;
+      setState(() => busy = true);
+      final bytes = await x.readAsBytes();
+      final path = widget.clinic['id'].toString() + '/logo.jpg';
+      await sb.storage.from('clinic-photos').uploadBinary(path, bytes,
+          fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
+      final url = sb.storage.from('clinic-photos').getPublicUrl(path) + '?v=' + DateTime.now().millisecondsSinceEpoch.toString();
+      _signedCache.clear();
+      _signedExpiry.clear();
+      await sb.from('clinics').update({'logo_url': url}).eq('id', widget.clinic['id']);
+      widget.clinic['logo_url'] = url;
+      gClinicLogo = url;
+      if (mounted) {
+        setState(() => logo = url);
+        toast(context, L('اترفع لوجو العيادة ✅', 'Clinic logo uploaded ✅'));
+      }
+    } catch (e) {
+      if (mounted) toast(context, L('مقدرتش أرفع اللوجو: ', "Couldn't upload the logo: ") + e.toString());
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -11940,6 +11978,7 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       await sb.from('clinics').update(upd).eq('id', widget.clinic['id']);
       widget.clinic.addAll(upd);
       gClinicName = txt(widget.clinic['name']);
+      if (txt(widget.clinic['logo_url']).isNotEmpty) gClinicLogo = txt(widget.clinic['logo_url']);
       gClinicAddress = txt(widget.clinic['address']);
       gClinicPhone = txt(widget.clinic['phone']);
       gDefaultFee = amt(widget.clinic['default_fee']);
@@ -11987,6 +12026,37 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
           ),
           const SizedBox(height: 6),
           Center(child: Text(L('اضغط على الكاميرا لرفع صورتك', 'Tap the camera to upload your photo'), style: TextStyle(color: kMuted, fontSize: 12.5))),
+          const SizedBox(height: 16),
+          Center(
+            child: Column(children: [
+              Stack(children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(22),
+                  child: SizedBox(
+                    width: 96,
+                    height: 96,
+                    child: logo.isEmpty
+                        ? Container(color: kSoft, child: const Icon(Icons.storefront_rounded, color: kPrimary, size: 38))
+                        : ClinicPhoto(logo, width: 96, height: 96, fallback: () => Container(color: kSoft, child: const Icon(Icons.storefront_rounded, color: kPrimary, size: 38))),
+                  ),
+                ),
+                PositionedDirectional(
+                  end: 0,
+                  bottom: 0,
+                  child: GestureDetector(
+                    onTap: busy ? null : pickLogo,
+                    child: Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(color: kPrimary, shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 3)),
+                      child: const Icon(Icons.image_rounded, color: Colors.white, size: 16),
+                    ),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              Text(L('لوجو العيادة — بيظهر في كل شاشات التطبيق', 'Clinic logo - shows across the app'), style: TextStyle(color: kMuted, fontSize: 12.5)),
+            ]),
+          ),
           const SizedBox(height: 14),
           Panel(
             child: Column(children: [
