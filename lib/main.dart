@@ -603,10 +603,13 @@ class ClinicLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (gClinicLogo.isEmpty) return LogoMark(size: size);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(size * 0.26),
-      child: ClinicPhoto(gClinicLogo, width: size, height: size, fallback: () => LogoMark(size: size)),
-    );
+    /* اللوجو بقى في bucket عام (clinic-logo) فبيتحمّل بالرابط مباشرة.
+       صور العيادة القديمة على clinic-photos الخاص لسه بتحتاج رابط موقّع. */
+    final img = isClinicPhoto(gClinicLogo)
+        ? ClinicPhoto(gClinicLogo, width: size, height: size, fallback: () => LogoMark(size: size))
+        : Image.network(gClinicLogo,
+            width: size, height: size, fit: BoxFit.cover, errorBuilder: (_, __, ___) => LogoMark(size: size));
+    return ClipRRect(borderRadius: BorderRadius.circular(size * 0.26), child: img);
   }
 }
 
@@ -2117,6 +2120,9 @@ String subPriceLine(Map clinic) {
   return L('السعر: ' + money(price) + ' لمدة ' + '$months' + ' شهر',
       'Price: ' + money(price) + ' for $months month(s)');
 }
+String subDaysLeftTxt(int d) => d == 1
+    ? L('باقي يوم واحد', '1 day left')
+    : (d == 2 ? L('باقي يومين', '2 days left') : L('باقي ' + '$d' + ' أيام', '$d days left'));
 // Subscription: the clinic's paid-until date (null = not set up / no lock).
 DateTime? gPaidUntil;
 // Platform owner: the only role that confirms subscription payments.
@@ -6055,7 +6061,10 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
       appBar: AppBar(
         title: Text(L('الاشتراك والتجديد', 'Subscription and renewal'), style: const TextStyle(fontWeight: FontWeight.w700)),
         backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
-      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
         Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Icon(active ? Icons.verified_rounded : Icons.lock_clock_rounded, color: active ? const Color(0xFF16A34A) : kAmber),
@@ -6063,8 +6072,7 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
             Expanded(
               child: Text(
                 active
-                    ? L('الاشتراك شغال لحد ' + gPaidUntil!.toIso8601String().split('T').first,
-                        'Active until ' + gPaidUntil!.toIso8601String().split('T').first)
+                    ? L('الاشتراك شغال لحد ' + fmtDay(gPaidUntil!), 'Active until ' + fmtDay(gPaidUntil!))
                     : L('الاشتراك مش شغال', 'The subscription is not active'),
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk),
               ),
@@ -6072,7 +6080,7 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
           ]),
           if (active && gDaysLeft > 0 && gDaysLeft <= 14) ...[
             const SizedBox(height: 6),
-            Text(L('باقي $gDaysLeft يوم', '$gDaysLeft day(s) left'), style: const TextStyle(color: kAmber, fontSize: 12.5, fontWeight: FontWeight.w700)),
+            Text(subDaysLeftTxt(gDaysLeft), style: const TextStyle(color: kAmber, fontSize: 12.5, fontWeight: FontWeight.w700)),
           ],
           const SizedBox(height: 10),
           Row(children: [
@@ -6151,7 +6159,9 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => RenewalRequestsPage(clinic: widget.clinic))),
           child: Text(L('صفحة طلبات التجديد وصور التحويل', 'Renewal requests and transfer photos'), style: const TextStyle(fontSize: 12.5)),
         ),
-      ]),
+          ]),
+        ),
+      ),
     );
   }
 }
