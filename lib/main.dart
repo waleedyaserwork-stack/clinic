@@ -14171,6 +14171,108 @@ class _OrthoDuesPageState extends State<OrthoDuesPage> {
     if (mounted) setState(() => f = load());
   }
 
+  Future<void> edit(Map r) async {
+    final amtCtl = TextEditingController(text: amt(r['amount']).toStringAsFixed(amt(r['amount']) % 1 == 0 ? 0 : 2));
+    final whyCtl = TextEditingController();
+    DateTime due = dt(r['due_on']);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: mat.Text(L('تعديل القسط ${txt(r['seq'])}', 'Edit installment ${txt(r['seq'])}')),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              TextField(controller: amtCtl, keyboardType: TextInputType.number, decoration: deco(L('المبلغ', 'Amount'), Icons.payments_outlined)),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: mat.Text(L('الاستحقاق: ', 'Due: ') + DateFormat('d MMMM y', loc).format(due), style: TextStyle(color: kMuted, fontSize: 12.5))),
+                TextButton.icon(
+                  onPressed: () async {
+                    final picked = await showDatePicker(context: ctx, initialDate: due, firstDate: DateTime(2020), lastDate: DateTime(2100));
+                    if (picked != null) setD(() => due = picked);
+                  },
+                  icon: const Icon(Icons.event_rounded, size: 18),
+                  label: mat.Text(L('غيّر التاريخ', 'Change date')),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              TextField(controller: whyCtl, decoration: deco(L('السبب (مطلوب)', 'Reason (required)'), Icons.notes_rounded)),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('حفظ', 'Save'))),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    if (whyCtl.text.trim().isEmpty) {
+      toast(context, L('اكتب سبب التعديل الأول.', 'Write the reason first.'));
+      return;
+    }
+    final newAmt = double.tryParse(amtCtl.text.trim().replaceAll(',', '.')) ?? amt(r['amount']);
+    try {
+      await sb.rpc('edit_installment', params: {
+        'p_installment_id': r['id'],
+        'p_amount': newAmt,
+        'p_due_on': isoDate(due),
+        'p_reason': whyCtl.text.trim(),
+      });
+      if (mounted) toast(context, L('اتحفظ التعديل ✅', 'Saved ✅'));
+    } catch (x) {
+      final m = x.toString();
+      if (mounted) {
+        toast(context, m.contains('reason_required')
+            ? L('السبب مطلوب.', 'Reason is required.')
+            : m.contains('below what was already paid')
+                ? L('المبلغ الجديد أقل من اللي اتدفع بالفعل.', 'The new amount is below what was already paid.')
+                : L('مقدرتش أحفظ التعديل: ', 'Could not save: ') + m);
+      }
+    }
+    if (mounted) setState(() => f = load());
+  }
+
+  Future<void> waive(Map r, {bool undo = false}) async {
+    final whyCtl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: mat.Text(undo ? L('تراجع عن إعفاء القسط ${txt(r['seq'])}', 'Un-waive installment ${txt(r['seq'])}') : L('إعفاء القسط ${txt(r['seq'])}', 'Waive installment ${txt(r['seq'])}')),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          mat.Text(
+            undo
+                ? L('القسط هيرجع مستحق تاني.', 'The installment becomes due again.')
+                : L('القسط هيتشال من المستحق، والسبب هيفضل مسجل.', 'The installment leaves the amount due; the reason stays on record.'),
+            style: TextStyle(color: kMuted, fontSize: 12.5),
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: whyCtl, decoration: deco(L('السبب (مطلوب)', 'Reason (required)'), Icons.notes_rounded)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('تأكيد', 'Confirm'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    if (whyCtl.text.trim().isEmpty) {
+      toast(context, L('اكتب السبب الأول.', 'Write the reason first.'));
+      return;
+    }
+    try {
+      await sb.rpc('waive_installment', params: {
+        'p_installment_id': r['id'],
+        'p_reason': whyCtl.text.trim(),
+        'p_undo': undo,
+      });
+      if (mounted) toast(context, undo ? L('القسط رجع مستحق ✅', 'Installment is due again ✅') : L('القسط اتعفى ✅', 'Installment waived ✅'));
+    } catch (x) {
+      if (mounted) toast(context, L('مقدرتش أنفذ: ', 'Could not apply: ') + x.toString());
+    }
+    if (mounted) setState(() => f = load());
+  }
+
   void remind(Map r) {
     final name = txt(r['full_name']);
     final phone = waPhone(txt(r['phone']));
@@ -14189,8 +14291,17 @@ class _OrthoDuesPageState extends State<OrthoDuesPage> {
     final pid = txt(r['patient_id']);
     final cid = txt(r['case_id']);
     final n = caseCounts[cid] ?? 0;
-    final chipColor = late ? const Color(0xFFDC2626) : (daysLate >= -7 ? kAmber : const Color(0xFF16A34A));
-    final chipText = late ? L('متأخر $daysLate يوم', 'Late $daysLate d') : L('بعد ${-daysLate} يوم', 'In ${-daysLate} d');
+    final waived = txt(r['status']) == 'waived';
+    final chipColor = waived
+        ? kMuted
+        : late
+            ? const Color(0xFFDC2626)
+            : (daysLate >= -7 ? kAmber : const Color(0xFF16A34A));
+    final chipText = waived
+        ? L('معفي', 'Waived')
+        : late
+            ? L('متأخر $daysLate يوم', 'Late $daysLate d')
+            : L('بعد ${-daysLate} يوم', 'In ${-daysLate} d');
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Panel(
@@ -14213,12 +14324,38 @@ class _OrthoDuesPageState extends State<OrthoDuesPage> {
           const SizedBox(height: 10),
           Wrap(spacing: 8, runSpacing: 8, children: [
             FilledButton.icon(
-              onPressed: rem > 0.009 ? () => collect(r) : null,
+              onPressed: (!waived && rem > 0.009) ? () => collect(r) : null,
               icon: const Icon(Icons.payments_rounded, size: 18),
               label: mat.Text(rem > 0.009 ? L('تحصيل قسط', 'Collect') : L('متسدد', 'Paid')),
             ),
-            OutlinedButton.icon(onPressed: () => remind(r), icon: const Icon(Icons.chat_rounded, size: 18), label: mat.Text(L('تذكير واتساب', 'WhatsApp'))),
+            OutlinedButton.icon(
+              onPressed: (!waived && rem > 0.009) ? () => remind(r) : null,
+              icon: const Icon(Icons.chat_rounded, size: 18),
+              label: mat.Text(L('تذكير واتساب', 'WhatsApp')),
+            ),
+            OutlinedButton.icon(
+              onPressed: waived ? null : () => edit(r),
+              icon: const Icon(Icons.edit_calendar_rounded, size: 18),
+              label: mat.Text(L('تعديل', 'Edit')),
+            ),
+            TextButton.icon(
+              onPressed: () => waive(r, undo: waived),
+              icon: Icon(waived ? Icons.undo_rounded : Icons.block_rounded, size: 18),
+              label: mat.Text(waived ? L('تراجع عن الإعفاء', 'Un-waive') : L('إعفاء', 'Waive')),
+            ),
           ]),
+          if (r['months_assumed'] == true)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                decoration: BoxDecoration(color: kAmber.withAlpha(24), borderRadius: BorderRadius.circular(10)),
+                child: mat.Text(
+                  L('عدد الشهور مفترض ١٢ — عدّله من ملف الحالة عشان الأقساط تبقى مضبوطة.', 'Month count is assumed 12 - fix it in the case file so the installments are right.'),
+                  style: TextStyle(color: kAmber, fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
           const SizedBox(height: 6),
           mat.Text(L('قسط ${txt(r['seq'])} من $n  •  ${money(amt(r['paid_amount']))} اتدفع من ${money(amt(r['amount']))}', 'Installment ${txt(r['seq'])} of $n  •  ${money(amt(r['paid_amount']))} paid of ${money(amt(r['amount']))}'), style: TextStyle(color: kMuted, fontSize: 11.5)),
         ]),
@@ -14260,20 +14397,22 @@ class _OrthoDuesPageState extends State<OrthoDuesPage> {
             final patientRemaining = <String, double>{};
             final caseCounts = <String, int>{};
             for (final r in rows) {
+              if (txt(r['status']) == 'waived') continue;
               final pid = txt(r['patient_id']);
               patientRemaining[pid] = (patientRemaining[pid] ?? 0) + remaining(r);
               final cid = txt(r['case_id']);
               caseCounts[cid] = (caseCounts[cid] ?? 0) + 1;
             }
             double sumOf(Iterable<Map<String, dynamic>> l) => l.fold(0.0, (a, r) => a + remaining(r));
-            final lateRows = rows.where(isLate).toList();
-            final weekRows = rows.where((r) {
+            final active = rows.where((r) => txt(r['status']) != 'waived').toList();
+            final lateRows = active.where(isLate).toList();
+            final weekRows = active.where((r) {
               if (isLate(r)) return false;
               final due = dt(r['due_on']);
               final diff = DateTime(due.year, due.month, due.day).difference(_today).inDays;
               return diff >= 0 && diff <= 7;
             }).toList();
-            final nextRows = rows.where((r) => !isLate(r)).toList();
+            final nextRows = active.where((r) => !isLate(r)).toList();
             final shown = mode == 'late' ? lateRows : mode == 'week' ? weekRows : mode == 'next' ? nextRows : rows;
             return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
               Row(children: [
@@ -14281,7 +14420,7 @@ class _OrthoDuesPageState extends State<OrthoDuesPage> {
                 const SizedBox(width: 8),
                 Expanded(child: _kpi(L('الأسبوع', 'This week'), money(sumOf(weekRows)), kAmber, weekRows.length)),
                 const SizedBox(width: 8),
-                Expanded(child: _kpi(L('إجمالي المستحق', 'Total due'), money(sumOf(rows)), kPrimaryDark, rows.length)),
+                Expanded(child: _kpi(L('إجمالي المستحق', 'Total due'), money(sumOf(active)), kPrimaryDark, active.length)),
               ]),
               const SizedBox(height: 12),
               Wrap(spacing: 8, runSpacing: 8, children: [
