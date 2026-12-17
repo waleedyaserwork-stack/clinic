@@ -13825,10 +13825,17 @@ class _StockPageState extends State<StockPage> {
     reload();
   }
 
+  /* عملية شراء بنفس شكل «صنف جديد»: شرائح تصنيف، الاسم، الوحدة، الكمية، حد التنبيه.
+     والشراء بيزوّد المخزون تلقائي:
+     - الصنف موجود بنفس الاسم -> بنزوّد كميته.
+     - مش موجود -> بنعمله صنف جديد بالوحدة والحد الأدنى اللي اتكتبوا هنا، وبعدين بنزوّده.
+     يعني مفيش حد بيكتب نفس الرقم في مكانين. */
   Future<void> addPurchase(List<dynamic> items) async {
-    Map? item;
-    final title = TextEditingController();
+    Map? item; // الصنف المختار من الموجود
+    final name = TextEditingController();
+    final unit = TextEditingController();
     final qty = TextEditingController(text: '1');
+    final min = TextEditingController();
     final amount = TextEditingController();
     final supplier = TextEditingController();
     final ok = await showDialog<bool>(
@@ -13838,25 +13845,48 @@ class _StockPageState extends State<StockPage> {
           title: mat.Text(L('عملية شراء', 'New purchase')),
           content: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              if (items.isNotEmpty) ...[
-                mat.Text(L('من المخزون (اختياري، بيزوّد الكمية):', 'From stock (optional, adds to quantity):'), style: TextStyle(color: kMuted, fontSize: 12.5)),
-                const SizedBox(height: 6),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  for (final it in items)
-                    ChoiceChip(
-                      label: mat.Text(txt(it['name'])),
-                      selected: item != null && item!['id'] == it['id'],
-                      onSelected: (v) => setD(() {
-                        item = v ? it as Map : null;
-                        if (v) title.text = txt(it['name']);
-                      }),
-                    ),
-                ]),
-                const SizedBox(height: 10),
-              ],
-              TextField(controller: title, decoration: deco(L('اسم المشتريات', 'What was bought'), Icons.shopping_bag_outlined)),
+              mat.Text(L('ضغطة واحدة تملّي الصنف:', 'One tap fills it in:'), style: TextStyle(color: kMuted, fontSize: 12.5)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                // أصناف المخزون الأول (شراء متكرر = ضغطة)، وبعدها الأصناف الشائعة.
+                for (final it in items)
+                  ChoiceChip(
+                    label: mat.Text(txt(it['name']), style: const TextStyle(fontSize: 12)),
+                    selected: item != null && item!['id'] == it['id'],
+                    onSelected: (v) => setD(() {
+                      item = v ? Map<String, dynamic>.from(it as Map) : null;
+                      if (v) {
+                        name.text = txt(it['name']);
+                        unit.text = txt(it['unit']);
+                        min.text = amt(it['min_qty']) > 0 ? num2(it['min_qty']) : '';
+                      }
+                    }),
+                  ),
+                for (final c in kCommonItems)
+                  ActionChip(
+                    label: mat.Text(c[0], style: const TextStyle(fontSize: 12)),
+                    onPressed: () => setD(() {
+                      item = null;
+                      name.text = c[0];
+                      unit.text = c[1];
+                    }),
+                  ),
+              ]),
+              const SizedBox(height: 12),
+              TextField(
+                controller: name,
+                decoration: deco(L('اسم الصنف (مثلا: بنج، قفازات)', 'Item name'), Icons.inventory_2_outlined),
+                onChanged: (_) => setD(() {
+                  // لو الاسم اتغير بإيده، مبقاش هو الصنف المختار
+                  if (item != null && txt(item!['name']) != _.trim()) item = null;
+                }),
+              ),
               const SizedBox(height: 10),
-              TextField(controller: qty, keyboardType: TextInputType.number, decoration: deco(L('الكمية', 'Quantity'), Icons.numbers_rounded)),
+              TextField(controller: unit, decoration: deco(L('الوحدة (علبة، قطعة...)', 'Unit'), Icons.straighten_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: qty, keyboardType: TextInputType.number, decoration: deco(L('الكمية اللي اشتريتها', 'Quantity bought'), Icons.numbers_rounded)),
+              const SizedBox(height: 10),
+              TextField(controller: min, keyboardType: TextInputType.number, decoration: deco(L('نبهني لو قلّ عن (فاضي = تلقائي)', 'Warn me below (empty = auto)'), Icons.notifications_active_outlined)),
               const SizedBox(height: 10),
               TextField(controller: amount, keyboardType: TextInputType.number, decoration: deco(L('إجمالي المبلغ المدفوع', 'Total paid'), Icons.payments_outlined)),
               const SizedBox(height: 10),
@@ -13868,15 +13898,53 @@ class _StockPageState extends State<StockPage> {
       ),
     );
     if (ok != true) return;
+    final nm = name.text.trim();
     final a = double.tryParse(amount.text.trim().replaceAll(',', '.')) ?? 0;
     final q = double.tryParse(qty.text.trim().replaceAll(',', '.')) ?? 0;
-    if (title.text.trim().isEmpty || a <= 0) {
-      if (mounted) toast(context, L('اكتب الاسم والمبلغ صح', 'Enter a name and a valid amount'));
+    if (nm.isEmpty || a <= 0 || q <= 0) {
+      if (mounted) toast(context, L('اكتب الاسم والكمية والمبلغ صح', 'Enter a name, a quantity and a valid amount'));
       return;
     }
     try {
-      await sb.from('purchases').insert({'clinic_id': widget.clinicId, 'item_id': item?['id'], 'title': title.text.trim(), 'qty': q, 'amount': a, 'supplier': supplier.text.trim().isEmpty ? null : supplier.text.trim(), 'bought_on': isoDate(DateTime.now())});
-      if (item != null && q > 0) await sb.from('stock_items').update({'qty': amt(item!['qty']) + q}).eq('id', item!['id']);
+      // نفس الاسم = نفس الصنف، حتى لو مش مختار من الشرائح.
+      Map? target = item;
+      if (target == null) {
+        for (final it in items) {
+          if (txt(it['name']).trim() == nm) {
+            target = Map<String, dynamic>.from(it as Map);
+            break;
+          }
+        }
+      }
+      var mn = double.tryParse(min.text.trim().replaceAll(',', '.'));
+      if (mn == null || mn <= 0) {
+        final calc = (q * 0.2).roundToDouble();
+        mn = q <= 0 ? 0 : (calc < 1 ? 1 : calc);
+      }
+      if (target == null) {
+        final created = await sb.from('stock_items').insert({
+          'clinic_id': widget.clinicId,
+          'name': nm,
+          'unit': unit.text.trim(),
+          'qty': 0,
+          'min_qty': mn,
+        }).select('id, name, unit, qty, min_qty').single();
+        target = Map<String, dynamic>.from(created as Map);
+      }
+      await sb.from('purchases').insert({
+        'clinic_id': widget.clinicId,
+        'item_id': target['id'],
+        'title': nm,
+        'qty': q,
+        'amount': a,
+        'supplier': supplier.text.trim().isEmpty ? null : supplier.text.trim(),
+        'bought_on': isoDate(DateTime.now()),
+      });
+      // المخزون بيزيد في مكان واحد بس: من هنا.
+      await sb.from('stock_items').update({'qty': amt(target['qty']) + q}).eq('id', target['id']);
+      if (mounted) {
+        toast(context, L('اتسجل الشراء، والمخزون بقى ${num2(amt(target['qty']) + q)} ${txt(target['unit'])}', 'Purchase saved. Stock is now ${num2(amt(target['qty']) + q)}'));
+      }
     } catch (e) {
       err(e);
     }
