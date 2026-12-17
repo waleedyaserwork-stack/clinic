@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'platform/web_bridge.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/material.dart' as mat;
 import 'package:image_picker/image_picker.dart';
@@ -1564,6 +1565,7 @@ class AuthPage extends StatefulWidget {
 }
 
 class _AuthPageState extends State<AuthPage> {
+  bool? installIOS;   // null = لسه محددناش، بنختار حسب الجهاز
   bool signup = false, busy = false, hide = true;
   final idCtl = TextEditingController(),
       pass = TextEditingController(),
@@ -1699,6 +1701,11 @@ class _AuthPageState extends State<AuthPage> {
                   onPressed: () => setState(() => signup = !signup),
                   child: Text(signup ? 'عندي حساب، تسجيل دخول' : 'مريض جديد؟ سجل هنا'),
                 ),
+                const SizedBox(height: 14),
+                _InstallGuide(
+                  ios: installIOS ?? (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.macOS),
+                  onPick: (v) => setState(() => installIOS = v),
+                ),
               ]),
             ),
           ),
@@ -1707,6 +1714,87 @@ class _AuthPageState extends State<AuthPage> {
 }
 
 // ---------------- states while loading the clinic ----------------
+// ---------------- التثبيت والتعليمات ----------------
+// تاب على شاشة الدخول: خطوات تثبيت التطبيق على الأندرويد والآيفون، بكلام بسيط
+// وبنفس التفصيل للاتنين. بيفتح على نوع الجهاز اللي فاتح منه تلقائيًا.
+class _InstallGuide extends StatelessWidget {
+  final bool ios;
+  final ValueChanged<bool> onPick;
+  const _InstallGuide({required this.ios, required this.onPick});
+
+  Widget _step(int n, String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 9),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: kPrimary.withAlpha(30), shape: BoxShape.circle),
+            child: Text('$n', style: const TextStyle(color: kPrimary, fontSize: 12, fontWeight: FontWeight.w800)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text(text, style: TextStyle(color: kInk, height: 1.5, fontSize: 13))),
+        ]),
+      );
+
+  Widget _tab(String label, bool active, VoidCallback onTap) => Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            decoration: BoxDecoration(
+              color: active ? kPrimary : kChip,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Center(
+              child: Text(label,
+                  style: TextStyle(color: active ? Colors.white : kMuted, fontWeight: FontWeight.w800, fontSize: 13)),
+            ),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) => Panel(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('التثبيت والتعليمات', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: kInk)),
+          const SizedBox(height: 4),
+          Text('ثبّت التطبيق على شاشة موبايلك عشان يفتح بضغطة واحدة وتوصلك التذكيرات.',
+              style: TextStyle(color: kMuted, fontSize: 12, height: 1.4)),
+          const SizedBox(height: 12),
+          Row(children: [
+            _tab('آيفون', ios, () => onPick(true)),
+            const SizedBox(width: 8),
+            _tab('أندرويد', !ios, () => onPick(false)),
+          ]),
+          const SizedBox(height: 14),
+          if (ios) ...[
+            _step(1, 'افتح موقع العيادة من متصفح Safari — مش كروم.'),
+            _step(2, 'دوس زر المشاركة: المربع اللي فيه سهم طالع لفوق، تحت في وسط الشاشة.'),
+            _step(3, 'انزل في القايمة اللي ظهرت واختار «إضافة إلى الشاشة الرئيسية».'),
+            _step(4, 'دوس «إضافة» فوق على اليمين.'),
+            _step(5, 'اقفل Safari وافتح التطبيق من الأيقونة الجديدة اللي على شاشتك.'),
+            _step(6, 'دوس «تفعيل الإشعارات» مرة واحدة، ووافق على الإشعارات.'),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(10)),
+              child: Text('الإشعارات على الآيفون محتاجة iOS 16.4 أو أحدث.',
+                  style: TextStyle(color: kAmber, fontSize: 12, fontWeight: FontWeight.w700)),
+            ),
+          ] else ...[
+            _step(1, 'افتح موقع العيادة من متصفح كروم.'),
+            _step(2, 'دوس النقط التلاتة فوق على اليمين.'),
+            _step(3, 'اختار «تثبيت التطبيق» — أو «إضافة إلى الشاشة الرئيسية» لو ظهرت بالاسم ده.'),
+            _step(4, 'دوس «تثبيت».'),
+            _step(5, 'افتح التطبيق من الأيقونة اللي اتضافت على شاشتك.'),
+            _step(6, 'دوس «تفعيل الإشعارات» مرة واحدة، ووافق على الإشعارات.'),
+          ],
+        ]),
+      );
+}
+
 class _NoSessionError implements Exception {
   const _NoSessionError();
 }
