@@ -2389,12 +2389,23 @@ class _SecretaryHomeState extends State<SecretaryHome> {
       chair = c == null ? 0 : amt(c['chair_minute_cost']);
     } catch (_) {}
 
+    /* الرقم الواحد بتاع «إيراد النهاردة»: من السيرفر (clinic_period_totals) — نفس
+       الدالة اللي شاشة الإقفال والحسابات بتستخدمها. مش بنجمع في الواجهة تاني. */
+    Map<String, dynamic> period = {};
+    try {
+      final pr = await sb.rpc('clinic_period_totals', params: {'p_clinic': cid});
+      if (pr is Map) period = Map<String, dynamic>.from(pr);
+    } catch (_) {}
+    if (period['total'] != null) collected = amt(period['total']);
+
     return {
       'appts': appts,
       'patients': (pats as List).length,
       'monthVisits': (vis as List).length,
       'days': days,
       'collected': collected,
+      'periodStart': txt(period['period_start']),
+      'legacyMoney': amt(period['legacy_visits']) + amt(period['legacy_charges']),
       'top': top.take(4).toList(),
       'expToday': expToday,
       'opening': opening,
@@ -2632,8 +2643,19 @@ class _SecretaryHomeState extends State<SecretaryHome> {
                 pair(
                   tile(L('كل المرضى', 'Total patients'), d['patients'].toString(), Icons.groups_rounded, kPrimary,
                       () => go(Scaffold(body: PatientsTab(clinicId: cid)))),
-                  tile(L('تحصيل النهاردة', 'Collected today'), money(d['collected']), Icons.account_balance_wallet_rounded, const Color(0xFF16A34A),
-                      () => go(MyPayments(clinicId: cid))),
+                  tile(L('إيراد النهاردة', 'Revenue today'), money(d['collected']), Icons.account_balance_wallet_rounded, const Color(0xFF16A34A),
+                      () => go(DayClosingPage(clinicId: cid))),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2, bottom: 6, right: 4),
+                  child: Text(
+                    L('من آخر إقفال', 'Since last closing') +
+                        (DateTime.tryParse(txt(d['periodStart'])) == null
+                            ? ''
+                            : ' — ' + DateFormat('d MMMM, h:mm a', loc).format(DateTime.parse(txt(d['periodStart'])).toLocal())) +
+                        (amt(d['legacyMoney']) > 0 ? L('  •  منها ${money(d['legacyMoney'])} كشوف وبنود قديمة', '') : ''),
+                    style: TextStyle(color: kMuted, fontSize: 11.5),
+                  ),
                 ),
                 drawerCard(d),
                 const SizedBox(height: 12),
@@ -3099,8 +3121,21 @@ class _MyPaymentsState extends State<MyPayments> {
         : period == 'q3'
             ? DateTime(n.year, n.month - 2, 1)
             : DateTime(2020, 1, 1);
+    try {
+      final to = DateTime(n.year, n.month, n.day);
+      final r = await sb.rpc('clinic_range_totals', params: {
+        'p_clinic': widget.clinicId,
+        'p_from': isoDate(from),
+        'p_to': isoDate(to),
+      });
+      _clinicTotal = r is Map ? amt(r['total']) : 0;
+    } catch (_) {
+      _clinicTotal = 0;
+    }
     return secretaryPayments(from);
   }
+
+  double _clinicTotal = 0;
 
   String get periodName => period == 'month' ? L('الشهر', 'This month') : period == 'q3' ? L('آخر ٣ شهور', 'Last 3 months') : L('الكل', 'All');
 
@@ -3120,7 +3155,32 @@ class _MyPaymentsState extends State<MyPayments> {
             return RefreshIndicator(
               onRefresh: () async => setState(() => f = load()),
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-                Panel(child: Row(children: [mat.Text(periodName, style: const TextStyle(fontWeight: FontWeight.w700)), const Spacer(), mat.Text(money(total), style: const TextStyle(fontWeight: FontWeight.w800, color: kPrimary, fontSize: 18))])),
+                Panel(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      mat.Text(L('تحصيلاتي — اللي سجلته أنا', 'Mine - recorded by me'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                      const Spacer(),
+                      mat.Text(periodName, style: TextStyle(color: kMuted, fontSize: 11.5)),
+                    ]),
+                    const SizedBox(height: 4),
+                    mat.Text(money(total), style: const TextStyle(fontWeight: FontWeight.w900, color: kPrimary, fontSize: 22)),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(12)),
+                      child: Row(children: [
+                        Expanded(
+                          child: mat.Text(L('إيراد العيادة (كل الفلوس)', 'Clinic revenue (everything)'),
+                              style: TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w700)),
+                        ),
+                        mat.Text(money(_clinicTotal), style: TextStyle(color: kInk, fontWeight: FontWeight.w800, fontSize: 15)),
+                      ]),
+                    ),
+                    const SizedBox(height: 4),
+                    mat.Text(L('الرقمين مقصودين يختلفوا: «تحصيلاتي» اللي سجلته أنت، و«إيراد العيادة» كل الفلوس.', 'The two differ on purpose: mine is what you recorded, clinic revenue is everything.'),
+                        style: TextStyle(color: kMuted, fontSize: 11)),
+                  ]),
+                ),
                 const SizedBox(height: 10),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   for (final k in const ['month', 'q3', 'all'])
