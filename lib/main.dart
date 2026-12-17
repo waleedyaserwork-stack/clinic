@@ -1611,6 +1611,10 @@ class _OtherClinicError implements Exception {
   const _OtherClinicError();
 }
 
+class _NoFileError implements Exception {
+  const _NoFileError();
+}
+
 class _NoPhoneError implements Exception {
   const _NoPhoneError();
 }
@@ -1639,6 +1643,12 @@ class _NoClinicScreenState extends State<_NoClinicScreen> {
       case 'no_phone':
         return L('مفيش رقم موبايل على حسابك، فمقدرناش نعملك ملف في العيادة.\nسجّل حساب جديد برقم موبايلك، أو كلّم العيادة.',
             "Your account has no phone number, so a clinic file couldn't be created.\nSign up again with your phone number, or contact the clinic.");
+      case 'no_file':
+        return L('مفيش ملف ليك في العيادة بالرقم ده.\nكلّم العيادة عشان يعملولك ملف برقمك، وبعدها ادخل تاني.',
+            'There is no clinic file with your number yet.\nAsk the clinic to create your file, then sign in again.');
+      case 'phone_taken':
+        return L('رقمك مربوط بحساب تاني في العيادة.\nكلّم العيادة عشان يظبطوا الموضوع.',
+            'Your number is linked to another account in the clinic.\nPlease contact the clinic.');
       default:
         return L('مقدرناش نربط حسابك بالعيادة دلوقتي.\nجرّب تاني، ولو المشكلة كملت كلّم العيادة.',
             "We couldn't link your account to the clinic right now.\nTry again, and contact the clinic if it keeps happening.");
@@ -1661,6 +1671,12 @@ class _NoClinicScreenState extends State<_NoClinicScreen> {
       } else if (s.contains('other_clinic')) {
         m = L('حسابك مربوط بعيادة تانية، ومينفعش ينقل من هنا.',
             "Your account is linked to another clinic and can't be moved here.");
+      } else if (s.contains('no_file')) {
+        m = L('مفيش ملف ليك في العيادة بالرقم ده. كلّم العيادة عشان يعملولك ملف.',
+            'There is no clinic file with your number yet. Ask the clinic to create your file.');
+      } else if (s.contains('phone_taken')) {
+        m = L('رقمك مربوط بحساب تاني في العيادة. كلّم العيادة.',
+            'Your number is linked to another account in the clinic. Please contact the clinic.');
       } else if (s.contains('not_signed_in')) {
         m = L('سجّل دخول تاني.', 'Please sign in again.');
       } else {
@@ -1753,6 +1769,8 @@ class _RoleRouterState extends State<RoleRouter> {
         if (s.contains('staff_account')) throw const _StaffNoClinicError();
         if (s.contains('other_clinic')) throw const _OtherClinicError();
         if (s.contains('no_phone') || s.contains('bad_phone')) throw const _NoPhoneError();
+        if (s.contains('no_file')) throw const _NoFileError();
+        if (s.contains('phone_taken')) throw const _NoFileError();
         throw const _NoClinicError(); // خطأ مؤقت: الشاشة بتدي زرار محاولة تاني
       }
       try {
@@ -1808,6 +1826,7 @@ class _RoleRouterState extends State<RoleRouter> {
             if (e is _StaffNoClinicError) return _NoClinicScreen(onRetry: _reload, reason: 'staff');
             if (e is _OtherClinicError) return _NoClinicScreen(onRetry: _reload, reason: 'other_clinic');
             if (e is _NoPhoneError) return _NoClinicScreen(onRetry: _reload, reason: 'no_phone');
+            if (e is _NoFileError) return _NoClinicScreen(onRetry: _reload, reason: 'no_file');
             if (e is _NoClinicError) return _NoClinicScreen(onRetry: _reload);
             return Scaffold(
               appBar: pageBar(context, 'العيادة'),
@@ -10446,7 +10465,7 @@ class _PatientHomeState extends State<PatientHome> {
     if (askedIntake) return;
     askedIntake = true;
     try {
-      final me = await sb.from('patients').select('id').eq('clinic_id', widget.clinic['id'].toString()).limit(1).maybeSingle();
+      final me = await myPatientRow(widget.clinic['id'].toString());
       if (me == null) return;
       final row = await sb.from('patient_intake').select('id').eq('patient_id', me['id']).maybeSingle();
       if (row != null || !mounted) return;
@@ -10457,8 +10476,14 @@ class _PatientHomeState extends State<PatientHome> {
 
   Future<Map<String, dynamic>> load() async {
     final now = DateTime.now().toUtc().toIso8601String();
-    final next = await sb.from('appointments').select().eq('status', 'booked').gte('starts_at', now).order('starts_at').limit(1);
-    final last = await sb.from('visits').select('*, prescription_items(*)').order('visit_date', ascending: false).limit(1);
+    // مريض واحد بس: «ميعادي الجاي» و«آخر زيارة» بتاعته هو، مش أول صف في العيادة.
+    final me = await myPatientRow(widget.clinic['id'].toString());
+    final pid = me == null ? '' : txt(me['id']);
+    if (pid.isEmpty) {
+      return {'next': <dynamic>[], 'last': <dynamic>[]}; // مش مربوط: مفيش بيانات تتعرض
+    }
+    final next = await sb.from('appointments').select().eq('status', 'booked').eq('patient_id', pid).gte('starts_at', now).order('starts_at').limit(1);
+    final last = await sb.from('visits').select('*, prescription_items(*)').eq('patient_id', pid).order('visit_date', ascending: false).limit(1);
     return {'next': List<dynamic>.from(next), 'last': List<dynamic>.from(last)};
   }
 
@@ -10718,7 +10743,7 @@ class _BookPageState extends State<BookPage> {
           Map? me;
           bool has = true;
           try {
-            me = await sb.from('patients').select('id').eq('clinic_id', widget.clinicId).limit(1).maybeSingle();
+            me = await myPatientRow(widget.clinicId);
             if (me != null) has = (await sb.from('patient_intake').select('id').eq('patient_id', me['id']).limit(1) as List).isNotEmpty;
           } catch (_) {
             has = true;
@@ -14511,6 +14536,21 @@ class _AccExpensesPageState extends State<AccExpensesPage> {
       );
 }
 
+/* المريض صاحب الحساب الحالي — مربوط بالـuser_id بتاع الجلسة، ومفيش أي بديل.
+   قبل كده كنا بنجيب «أول صف في العيادة» بالعيادة بس، وده كان ممكن يعرض أو يحفظ
+   على بيانات مريض تاني. دلوقتي لو مفيش صف بالـuser_id ده في العيادة دي، بترجع
+   null، والشاشات بتقول للمريض إن حسابه لسه مش مربوط بملف. */
+Future<Map<String, dynamic>?> myPatientRow(String clinicId) async {
+  final uid = sb.auth.currentUser?.id;
+  if (uid == null || clinicId.isEmpty) return null;
+  try {
+    final r = await sb.from('patients').select('id, full_name').eq('clinic_id', clinicId).eq('user_id', uid).maybeSingle();
+    return r == null ? null : Map<String, dynamic>.from(r as Map);
+  } catch (_) {
+    return null;
+  }
+}
+
 // ===== v40: first-booking medical history (intake) =====
 const List<List<String>> kIntakeQs = [
   ['diabetes', 'عندك سكر؟', 'Do you have diabetes?', '', 'سكر'],
@@ -14616,9 +14656,13 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
       toast(context, L('لسه ${missing.length} سؤال ما اتجاوبش. اختار نعم أو لا لكل سؤال.', '${missing.length} question(s) still unanswered. Choose Yes or No for each.'));
       return;
     }
+    if (widget.patientId.trim().isEmpty) {
+      toast(context, L('مفيش ملف في العيادة مربوط بحسابك، فمفيش حاجة تتحفظ. كلّم العيادة.', 'No clinic file is linked to your account, so nothing can be saved. Please contact the clinic.'));
+      return;
+    }
     setState(() => busy = true);
     try {
-      await sb.from('patient_intake').upsert({
+      final saved = List<dynamic>.from(await sb.from('patient_intake').upsert({
         'age': ag,
         'clinic_id': widget.clinicId,
         'patient_id': widget.patientId,
@@ -14627,12 +14671,19 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
         'details': {for (final q in kIntakeQs) if (ans[q[0]] == true && det[q[0]]!.text.trim().isNotEmpty) q[0]: det[q[0]]!.text.trim(), '_v': '2'},
         'complaint': complaint.text.trim().isEmpty ? null : complaint.text.trim(),
         'updated_at': DateTime.now().toUtc().toIso8601String(),
-      }, onConflict: 'patient_id');
+      }, onConflict: 'patient_id').select('id'));
+      // مفيش صف راجع = مفيش حاجة اتحفظت فعلاً (صلاحية أو صف مش موجود).
+      // قبل كده كنا بنقفل الشاشة وكان المريض فاكر إنه اتحفظ.
+      if (saved.isEmpty) throw 'no_row';
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
         setState(() => busy = false);
-        toast(context, L('حصل خطأ. اتأكد إنك شغّلت ملف SQL بتاع النسخة دي.', 'Error. Make sure you ran this version\'s SQL file.'));
+        final raw = e.toString();
+        final why = raw.contains('no_row')
+            ? L('الحفظ مارجعش صف من السيرفر — يعني ماتحفظش.', 'The server returned no row, so nothing was saved.')
+            : (raw.length > 140 ? raw.substring(0, 140) : raw);
+        toast(context, L('ماتحفظش: ', 'Not saved: ') + why);
       }
     }
   }
@@ -15239,6 +15290,7 @@ class PatientIntakeTile extends StatefulWidget {
 
 class _PatientIntakeTileState extends State<PatientIntakeTile> {
   bool? filled;
+  bool unlinked = false; // الحساب مش مربوط بصف مريض في العيادة
   Map? row;
 
   @override
@@ -15249,9 +15301,15 @@ class _PatientIntakeTileState extends State<PatientIntakeTile> {
 
   Future<void> load() async {
     try {
-      final me = await sb.from('patients').select('id').eq('clinic_id', widget.clinicId).limit(1).maybeSingle();
+      final me = await myPatientRow(widget.clinicId);
       if (me == null) {
-        if (mounted) setState(() => filled = true);
+        // حساب مش مربوط بملف في العيادة: بنقولها له صريحة بدل ما نعرض بيانات فاضية.
+        if (mounted) {
+          setState(() {
+            unlinked = true;
+            filled = false;
+          });
+        }
         return;
       }
       final r = await sb.from('patient_intake').select().eq('patient_id', me['id']).maybeSingle();
@@ -15263,9 +15321,9 @@ class _PatientIntakeTileState extends State<PatientIntakeTile> {
 
   Future<void> open(BuildContext context) async {
     try {
-      final me = await sb.from('patients').select('id').eq('clinic_id', widget.clinicId).limit(1).maybeSingle();
+      final me = await myPatientRow(widget.clinicId);
       if (me == null) {
-        if (context.mounted) toast(context, L('حسابك لسه بيتجهز، جرب كمان شوية.', 'Your profile is still being set up, try again shortly.'));
+        if (context.mounted) toast(context, L('حسابك لسه مش مربوط بملف في العيادة، كلّم العيادة.', 'Your account is not linked to a clinic file yet. Please contact the clinic.'));
         return;
       }
       if (!context.mounted) return;
@@ -15282,6 +15340,27 @@ class _PatientIntakeTileState extends State<PatientIntakeTile> {
   @override
   Widget build(BuildContext context) {
     if (filled == null) return const SizedBox.shrink();
+    if (unlinked) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Panel(
+          color: const Color(0xFFFEF2F2),
+          child: Row(children: [
+            const Icon(Icons.link_off_rounded, color: Color(0xFFDC2626)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                mat.Text(L('حسابك لسه مش مربوط بملف في العيادة', 'Your account is not linked to a clinic file yet'),
+                    style: TextStyle(fontWeight: FontWeight.w800, color: kInk)),
+                const SizedBox(height: 3),
+                mat.Text(L('كلّم العيادة عشان يربطوا رقمك بملفك، وبعدها بياناتك ومواعيدك هتظهر هنا.', 'Ask the clinic to link your number to your file; your info and appointments will show here after that.'),
+                    style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.45)),
+              ]),
+            ),
+          ]),
+        ),
+      );
+    }
     if (filled == false) {
       return Padding(
         padding: const EdgeInsets.only(top: 12),
