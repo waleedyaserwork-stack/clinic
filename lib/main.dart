@@ -16257,7 +16257,8 @@ class PatientLoginResult extends StatefulWidget {
 
 class _PatientLoginResultState extends State<PatientLoginResult> {
   bool busy = true;
-  String? pw, err;
+  String? pw, loginPhone, err;
+  bool already = false;
 
   @override
   void initState() {
@@ -16277,6 +16278,8 @@ class _PatientLoginResultState extends State<PatientLoginResult> {
         if (!mounted) return;
         setState(() {
           pw = txt(d['password']);
+          loginPhone = txt(d['phone']).isEmpty ? normPhone(widget.phone) : txt(d['phone']);
+          already = d['already'] == true;
           busy = false;
         });
         return;
@@ -16296,59 +16299,83 @@ class _PatientLoginResultState extends State<PatientLoginResult> {
   }
 
   String get _msg {
-    if (err == 'has_account') return L('المريض ده عنده حساب قبل كده.', 'This patient already has an account.');
     if (err == 'bad_phone') return L('رقم الموبايل مش صحيح، عدّله من ملف المريض وجرب تاني.', 'The phone is not valid. Fix it in the patient file and retry.');
     return L('معرفتش أجهّز الحساب دلوقتي. المريض اتضاف عادي، وتقدر تعمل حسابه من «المرضى والباسوردات».', "Couldn't set the login up now. The patient was added; you can create it from Patients & passwords.");
   }
+
+  String get _shareText {
+    final phone = loginPhone ?? widget.phone;
+    return L('تدخل برقم موبايلك $phone\nالباسورد ${pw ?? ''}', 'Phone: $phone\nPassword: ${pw ?? ''}');
+  }
+
+  Widget _line(String label, String value, {bool mono = false, Color? color}) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 92, child: Text(label, style: TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w700))),
+          Expanded(
+            child: SelectableText(value,
+                style: TextStyle(fontWeight: mono ? FontWeight.w900 : FontWeight.w700, fontSize: mono ? 17 : 13.5, color: color ?? kInk)),
+          ),
+        ]),
+      );
 
   @override
   Widget build(BuildContext context) => AlertDialog(
         title: Row(children: [
           const Icon(Icons.person_add_alt_1_rounded, color: kPrimary),
           const SizedBox(width: 8),
-          Expanded(child: mat.Text(L('تمت إضافة المريض', 'Patient added'), style: const TextStyle(fontWeight: FontWeight.w800))),
+          Expanded(child: mat.Text(L('بيانات دخول المريض', 'Patient login details'), style: const TextStyle(fontWeight: FontWeight.w800))),
         ]),
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(widget.name, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: kInk)),
-          Text(L('الموبايل: ', 'Phone: ') + widget.phone, style: TextStyle(color: kMuted, fontSize: 12.5)),
-          const SizedBox(height: 12),
-          if (busy)
-            Row(children: [
-              const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
-              const SizedBox(width: 10),
-              Expanded(child: Text(L('بنجهّز حساب المريض...', 'Creating the patient login...'), style: TextStyle(color: kMuted, fontSize: 12.5))),
-            ])
-          else if (pw != null) ...[
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(14)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(L('حساب المريض جاهز', 'The login is ready'), style: TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 6),
-                SelectableText(L('الباسورد: ', 'Password: ') + pw!, style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18, color: kInk)),
-              ]),
-            ),
-            const SizedBox(height: 8),
-            Text(L('المريض بيدخل بالموبايل ده والباسورد. بيظهر مرة واحدة بس.', 'The patient signs in with this phone and password. It shows once only.'), style: TextStyle(color: kMuted, fontSize: 12, height: 1.4)),
-          ] else ...[
-            Text(_msg, style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.5)),
-            const SizedBox(height: 8),
-            if (err == 'has_account')
-              FilledButton.tonal(onPressed: () => run('reset_patient'), child: Text(L('باسورد جديد للمريض', 'New password for the patient')))
-            else if (err == 'network')
-              FilledButton.tonal(onPressed: () => run('create'), child: Text(L('إعادة المحاولة', 'Retry'))),
-          ],
-        ]),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(widget.name, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: kInk)),
+            const SizedBox(height: 12),
+            if (busy)
+              Row(children: [
+                const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 10),
+                Expanded(child: Text(L('بنجهّز حساب المريض...', 'Creating the patient login...'), style: TextStyle(color: kMuted, fontSize: 12.5))),
+              ])
+            else if (pw != null) ...[
+              if (already)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(color: const Color(0xFFF0FDF4), borderRadius: BorderRadius.circular(12)),
+                  child: Text(L('المريض ده ليه حساب خلاص.', 'This patient already has a login.'),
+                      style: const TextStyle(color: Color(0xFF16A34A), fontSize: 12, fontWeight: FontWeight.w700)),
+                ),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: kSoft, borderRadius: BorderRadius.circular(14)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _line(L('الموبايل', 'Phone'), loginPhone ?? widget.phone, color: kPrimaryDark),
+                  _line(L('الباسورد', 'Password'), pw ?? '', mono: true),
+                ]),
+              ),
+              const SizedBox(height: 8),
+              Text(L('لو المريض نسي الباسورد: القائمة ← المرضى والباسوردات ← باسورد جديد.',
+                  'If the patient forgets the password: Menu -> Patients & passwords -> new password.'),
+                  style: TextStyle(color: kMuted, fontSize: 12, height: 1.45)),
+            ] else ...[
+              Text(_msg, style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.5)),
+              const SizedBox(height: 8),
+              if (err == 'network')
+                FilledButton.tonal(onPressed: () => run('create'), child: Text(L('إعادة المحاولة', 'Retry'))),
+            ],
+          ]),
+        ),
         actions: [
           if (pw != null)
             TextButton.icon(
               onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: widget.name + '\n' + widget.phone + '\n' + pw!));
+                await Clipboard.setData(ClipboardData(text: _shareText));
                 if (context.mounted) toast(context, L('اتنسخت البيانات', 'Copied'));
               },
               icon: const Icon(Icons.copy_rounded, size: 18),
-              label: Text(L('نسخ البيانات', 'Copy')),
+              label: Text(L('انسخ البيانات', 'Copy')),
             ),
           FilledButton(onPressed: () => Navigator.pop(context), child: Text(L('تم', 'Done'))),
         ],
