@@ -693,6 +693,36 @@ String normPhone(String x) {
 }
 
 bool isValidPhone(String x) => RegExp(r'^01[0125][0-9]{8}$').hasMatch(normPhone(x));
+
+/* صيغة موحّدة **للمقارنة بس**: كل الأرقام، و+20/0020 بتتحول لـ0، والرقم اللي من
+   غير 0 بيتضاف له 0. مش بنستخدمها في هوية الدخول (phoneToEmail) عشان منكسرش
+   حسابات موجودة، ونفس المنطق موجود في عمود phone_norm في الداتابيز. */
+String canonPhone(String x) {
+  const ar = '٠١٢٣٤٥٦٧٨٩';
+  var d = '';
+  for (final ch in x.split('')) {
+    final i = ar.indexOf(ch);
+    final c = ch.codeUnitAt(0);
+    if (i >= 0) {
+      d += i.toString();
+    } else if (c >= 48 && c <= 57) {
+      d += ch;
+    }
+  }
+  if (d.startsWith('0020')) {
+    d = d.substring(4);
+  } else if (d.startsWith('20') && d.length >= 12) {
+    d = d.substring(2);
+  }
+  if (d.length == 10 && d.startsWith('1')) d = '0' + d;
+  return d;
+}
+
+// خطأ تكرار من الداتابيز (الفهرس الفريد): كود 23505 أو نص duplicate key.
+bool isDupErr(Object e) {
+  final s = e.toString();
+  return s.contains('duplicate key') || s.contains('23505') || s.contains('patients_clinic_phone_uniq');
+}
 String phoneToEmail(String x) => 'p' + normPhone(x) + '@' + kEmailDomain;
 
 InputDecoration deco(String label, IconData icon) => InputDecoration(
@@ -2685,7 +2715,11 @@ class _StaffShellState extends State<StaffShell> {
         builder: (_) => PatientLoginResult(patientId: pid, name: name.text.trim(), phone: normPhone(phone.text)),
       );
     } catch (e) {
-      if (mounted) toast(context, 'مش قادر أضيف المريض: $e');
+      if (mounted) {
+        toast(context, isDupErr(e)
+            ? L('فيه ملف بالرقم ده بالفعل في العيادة. افتحه بدل ما تضيف واحد جديد.', 'A file with this number already exists in this clinic. Open it instead.')
+            : 'مش قادر أضيف المريض: $e');
+      }
     }
     if (mounted) setState(() {});
   }
@@ -10286,12 +10320,7 @@ class _PatientShellState extends State<PatientShell> {
     super.initState();
     loadMustChange();
     loadOrtho();
-    final m = sb.auth.currentUser!.userMetadata ?? {};
-    reg = sb.rpc('register_as_patient', params: {
-      'p_clinic': widget.clinic['id'],
-      'p_name': m['full_name'] ?? '',
-      'p_phone': m['phone'] ?? '',
-    });
+    reg = _registerPatient();
     reg.then((_) {
       Future.delayed(const Duration(milliseconds: 900), () {
         if (mounted) maybeAskPush(context);
@@ -10315,6 +10344,23 @@ class _PatientShellState extends State<PatientShell> {
       });
     } catch (_) {
       // أي فشل قراءة: التاب مايظهرش، وباقي الشاشات شغالة عادي.
+    }
+  }
+
+  /* تسجيل حساب مريض: مفيش أي قراءة ومفيش أي إدخال احتياطي من التطبيق.
+     بننادي الدالة على السيرفر، ولو رجعت unique violation (23505) معناها فيه ملف
+     بنفس الرقم خلاص: الحساب بيفضل مش مربوط، والرئيسية بتقول للمريض يكلّم العيادة. */
+  Future<dynamic> _registerPatient() async {
+    final m = sb.auth.currentUser?.userMetadata ?? {};
+    try {
+      return await sb.rpc('register_as_patient', params: {
+        'p_clinic': widget.clinic['id'],
+        'p_name': m['full_name'] ?? '',
+        'p_phone': m['phone'] ?? '',
+      });
+    } catch (e) {
+      if (isDupErr(e)) return 'existing_file';
+      return 'register_failed';
     }
   }
 
@@ -15399,12 +15445,20 @@ class _PatientIntakeTileState extends State<PatientIntakeTile> {
 
 // =================== بند ٦: منع تكرار المريض ===================
 /// بيرجّع المريض الموجود لو نفس الرقم أو نفس الاسم مسجل قبل كده في نفس العيادة.
+/* فحص التكرار على السيرفر بس، باستعلام واحد مفهرس على phone_norm.
+   مفيش أي قراءة لكل مرضى العيادة (ده كان بيدي حساب مريض قايمة مرضى).
+   ولو العمود phone_norm لسه مش موجود (قبل migration v43) الاستعلام بيفشل
+   بهدوء وبيرجع null — الإضافة مابتقفش، والحماية بتبقى على الفهرس لما يتعمل. */
 Future<Map?> findDuplicatePatient(String clinicId, {String name = '', String phone = ''}) async {
   final nm = name.trim();
-  final ph = normPhone(phone);
+  final ph = canonPhone(phone);
   if (ph.isNotEmpty) {
-    final r = List<dynamic>.from(await sb.from('patients').select('id, full_name, phone').eq('clinic_id', clinicId).eq('phone', ph).limit(1));
-    if (r.isNotEmpty) return Map<String, dynamic>.from(r.first as Map);
+    try {
+      final r = List<dynamic>.from(await sb.from('patients').select('id, full_name, phone').eq('clinic_id', clinicId).eq('phone_norm', ph).limit(1));
+      if (r.isNotEmpty) return Map<String, dynamic>.from(r.first as Map);
+    } catch (_) {
+      // phone_norm مش موجود بعد: بنكمّل من غير فحص الرقم.
+    }
   }
   if (nm.isNotEmpty) {
     final r = List<dynamic>.from(await sb.from('patients').select('id, full_name, phone').eq('clinic_id', clinicId).ilike('full_name', nm).limit(1));
