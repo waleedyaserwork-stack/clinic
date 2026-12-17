@@ -502,6 +502,25 @@ class _NotchPainter extends CustomPainter {
 
 // Clinic logo: the clinic's own photo when set, otherwise the generic mark.
 String gClinicLogo = '';
+// اسم ولوجو العيادة قبل تسجيل الدخول: بنقراهم من دالة عامة (clinic_branding)
+// عشان شاشة الدخول تبان باسم العيادة، مش باسم ثابت في الكود.
+final ValueNotifier<int> gBrandingTick = ValueNotifier<int>(0);
+
+Future<void> loadClinicBranding() async {
+  try {
+    final r = await sb.rpc('clinic_branding');
+    final m = r is List ? (r.isEmpty ? null : r.first) : r;
+    if (m is Map) {
+      final n = txt(m['name']);
+      final l = txt(m['logo_url']);
+      if (n.isNotEmpty) gClinicName = n;
+      if (l.isNotEmpty) gClinicLogo = l;
+      gBrandingTick.value++;
+    }
+  } catch (_) {
+    // الدالة لسه مش متشغّلة على السيرفر: بنكمل بالشعار العام.
+  }
+}
 
 // clinic-photos is a PRIVATE bucket: a stored photo_url is a public-style link
 // that no longer loads. Turn it into a short-lived signed URL (10 min) and reuse
@@ -998,7 +1017,9 @@ class ApptTile extends StatelessWidget {
             margin: const EdgeInsets.only(top: 10),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(color: const Color(0xFFFEECEC), border: Border.all(color: const Color(0xFFDC2626)), borderRadius: BorderRadius.circular(10)),
-            child: mat.Text('⚠ ' + (a['_alerts'] as List).join('، '), style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w800, fontSize: 12.5)),
+            child: mat.Text(
+                '⚠ ' + (name.isEmpty ? '' : name + ': ') + (a['_alerts'] as List).join('، '),
+                style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w800, fontSize: 12.5)),
           ),
         if (actions != null) Padding(padding: const EdgeInsets.only(top: 12), child: actions!),
       ]),
@@ -1576,6 +1597,15 @@ class AuthPage extends StatefulWidget {
 
 class _AuthPageState extends State<AuthPage> {
   bool? installIOS;   // null = لسه محددناش، بنختار حسب الجهاز
+  @override
+  void initState() {
+    super.initState();
+    // شاشة الدخول بتجيب اسم العيادة ولوجوها من السيرفر قبل أي تسجيل دخول.
+    loadClinicBranding().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
   bool signup = false, busy = false, hide = true;
   final idCtl = TextEditingController(),
       pass = TextEditingController(),
@@ -1652,9 +1682,10 @@ class _AuthPageState extends State<AuthPage> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
               child: Column(children: [
-                const LogoMark(size: 96),
+                ClinicLogo(size: 96),
                 const SizedBox(height: 16),
-                Text('د/ محمد العزب',
+                Text(gClinicName.isNotEmpty ? gClinicName : 'د/ محمد العزب',
+                    textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk)),
                 const SizedBox(height: 4),
                 Text('احجز كشفك وتابع سجلك الطبي', style: TextStyle(color: kMuted)),
@@ -2001,6 +2032,9 @@ class _RoleRouterState extends State<RoleRouter> {
     gClinicAddress = txt(clinic['address']);
     gClinicPhone = txt(clinic['phone']);
     gDefaultFee = amt(clinic['default_fee']);
+    gSubPriceSet = amt(clinic['subscription_price']) > 0;
+    gSubMonths = int.tryParse(txt(clinic['subscription_months'])) ?? 1;
+    if (gSubMonths < 1) gSubMonths = 1;
     final me = sb.auth.currentUser!.id;
     final member = await sb.from('clinic_members').select().eq('clinic_id', clinic['id']).eq('user_id', me).maybeSingle();
     // الدكتور بنقراه من دالة clinic_doctor (مش من الجدول) عشان الجدول يتقفل على الأعضاء بس.
@@ -2058,7 +2092,8 @@ class _RoleRouterState extends State<RoleRouter> {
           if (d['member'] != null) {
             gStaffMode = false;
             gStaffRole = false;
-            if (gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now())) {
+            // مفيش سعر متحدد = مفيش قفل. القفل بس لما صاحب العيادة يكون محدد سعر.
+            if (gSubPriceSet && gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now())) {
               return SubscriptionLock(clinic: d['clinic'], onPaid: _reload);
             }
             return VoltixGuard(clinic: d['clinic'], child: DoctorShell(clinic: d['clinic']));
@@ -2071,6 +2106,17 @@ class _RoleRouterState extends State<RoleRouter> {
 }
 
 double gDefaultFee = 0;
+// السعر والمدة اللي صاحب العيادة حاططهم للاشتراك. لو مفيش سعر متحدد، مفيش قفل خالص.
+bool gSubPriceSet = false;
+int gSubMonths = 1;
+
+String subPriceLine(Map clinic) {
+  final price = amt(clinic['subscription_price']);
+  final months = int.tryParse(txt(clinic['subscription_months'])) ?? 1;
+  if (price <= 0) return L('الاشتراك مفتوح من غير سعر متحدد.', 'This subscription has no price set.');
+  return L('السعر: ' + money(price) + ' لمدة ' + '$months' + ' شهر',
+      'Price: ' + money(price) + ' for $months month(s)');
+}
 // Subscription: the clinic's paid-until date (null = not set up / no lock).
 DateTime? gPaidUntil;
 // Platform owner: the only role that confirms subscription payments.
@@ -5818,7 +5864,9 @@ class _SubscriptionLockState extends State<SubscriptionLock> {
                   const SizedBox(height: 8),
                   mat.Text(L('الاشتراك كان لحد ', 'It ran until ') + (gPaidUntil == null ? '' : gPaidUntil!.toIso8601String().split('T').first), style: TextStyle(color: kMuted, fontSize: 13.5), textAlign: TextAlign.center),
                   const SizedBox(height: 6),
-                  mat.Text(L('ارفع صورة التحويل، وبعد موافقة الإدارة بيرجع الشغل 30 يوم.', 'Upload the transfer photo; after approval you get 30 more days.'), style: TextStyle(color: kMuted, fontSize: 13), textAlign: TextAlign.center),
+                  mat.Text(subPriceLine(widget.clinic), style: TextStyle(color: kInk, fontSize: 13.5, fontWeight: FontWeight.w700), textAlign: TextAlign.center),
+                  const SizedBox(height: 6),
+                  mat.Text(L('ارفع صورة التحويل، وبعد موافقة الإدارة بيرجع الشغل على طول.', 'Upload the transfer photo; the work unlocks as soon as it is approved.'), style: TextStyle(color: kMuted, fontSize: 13), textAlign: TextAlign.center),
                   const SizedBox(height: 18),
                   SizedBox(
                     width: double.infinity,
@@ -5827,6 +5875,11 @@ class _SubscriptionLockState extends State<SubscriptionLock> {
                       icon: const Icon(Icons.upload_file_rounded),
                       label: mat.Text(L('ارفع صورة التحويل', 'Upload the transfer photo')),
                     ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SubscriptionPricingPage(clinic: widget.clinic))),
+                    child: mat.Text(L('تفاصيل الاشتراك وطلباتي', 'Subscription details and my requests'), style: const TextStyle(fontSize: 12.5)),
                   ),
                   const SizedBox(height: 10),
                   TextButton(onPressed: () => sb.auth.signOut(), child: mat.Text(L('خروج', 'Sign out'), style: TextStyle(color: kMuted))),
@@ -5844,12 +5897,13 @@ Future<void> openRenewalSheet(BuildContext context, Map clinic, {VoidCallback? o
   final cid = txt(clinic['id']);
   Map? row;
   try {
-    row = await sb.from('clinics').select('wallet_number, wallet_name, subscription_price').eq('id', cid).maybeSingle();
+    row = await sb.from('clinics').select('wallet_number, wallet_name, subscription_price, subscription_months').eq('id', cid).maybeSingle();
   } catch (_) {}
   if (!context.mounted) return;
   final wallet = txt(row?['wallet_number']);
   final walletName = txt(row?['wallet_name']);
   final price = amt(row?['subscription_price']);
+  final months = int.tryParse(txt(row?['subscription_months'])) ?? 1;
 
   await showModalBottomSheet(
     context: context,
@@ -5916,6 +5970,11 @@ Future<void> openRenewalSheet(BuildContext context, Map clinic, {VoidCallback? o
                 Expanded(child: mat.Text(L('المبلغ', 'Amount'), style: TextStyle(color: kMuted, fontSize: 13))),
                 Expanded(child: mat.Text(price > 0 ? money(price) : L('حسب الاتفاق', 'As agreed'), style: TextStyle(color: kInk, fontWeight: FontWeight.w800))),
               ]),
+              const SizedBox(height: 6),
+              Row(children: [
+                Expanded(child: mat.Text(L('المدة', 'Duration'), style: TextStyle(color: kMuted, fontSize: 13))),
+                Expanded(child: mat.Text('$months' + L(' شهر', ' month(s)'), style: TextStyle(color: kInk, fontWeight: FontWeight.w800))),
+              ]),
             ])),
             const SizedBox(height: 12),
             mat.Text(L('حوّل المبلغ على الرقم ده فودافون كاش أو إنستاباي (نفس الرقم)، وبعدها ارفع صورة التحويل وهنفعّل الاشتراك بعد المراجعة.', 'Transfer the amount to this number by Vodafone Cash or InstaPay (same number), then upload the transfer photo and we activate it after review.'), style: TextStyle(color: kMuted, fontSize: 13, height: 1.5)),
@@ -5946,6 +6005,157 @@ Future<void> openRenewalSheet(BuildContext context, Map clinic, {VoidCallback? o
   );
 }
 
+// صفحة الاشتراك: السعر والمدة والمحفظة وطلبات التجديد. بيشوفها الدكتور والسكرتيرة.
+class SubscriptionPricingPage extends StatefulWidget {
+  final Map clinic;
+  const SubscriptionPricingPage({super.key, required this.clinic});
+  @override
+  State<SubscriptionPricingPage> createState() => _SubscriptionPricingPageState();
+}
+
+class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
+  late Future<List<dynamic>> f;
+  String get cid => txt(widget.clinic['id']);
+
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+  }
+
+  Future<List<dynamic>> load() async {
+    try {
+      return List<dynamic>.from(await sb
+          .from('subscription_payments')
+          .select('id, amount, method, status, created_at')
+          .eq('clinic_id', cid)
+          .order('created_at', ascending: false));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  void refresh() {
+    if (mounted) setState(() => f = load());
+  }
+
+  Color statusColor(String s) =>
+      s == 'approved' ? const Color(0xFF16A34A) : (s == 'rejected' ? const Color(0xFFDC2626) : kAmber);
+  String statusLabel(String s) => s == 'approved'
+      ? L('مقبول', 'Approved')
+      : (s == 'rejected' ? L('مرفوض', 'Rejected') : L('مستني المراجعة', 'Pending review'));
+
+  @override
+  Widget build(BuildContext context) {
+    final price = amt(widget.clinic['subscription_price']);
+    final months = int.tryParse(txt(widget.clinic['subscription_months'])) ?? 1;
+    final wallet = txt(widget.clinic['wallet_number']);
+    final active = gPaidUntil != null && gPaidUntil!.isAfter(DateTime.now());
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(L('الاشتراك والتجديد', 'Subscription and renewal'), style: const TextStyle(fontWeight: FontWeight.w700)),
+        backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+        Panel(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(active ? Icons.verified_rounded : Icons.lock_clock_rounded, color: active ? const Color(0xFF16A34A) : kAmber),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                active
+                    ? L('الاشتراك شغال لحد ' + gPaidUntil!.toIso8601String().split('T').first,
+                        'Active until ' + gPaidUntil!.toIso8601String().split('T').first)
+                    : L('الاشتراك مش شغال', 'The subscription is not active'),
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk),
+              ),
+            ),
+          ]),
+          if (active && gDaysLeft > 0 && gDaysLeft <= 14) ...[
+            const SizedBox(height: 6),
+            Text(L('باقي $gDaysLeft يوم', '$gDaysLeft day(s) left'), style: const TextStyle(color: kAmber, fontSize: 12.5, fontWeight: FontWeight.w700)),
+          ],
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(child: Text(L('السعر', 'Price'), style: TextStyle(color: kMuted, fontSize: 13))),
+            Expanded(child: Text(price > 0 ? money(price) : L('لسه مش متحدد', 'Not set yet'),
+                style: TextStyle(color: kInk, fontWeight: FontWeight.w800))),
+          ]),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(child: Text(L('المدة', 'Duration'), style: TextStyle(color: kMuted, fontSize: 13))),
+            Expanded(child: Text('$months' + L(' شهر', ' month(s)'), style: TextStyle(color: kInk, fontWeight: FontWeight.w800))),
+          ]),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(child: Text(L('المحفظة', 'Wallet'), style: TextStyle(color: kMuted, fontSize: 13))),
+            Expanded(child: Text(wallet.isEmpty ? L('لسه مش متحدد', 'Not set yet') : wallet,
+                style: TextStyle(color: kInk, fontWeight: FontWeight.w700))),
+          ]),
+        ])),
+        const SizedBox(height: 12),
+        if (price <= 0 || wallet.isEmpty)
+          Panel(child: Text(
+            L('صاحب العيادة لسه محددش السعر أو رقم المحفظة، فالاشتراك مفتوح ومفيش قفل.',
+                'The clinic owner has not set a price or wallet number yet, so nothing is locked.'),
+            style: TextStyle(color: kMuted, fontSize: 13, height: 1.5),
+          ))
+        else
+          FilledButton.icon(
+            onPressed: () => openRenewalSheet(context, widget.clinic, onChanged: () {
+              refresh();
+              setState(() {});
+            }),
+            icon: const Icon(Icons.upload_file_rounded),
+            label: Text(L('جددت — حوّلت المبلغ وبرفع الصورة', 'Renewed — I transferred and will upload the photo')),
+          ),
+        const SizedBox(height: 18),
+        Text(L('طلباتي', 'My requests'), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk)),
+        const SizedBox(height: 8),
+        FutureBuilder<List<dynamic>>(
+          future: f,
+          builder: (c, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()));
+            }
+            final rows = snap.data ?? const [];
+            if (rows.isEmpty) {
+              return Panel(child: Text(L('مفيش طلبات تجديد لسه.', 'No renewal requests yet.'), style: TextStyle(color: kMuted, fontSize: 13)));
+            }
+            return Column(children: [
+              for (final r in rows)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Panel(child: Row(children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(txt(r['created_at']).isEmpty ? '' : fmtDay(r['created_at']),
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, color: kInk)),
+                        const SizedBox(height: 2),
+                        Text(amt(r['amount']) > 0 ? money(amt(r['amount'])) : L('مبلغ حسب الاتفاق', 'Amount as agreed'),
+                            style: TextStyle(color: kMuted, fontSize: 12.5)),
+                      ]),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(color: statusColor(txt(r['status'])).withAlpha(28), borderRadius: BorderRadius.circular(8)),
+                      child: Text(statusLabel(txt(r['status'])),
+                          style: TextStyle(color: statusColor(txt(r['status'])), fontSize: 12, fontWeight: FontWeight.w800)),
+                    ),
+                  ])),
+                ),
+            ]);
+          },
+        ),
+        const SizedBox(height: 8),
+        TextButton(
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => RenewalRequestsPage(clinic: widget.clinic))),
+          child: Text(L('صفحة طلبات التجديد وصور التحويل', 'Renewal requests and transfer photos'), style: const TextStyle(fontSize: 12.5)),
+        ),
+      ]),
+    );
+  }
+}
+
 class RenewalRequestsPage extends StatefulWidget {
   final Map clinic;
   const RenewalRequestsPage({super.key, required this.clinic});
@@ -5972,9 +6182,12 @@ class _RenewalRequestsPageState extends State<RenewalRequestsPage> {
     final id = txt(row['id']);
     try {
       if (approve) {
-        final r = await sb.rpc('approve_subscription_payment', params: {'p_payment': id, 'p_days': 30});
-        gPaidUntil = DateTime.tryParse(txt(r)) ?? DateTime.now().add(const Duration(days: 30));
-        if (mounted) toast(context, L('اتقبل ✅ الاشتراك شغال 30 يوم', 'Approved ✅ 30 days added'));
+        final r = await sb.rpc('approve_subscription_payment_months', params: {'p_payment': id});
+        final until = DateTime.tryParse(txt(r));
+        if (until != null) gPaidUntil = until;
+        if (mounted) {
+          toast(context, L('اتقبل ✅ الاشتراك شغال لحد ' + (txt(r).isEmpty ? '' : txt(r)), 'Approved ✅ active until ' + txt(r)));
+        }
       } else {
         await sb.rpc('reject_subscription_payment', params: {'p_payment': id});
         if (mounted) toast(context, L('اترفض', 'Rejected'));
@@ -6835,11 +7048,22 @@ List<Widget> apptActionBar(BuildContext context, Map a, VoidCallback refresh) {
         arrived ? L('رجوع', 'Undo') : L('وصل', 'Arrived'),
         () async {
           final next = arrived ? 'booked' : 'arrived';
+          String? problem;
           try {
-            await sb.from('appointments').update({'status': next}).eq('id', a['id']);
+            await sb.rpc('set_appointment_status', params: {'p_id': a['id'], 'p_status': next});
           } catch (e) {
-            if (context.mounted) toast(context, L('مقدرتش أسجل الوصول', 'Could not mark arrival'));
+            final m = e.toString();
+            if (m.contains('not_allowed')) {
+              problem = L('مش مسموح للحساب ده يسجل الوصول. كلّم صاحب العيادة يظبط صلاحية الحساب.',
+                  'This account is not allowed to mark arrival. Ask the clinic owner to fix the account permissions.');
+            } else if (m.contains('bad_status')) {
+              problem = L('الحالة دي مش مدعومة في الداتابيز. كلّم صاحب العيادة يشغّل تحديث v56.',
+                  'This status is not supported by the database. Ask the clinic owner to run update v56.');
+            } else {
+              problem = L('مقدرتش أسجل الوصول: ', 'Could not mark arrival: ') + m;
+            }
           }
+          if (problem != null && context.mounted) toast(context, problem);
           refresh();
         },
       ),
@@ -11803,6 +12027,7 @@ class DoctorSettingsPage extends StatelessWidget {
         appBar: AppBar(title: Text(L('الإعدادات', 'Settings'), style: const TextStyle(fontWeight: FontWeight.w700)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
           item(context, Icons.badge_outlined, L('بيانات الدكتور والعيادة', 'Doctor and clinic profile'), L('الاسم، الصورة، العنوان، سنين الخبرة', 'Name, photo, address, experience'), () => ProfileEditPage(clinic: clinic)),
+          item(context, Icons.workspace_premium_rounded, L('الاشتراك والتجديد', 'Subscription and renewal'), L('السعر والمدة وطلباتي', 'Price, duration and my requests'), () => SubscriptionPricingPage(clinic: clinic)),
           item(context, Icons.event_available_outlined, L('أيام وساعات الشغل', 'Working days and hours'), L('حدد أيام الشغل والإجازات في أي وقت', 'Set working days and days off any time'), () => ScheduleEditPage(clinic: clinic)),
           item(context, Icons.badge_rounded, L('السكرتارية', 'Secretaries'), L('إضافة وحذف حسابات السكرتارية', 'Add or remove secretary accounts'), () => StaffPage(clinic: clinic)),
           item(context, Icons.badge_rounded, L('حساب السكرتيرة', 'Secretary account'), L('صلاحيات وبيانات السكرتيرة', 'Secretary access and details'), () => StaffPage(clinic: clinic)),
@@ -11906,7 +12131,11 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
     ['wallet_number', 'رقم المحفظة اللي بيتحوّل عليه', 'Wallet number for transfers'],
     ['wallet_name', 'اسم صاحب المحفظة', 'Wallet holder name'],
     ['subscription_price', 'سعر الاشتراك (جنيه)', 'Subscription price (EGP)'],
+    ['subscription_months', 'مدة الاشتراك (بالشهور)', 'Subscription duration (months)'],
   ];
+  bool _canEditField(String key) =>
+      gIsPlatformAdmin || (key != 'subscription_price' && key != 'subscription_months');
+
   @override
   void initState() {
     super.initState();
@@ -11915,6 +12144,29 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
     }
     photo = txt(widget.clinic['photo_url']);
     logo = txt(widget.clinic['logo_url']);
+    _moveLogoToPublic();
+  }
+
+  // اللوجو اللي اترفع زمان على bucket خاص بيتنقل مرة واحدة على الـ bucket العام
+  // عشان يظهر في شاشة الدخول من غير ما الدكتور يرفعه تاني.
+  Future<void> _moveLogoToPublic() async {
+    final raw = txt(widget.clinic['logo_url']);
+    if (raw.isEmpty || !isClinicPhoto(raw)) return;
+    try {
+      final oldPath = clinicPhotoPath(raw);
+      if (oldPath.isEmpty) return;
+      final bytes = await sb.storage.from('clinic-photos').download(oldPath);
+      final path = widget.clinic['id'].toString() + '/logo.jpg';
+      await sb.storage.from('clinic-logo').uploadBinary(path, bytes,
+          fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
+      final url = sb.storage.from('clinic-logo').getPublicUrl(path);
+      await sb.from('clinics').update({'logo_url': url}).eq('id', widget.clinic['id']);
+      widget.clinic['logo_url'] = url;
+      gClinicLogo = url;
+      if (mounted) setState(() => logo = url);
+    } catch (_) {
+      // لو النقل فشل، اللوجو القديم بيفضل زي ما هو والشاشة بتكمل عادي.
+    }
   }
 
   Future<void> pickPhoto() async {
@@ -11948,10 +12200,12 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       if (x == null) return;
       setState(() => busy = true);
       final bytes = await x.readAsBytes();
+      // اللوجو بيروح على bucket عام (clinic-logo) عشان يظهر في شاشة الدخول
+      // قبل تسجيل الدخول، وصورة الدكتور بتفضل على clinic-photos الخاص.
       final path = widget.clinic['id'].toString() + '/logo.jpg';
-      await sb.storage.from('clinic-photos').uploadBinary(path, bytes,
+      await sb.storage.from('clinic-logo').uploadBinary(path, bytes,
           fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
-      final url = sb.storage.from('clinic-photos').getPublicUrl(path) + '?v=' + DateTime.now().millisecondsSinceEpoch.toString();
+      final url = sb.storage.from('clinic-logo').getPublicUrl(path) + '?v=' + DateTime.now().millisecondsSinceEpoch.toString();
       _signedCache.clear();
       _signedExpiry.clear();
       await sb.from('clinics').update({'logo_url': url}).eq('id', widget.clinic['id']);
@@ -11972,10 +12226,12 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
     setState(() => busy = true);
     try {
       final upd = <String, dynamic>{};
-      for (final f in fields) {
+      for (final f in fields.where((f) => _canEditField(f[0]))) {
         final v = c[f[0]]!.text.trim();
         if (f[0] == 'years_experience') {
           upd[f[0]] = int.tryParse(v);
+        } else if (f[0] == 'subscription_months') {
+          upd[f[0]] = int.tryParse(_latin(v));
         } else if (f[0] == 'default_fee' || f[0] == 'subscription_price') {
           upd[f[0]] = double.tryParse(_latin(v).replaceAll(',', '.'));
         } else if (f[0] == 'name') {
@@ -11991,6 +12247,9 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       gClinicAddress = txt(widget.clinic['address']);
       gClinicPhone = txt(widget.clinic['phone']);
       gDefaultFee = amt(widget.clinic['default_fee']);
+      gSubPriceSet = amt(widget.clinic['subscription_price']) > 0;
+      gSubMonths = int.tryParse(txt(widget.clinic['subscription_months'])) ?? 1;
+      if (gSubMonths < 1) gSubMonths = 1;
       if (mounted) {
         toast(context, L('تم الحفظ ✅', 'Saved ✅'));
         Navigator.pop(context);
@@ -12069,12 +12328,12 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
           const SizedBox(height: 14),
           Panel(
             child: Column(children: [
-              for (final f in fields)
+              for (final f in fields.where((f) => _canEditField(f[0])))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: TextField(
                     controller: c[f[0]],
-                    keyboardType: (f[0] == 'years_experience' || f[0] == 'default_fee') ? TextInputType.number : TextInputType.text,
+                    keyboardType: (f[0] == 'years_experience' || f[0] == 'default_fee' || f[0] == 'subscription_price' || f[0] == 'subscription_months') ? TextInputType.number : TextInputType.text,
                     textDirection: f[0].endsWith('_en') ? TextDirection.ltr : null,
                     decoration: deco(isAr ? f[1] : f[2], Icons.edit_outlined),
                   ),
