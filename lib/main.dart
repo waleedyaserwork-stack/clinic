@@ -2879,6 +2879,7 @@ class _StaffShellState extends State<StaffShell> {
     final pages = <Widget>[
       SecretaryHome(clinic: widget.clinic),
       DoctorAppointments(clinic: widget.clinic),
+      OrthoDuesPage(clinicId: cid),
       PatientsTab(clinicId: cid),
     ];
     return Scaffold(
@@ -2886,7 +2887,7 @@ class _StaffShellState extends State<StaffShell> {
       bottomNavigationBar: NotchNav(
         index: i,
         onTap: (v) {
-          if (v == 3) {
+          if (v == 4) {
             openMenu();
           } else {
             setState(() => i = v);
@@ -2895,6 +2896,7 @@ class _StaffShellState extends State<StaffShell> {
         items: [
           NavItem(Icons.dashboard_rounded, L('لوحة التحكم', 'Dashboard')),
           NavItem(Icons.calendar_month_rounded, L('المواعيد', 'Appts')),
+          NavItem(Icons.event_repeat_rounded, L('الأقساط', 'Installs')),
           NavItem(Icons.groups_rounded, L('المرضى', 'Patients')),
           NavItem(Icons.menu_rounded, L('القائمة', 'Menu')),
         ],
@@ -14019,6 +14021,295 @@ Future<void> consumeStockQuick(BuildContext context, String clinicId,
   } catch (e) {
     if (context.mounted) toast(context, L('مقدرناش نسجل الاستهلاك', "Couldn't record the usage"));
   }
+}
+
+// ---------------- أقساط التقويم (تاب السكرتيرة) ----------------
+// بتقرا من view `ortho_dues` (ميجريشن v47): قسط برقم وتاريخ استحقاق ومبلغ وحالة.
+// لو v47 لسه مش متشغّل، الشاشة بتفضل شغالة وبتقول كده، وبتودّي على صفحة الأقساط القديمة.
+class OrthoDuesPage extends StatefulWidget {
+  final String clinicId;
+  const OrthoDuesPage({super.key, required this.clinicId});
+  @override
+  State<OrthoDuesPage> createState() => _OrthoDuesPageState();
+}
+
+class _OrthoDuesPageState extends State<OrthoDuesPage> {
+  late Future<Map<String, dynamic>> f;
+  String mode = 'late'; // late | week | next | all
+  final Map<String, String> _pendingRef = {};   // مرجع ثابت لكل محاولة تحصيل
+  Timer? _auto;
+  AppLifecycleListener? _life;
+
+  @override
+  void initState() {
+    super.initState();
+    f = load();
+    _autoStart();
+  }
+
+  void _autoStart() {
+    _auto?.cancel();
+    _auto = Timer.periodic(const Duration(seconds: 15), (_) => _autoReload());
+    _life?.dispose();
+    _life = AppLifecycleListener(onResume: _autoReload);
+  }
+
+  void _autoReload() {
+    if (!mounted) return;
+    setState(() => f = load());
+  }
+
+  @override
+  void dispose() {
+    _auto?.cancel();
+    _life?.dispose();
+    super.dispose();
+  }
+
+  Future<Map<String, dynamic>> load() async {
+    List<Map<String, dynamic>> rows = [];
+    String? e;
+    try {
+      final r = await sb.from('ortho_dues').select().eq('clinic_id', widget.clinicId).order('due_on');
+      rows = List<Map<String, dynamic>>.from(r);
+    } catch (x) {
+      e = x.toString();
+    }
+    int legacy = 0;
+    if (rows.isEmpty) {
+      try {
+        legacy = (await loadInstallments(widget.clinicId)).length;
+      } catch (_) {}
+    }
+    return {'rows': rows, 'legacy': legacy, 'err': e};
+  }
+
+  DateTime get _today {
+    final n = DateTime.now();
+    return DateTime(n.year, n.month, n.day);
+  }
+
+  bool isLate(Map r) => r['is_late'] == true;
+  double remaining(Map r) => amt(r['amount']) - amt(r['paid_amount']);
+
+  Future<void> collect(Map r) async {
+    final rem = remaining(r);
+    if (rem <= 0.009) {
+      toast(context, L('القسط ده متسدد بالكامل.', 'This installment is fully paid.'));
+      return;
+    }
+    final ctl = TextEditingController(text: rem.toStringAsFixed(rem % 1 == 0 ? 0 : 2));
+    String method = 'cash';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: mat.Text(L('تحصيل قسط ${txt(r['seq'])}', 'Collect installment ${txt(r['seq'])}')),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            mat.Text(txt(r['full_name']) + '  •  ' + L('باقي ', 'Left ') + money(rem), style: TextStyle(color: kMuted, fontSize: 12.5)),
+            const SizedBox(height: 12),
+            TextField(controller: ctl, autofocus: true, keyboardType: TextInputType.number, decoration: deco(L('المبلغ', 'Amount'), Icons.payments_outlined)),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, children: [
+              for (final m in [['cash', L('كاش', 'Cash')], ['card', L('فيزا', 'Card')], ['wallet', L('محفظة', 'Wallet')], ['transfer', L('تحويل', 'Transfer')]])
+                ChoiceChip(
+                  label: Text(m[1] as String),
+                  selected: method == m[0],
+                  onSelected: (_) => setD(() => method = m[0] as String),
+                ),
+            ]),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('إلغاء', 'Cancel'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('تحصيل', 'Collect'))),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    var paid = double.tryParse(ctl.text.trim().replaceAll(',', '.')) ?? 0;
+    if (paid <= 0) return;
+    /* مش بنقص المبلغ هنا: لو أكبر من الباقي السيرفر بيرفض وبيقول الباقي كام. */
+    /* عملية واحدة على السيرفر (RPC collect_installment): الدفعة وتحديث القسط
+       في نفس المعاملة، ومستحيل تتكرر لو الزرار اتضغط مرتين أو الشبكة قطعت. */
+    /* مرجع ثابت للمحاولة دي: لو الزرار اتضغط تاني أو الشبكة قطعت،
+       السيرفر بيرجّع نفس الدفعة بدل ما يضيف واحدة جديدة. */
+    final ref = _pendingRef[txt(r['id'])] ?? ('inst:' + txt(r['id']) + ':' + DateTime.now().microsecondsSinceEpoch.toString());
+    _pendingRef[txt(r['id'])] = ref;
+    try {
+      final res = await sb.rpc('collect_installment', params: {
+        'p_installment_id': r['id'],
+        'p_method': method,
+        'p_amount': paid,
+        'p_ref': ref,
+      });
+      _pendingRef.remove(txt(r['id']));
+      final already = (res is Map && res['already'] == true);
+      if (mounted) {
+        toast(context, already
+            ? L('الدفعة دي كانت مسجلة خلاص، مش اتضاعفت.', 'That payment was already recorded, not duplicated.')
+            : L('اتسجل القسط ✅', 'Installment recorded ✅'));
+      }
+    } catch (x) {
+      final m = x.toString();
+      String msg;
+      if (m.contains('الباقي')) {
+        msg = m.substring(m.indexOf('المبلغ أكبر'));
+        final cut = msg.indexOf('\",');
+        if (cut > 0) msg = msg.substring(0, cut);
+      } else if (m.contains('installment_already_paid')) {
+        msg = L('القسط ده متسدد بالكامل.', 'This installment is already fully paid.');
+      } else if (m.contains('installment_waived')) {
+        msg = L('القسط ده ملغي (إعفاء).', 'This installment is waived.');
+      } else if (m.contains('not_allowed')) {
+        msg = L('مش مسموح.', 'Not allowed.');
+      } else {
+        msg = L('مقدرتش أسجل القسط: ', 'Could not record the installment: ') + m;
+      }
+      if (mounted) toast(context, msg);
+    }
+    if (mounted) setState(() => f = load());
+  }
+
+  void remind(Map r) {
+    final name = txt(r['full_name']);
+    final phone = waPhone(txt(r['phone']));
+    final msg = L(
+      'السلام عليكم يا $name، تذكير بسيط بقسط التقويم (قسط ${txt(r['seq'])}) اللي استحق في ${DateFormat('d MMMM', loc).format(dt(r['due_on']))} والمتبقي ${money(remaining(r))}. شكراً لحضرتك.',
+      'Hello $name, a friendly reminder about ortho installment ${txt(r['seq'])}, due ${DateFormat('d MMMM', loc).format(dt(r['due_on']))}, ${money(remaining(r))} remaining. Thank you.',
+    );
+    openUrl('https://wa.me/' + phone + '?text=' + Uri.encodeComponent(msg));
+  }
+
+  Widget card(Map r, Map<String, double> patientRemaining, Map<String, int> caseCounts) {
+    final late = isLate(r);
+    final rem = remaining(r);
+    final due = dt(r['due_on']);
+    final daysLate = _today.difference(DateTime(due.year, due.month, due.day)).inDays;
+    final pid = txt(r['patient_id']);
+    final cid = txt(r['case_id']);
+    final n = caseCounts[cid] ?? 0;
+    final chipColor = late ? const Color(0xFFDC2626) : (daysLate >= -7 ? kAmber : const Color(0xFF16A34A));
+    final chipText = late ? L('متأخر $daysLate يوم', 'Late $daysLate d') : L('بعد ${-daysLate} يوم', 'In ${-daysLate} d');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Panel(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: mat.Text(txt(r['full_name']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15))),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              decoration: BoxDecoration(color: chipColor.withAlpha(28), borderRadius: BorderRadius.circular(99)),
+              child: mat.Text(chipText, style: TextStyle(color: chipColor, fontWeight: FontWeight.w800, fontSize: 11)),
+            ),
+          ]),
+          if (txt(r['phone']).isNotEmpty) mat.Text(txt(r['phone']), style: TextStyle(color: kMuted, fontSize: 11.5)),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(child: _cell(L('القسط', 'Installment'), money(amt(r['amount'])), kInk)),
+            Expanded(child: _cell(L('استحق في', 'Due'), DateFormat('d MMMM', loc).format(due), kInk)),
+            Expanded(child: _cell(L('مستحق عليه', 'Owed'), money(patientRemaining[pid] ?? rem), late ? const Color(0xFFDC2626) : kInk)),
+          ]),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.icon(
+              onPressed: rem > 0.009 ? () => collect(r) : null,
+              icon: const Icon(Icons.payments_rounded, size: 18),
+              label: mat.Text(rem > 0.009 ? L('تحصيل قسط', 'Collect') : L('متسدد', 'Paid')),
+            ),
+            OutlinedButton.icon(onPressed: () => remind(r), icon: const Icon(Icons.chat_rounded, size: 18), label: mat.Text(L('تذكير واتساب', 'WhatsApp'))),
+          ]),
+          const SizedBox(height: 6),
+          mat.Text(L('قسط ${txt(r['seq'])} من $n  •  ${money(amt(r['paid_amount']))} اتدفع من ${money(amt(r['amount']))}', 'Installment ${txt(r['seq'])} of $n  •  ${money(amt(r['paid_amount']))} paid of ${money(amt(r['amount']))}'), style: TextStyle(color: kMuted, fontSize: 11.5)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _cell(String k, String v, Color c) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        mat.Text(k, style: TextStyle(color: kMuted, fontSize: 10.5)),
+        const SizedBox(height: 2),
+        mat.Text(v, style: TextStyle(color: c, fontWeight: FontWeight.w800, fontSize: 14)),
+      ]);
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: pageBar(context, L('أقساط التقويم', 'Ortho installments')),
+        body: FutureBuilder<Map<String, dynamic>>(
+          future: f,
+          builder: (c, s) {
+            if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
+            if (s.hasError) return LoadError(onRetry: () => setState(() => f = load()));
+            final d = s.data ?? {};
+            final rows = List<Map<String, dynamic>>.from((d['rows'] ?? []) as List);
+            final legacy = (d['legacy'] ?? 0) as int;
+            final err = d['err'] as String?;
+            if (rows.isEmpty) {
+              return ListView(padding: const EdgeInsets.all(16), children: [
+                Empty(Icons.event_repeat_rounded, err != null ? L('محتاج تشغيل ميجريشن v47 الأول عشان الأقساط تظهر.', 'Run migration v47 first so installments show up.') : L('مفيش أقساط تقويم مستحقة.', 'No ortho installments due.')),
+                if (legacy > 0)
+                  Center(
+                    child: FilledButton(
+                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InstallmentsOverviewPage(clinicId: widget.clinicId))),
+                      child: mat.Text(L('فيه $legacy حالة قديمة — افتح صفحة الأقساط القديمة', '$legacy older cases — open the old installments page')),
+                    ),
+                  ),
+                if (err != null) Padding(padding: const EdgeInsets.only(top: 12), child: mat.Text(err, style: const TextStyle(color: kCoral, fontSize: 11))),
+              ]);
+            }
+            final patientRemaining = <String, double>{};
+            final caseCounts = <String, int>{};
+            for (final r in rows) {
+              final pid = txt(r['patient_id']);
+              patientRemaining[pid] = (patientRemaining[pid] ?? 0) + remaining(r);
+              final cid = txt(r['case_id']);
+              caseCounts[cid] = (caseCounts[cid] ?? 0) + 1;
+            }
+            double sumOf(Iterable<Map<String, dynamic>> l) => l.fold(0.0, (a, r) => a + remaining(r));
+            final lateRows = rows.where(isLate).toList();
+            final weekRows = rows.where((r) {
+              if (isLate(r)) return false;
+              final due = dt(r['due_on']);
+              final diff = DateTime(due.year, due.month, due.day).difference(_today).inDays;
+              return diff >= 0 && diff <= 7;
+            }).toList();
+            final nextRows = rows.where((r) => !isLate(r)).toList();
+            final shown = mode == 'late' ? lateRows : mode == 'week' ? weekRows : mode == 'next' ? nextRows : rows;
+            return ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+              Row(children: [
+                Expanded(child: _kpi(L('متأخر', 'Late'), money(sumOf(lateRows)), const Color(0xFFDC2626), lateRows.length)),
+                const SizedBox(width: 8),
+                Expanded(child: _kpi(L('الأسبوع', 'This week'), money(sumOf(weekRows)), kAmber, weekRows.length)),
+                const SizedBox(width: 8),
+                Expanded(child: _kpi(L('إجمالي المستحق', 'Total due'), money(sumOf(rows)), kPrimaryDark, rows.length)),
+              ]),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final m in [['late', L('المتأخر', 'Late')], ['week', L('الأسبوع', 'Week')], ['next', L('القادم كله', 'Upcoming')], ['all', L('كل المرضى', 'Everyone')]])
+                  ChoiceChip(
+                    label: mat.Text(m[1] as String),
+                    selected: mode == m[0],
+                    onSelected: (_) => setState(() => mode = m[0] as String),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              if (shown.isEmpty) const Empty(Icons.check_circle_outline, 'مفيش حاجة هنا'),
+              for (final r in shown) card(r, patientRemaining, caseCounts),
+            ]);
+          },
+        ),
+      );
+
+  Widget _kpi(String label, String value, Color c, int count) => Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        decoration: BoxDecoration(color: c.withAlpha(22), borderRadius: BorderRadius.circular(14)),
+        child: Column(children: [
+          mat.Text(label, style: TextStyle(color: kMuted, fontSize: 11)),
+          const SizedBox(height: 2),
+          mat.Text(value, style: TextStyle(color: c, fontWeight: FontWeight.w900, fontSize: 14)),
+          mat.Text(L('$count قسط', '$count inst.'), style: TextStyle(color: kMuted, fontSize: 10)),
+        ]),
+      );
 }
 
 class StockPage extends StatefulWidget {
