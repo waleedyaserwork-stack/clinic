@@ -9049,26 +9049,63 @@ class _ToothStagesState extends State<ToothStages> {
     }
   }
 
+  /* الشريحة بتتكبس: تعلّم الجلسة خلصت (done + done_at) وتتحفظ، والدوس تاني يشيلها.
+     العلامة بتتقلب على الشاشة فوراً، ولو الحفظ فشل بترجع زي ما كانت. */
+  Future<void> _toggleSession(dynamic raw) async {
+    if (raw is! Map) return;
+    final m = raw; // نفس الخريطة اللي في القائمة: التغيير بيبان على طول
+    final id = txt(m['id']);
+    if (id.isEmpty) return;
+    final next = m['done'] != true;
+    final at = DateTime.now().toUtc().toIso8601String();
+    setState(() {
+      m['done'] = next;
+      m['done_at'] = next ? at : null;
+    });
+    try {
+      await sb.from('plan_sessions').update({'done': next, 'done_at': next ? at : null}).eq('id', id);
+      if (!mounted) return;
+      final price = amt(m['amount']);
+      if (next && price > 0) {
+        // الجلسة ليها سعر: مبنحسبش فلوس لوحدنا. التسجيل من شاشة الخطة.
+        toast(context, L('الجلسة اتعلّمت خلصت ✓ — سجّل المدفوع من شاشة الخطة.', 'Session marked done ✓ — record the payment from the plan screen.'));
+      } else {
+        toast(context, next ? L('الجلسة اتعلّمت خلصت ✓', 'Session marked done ✓') : L('العلامة اتشالت', 'Mark removed'));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        m['done'] = !next;
+        m['done_at'] = next ? null : at;
+      });
+      toast(context, L('مقدرتش أحفظ. جرّب تاني.', 'Could not save. Try again.'));
+    }
+  }
+
   Widget _sessionChip(dynamic s) {
-    final m = s is Map ? s : const {};
+    final m = s is Map ? s : const <String, dynamic>{};
     final done = m['done'] == true;
     final title = txt(m['title']);
     final label = title.isNotEmpty ? title : 'جلسة ${txt(m['session_no'])}';
-    return Container(
-      padding: const EdgeInsets.fromLTRB(6, 3, 8, 3),
-      decoration: BoxDecoration(
-        color: done ? const Color(0xFFEAF7EF) : const Color(0xFFF4F5F8),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: done ? const Color(0xFFBBE5C9) : kLine),
+    return InkWell(
+      onTap: txt(m['id']).isEmpty ? null : () => _toggleSession(s),
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(6, 4, 9, 4),
+        decoration: BoxDecoration(
+          color: done ? const Color(0xFFEAF7EF) : const Color(0xFFF4F5F8),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: done ? const Color(0xFFBBE5C9) : kLine),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(done ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+              size: 13, color: done ? const Color(0xFF16A34A) : kMuted),
+          const SizedBox(width: 4),
+          Text(label,
+              style: TextStyle(
+                  fontSize: 11, color: done ? const Color(0xFF15803D) : kInk, fontWeight: FontWeight.w700)),
+        ]),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(done ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
-            size: 12, color: done ? const Color(0xFF16A34A) : kMuted),
-        const SizedBox(width: 4),
-        Text(label,
-            style: TextStyle(
-                fontSize: 11, color: done ? const Color(0xFF15803D) : kInk, fontWeight: FontWeight.w700)),
-      ]),
     );
   }
 
