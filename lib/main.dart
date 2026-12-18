@@ -91,6 +91,7 @@ Future<void> main() async {
     ));
     return;
   }
+  watchAppVisibility();
   runApp(const ClinicApp());
 }
 
@@ -822,6 +823,38 @@ InputDecoration deco(String label, IconData icon) => InputDecoration(
           borderSide: const BorderSide(color: kPrimary, width: 1.6)),
     );
 
+// ---------------- auto refresh control ----------------
+// بعض الشاشات بتعمل تحديث دوري. عشان منستهلكش استعلامات من غير داعي:
+// بنوقف التحديث خالص لما التطبيق مش ظاهر (تاب مخفي أو في الخلفية)،
+// وبنسيبه مرة كل ٣ دورات لو الشاشة ساكنة من ٣ دقايق.
+bool gAppVisible = true;
+DateTime gLastTouch = DateTime.now();
+final Map<String, int> _autoTicks = {};
+void markTouch() => gLastTouch = DateTime.now();
+
+bool autoAllowed(String tag, {int slowEvery = 3, Duration idleAfter = const Duration(minutes: 3)}) {
+  final n = (_autoTicks[tag] = (_autoTicks[tag] ?? 0) + 1);
+  if (!gAppVisible) return false;
+  if (DateTime.now().difference(gLastTouch) < idleAfter) return true;
+  return n % slowEvery == 0;
+}
+
+// بيتابع ظهور التطبيق عشان المؤقتات تقف وهي مش ظاهرة.
+AppLifecycleListener? gLifeWatch;
+void watchAppVisibility() {
+  gLifeWatch?.dispose();
+  gLifeWatch = AppLifecycleListener(
+    onShow: () => gAppVisible = true,
+    onResume: () {
+      gAppVisible = true;
+      markTouch();
+    },
+    onHide: () => gAppVisible = false,
+    onPause: () => gAppVisible = false,
+    onInactive: () => gAppVisible = false,
+  );
+}
+
 class ClinicApp extends StatelessWidget {
   const ClinicApp({super.key});
   @override
@@ -851,7 +884,13 @@ class ClinicApp extends StatelessWidget {
             child: KeyedSubtree(key: ValueKey(lang), child: child ?? const SizedBox.shrink()),
           );
           // Full window on every screen size (computer included).
-          return inner;
+          // أي لمسة بترجّع الشاشة «نشيطة» فيرجع التحديث لسرعته.
+          return Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) => markTouch(),
+            onPointerMove: (_) => markTouch(),
+            child: inner,
+          );
         },
         home: const SplashGate(),
       );}));
@@ -2478,7 +2517,9 @@ class _SecretaryHomeState extends State<SecretaryHome> {
 
   void _autoStart() {
     _auto?.cancel();
-    _auto = Timer.periodic(const Duration(seconds: 15), (_) => _autoReload());
+    _auto = Timer.periodic(const Duration(seconds: 60), (_) {
+      if (autoAllowed('secretary')) _autoReload();
+    });
     _life?.dispose();
     _life = AppLifecycleListener(onResume: _autoReload);
   }
@@ -3292,7 +3333,9 @@ class _MyPaymentsState extends State<MyPayments> {
 
   void _autoStart() {
     _auto?.cancel();
-    _auto = Timer.periodic(const Duration(seconds: 15), (_) => _autoReload());
+    _auto = Timer.periodic(const Duration(seconds: 120), (_) {
+      if (autoAllowed('payments')) _autoReload();
+    });
     _life?.dispose();
     _life = AppLifecycleListener(onResume: _autoReload);
   }
@@ -7556,7 +7599,9 @@ class _DoctorTodayState extends State<DoctorToday> {
 
   void _autoStart() {
     _auto?.cancel();
-    _auto = Timer.periodic(const Duration(seconds: 15), (_) => _autoReload());
+    _auto = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (autoAllowed('today')) _autoReload();
+    });
     _life?.dispose();
     _life = AppLifecycleListener(onResume: _autoReload);
   }
@@ -7814,7 +7859,9 @@ class _DoctorAppointmentsState extends State<DoctorAppointments> {
 
   void _autoStart() {
     _auto?.cancel();
-    _auto = Timer.periodic(const Duration(seconds: 15), (_) => _autoReload());
+    _auto = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (autoAllowed('appts')) _autoReload();
+    });
     _life?.dispose();
     _life = AppLifecycleListener(onResume: _autoReload);
   }
@@ -10410,7 +10457,9 @@ class _AddVisitState extends State<AddVisit> {
     super.initState();
     restoreDraft();
     Future.microtask(seedDiagnosisFromChart);
-    draftTimer = Timer.periodic(const Duration(seconds: 2), (_) => saveDraft());
+    draftTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (gAppVisible) saveDraft();
+    });
     if (restored) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) toast(context, L('رجّعنا اللي كنت كاتبه ✍️', 'Restored what you had typed ✍️'));
@@ -14605,7 +14654,9 @@ class _OrthoDuesPageState extends State<OrthoDuesPage> {
 
   void _autoStart() {
     _auto?.cancel();
-    _auto = Timer.periodic(const Duration(seconds: 15), (_) => _autoReload());
+    _auto = Timer.periodic(const Duration(seconds: 90), (_) {
+      if (autoAllowed('ortho')) _autoReload();
+    });
     _life?.dispose();
     _life = AppLifecycleListener(onResume: _autoReload);
   }
