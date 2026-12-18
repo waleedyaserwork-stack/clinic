@@ -695,6 +695,32 @@ String fmtFull(dynamic v) => fmtDay(v) + '  •  ' + fmtTime(v);
 // التاريخ كامل: اليوم + التاريخ + الشهر + السنة + الساعة
 String fmtFullYear(dynamic v) => DateFormat('EEEE d MMMM yyyy', loc).format(dt(v)) + '  •  ' + fmtTime(v);
 String isoDate(DateTime d) => DateFormat('yyyy-MM-dd', 'en').format(d);
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+// وقت كامل مع فرق التوقيت بتاع الجهاز: 2026-12-20T18:30:00+02:00
+// بنستخدمه عشان الساعة توصل للسيرفر كاملة، مش تاريخ بس.
+String? fullLocalIso(String raw) {
+  final d = DateTime.tryParse(raw);
+  if (d == null) return null;
+  final l = d.isUtc ? d.toLocal() : d;
+  final off = l.timeZoneOffset;
+  final sign = off.isNegative ? '-' : '+';
+  final oh = _two(off.inHours.abs());
+  final om = _two(off.inMinutes.abs() % 60);
+  return '${l.year.toString().padLeft(4, '0')}-${_two(l.month)}-${_two(l.day)}T${_two(l.hour)}:${_two(l.minute)}:00$sign$oh:$om';
+}
+
+// وقت بداية موعد محفوظ (بالسيرفر)، أو null لو القراءة فشلت.
+Future<DateTime?> apptStartOf(String id) async {
+  if (id.isEmpty) return null;
+  try {
+    final row = await sb.from('appointments').select('starts_at').eq('id', id).maybeSingle();
+    return row == null ? null : DateTime.tryParse(txt(row['starts_at']));
+  } catch (_) {
+    return null;
+  }
+}
 String txt(dynamic v) => (v ?? '').toString().trim();
 
 // ---- helpers: open links, call, print (each platform does it its own way) ----
@@ -10559,27 +10585,46 @@ class _AddVisitState extends State<AddVisit> {
       if (reminderError.isNotEmpty && mounted) toast(context, 'اتحفظ الكشف لكن التذكيرات مااتسجلتش: ' + reminderError);
       if (followUpSlot != null) {
         try {
-          final aid = await sb.rpc('doctor_book_appointment', params: {
+          // بنبعت الوقت كامل مع فرق التوقيت، مش تاريخ بس.
+          final wantIso = fullLocalIso(followUpSlot!) ?? followUpSlot!;
+          final want = DateTime.tryParse(wantIso);
+          final aid = txt(await sb.rpc('doctor_book_appointment', params: {
             'p_clinic': widget.clinicId,
             'p_doctor': me,
             'p_patient': widget.patientId,
-            'p_start': followUpSlot,
+            'p_start': wantIso,
             'p_kind': 'followup',
             'p_reason': 'متابعة',
-          });
-          // تأكيد: الموعد اللي اتحجز فعلاً وقته هو اللي الدكتور اختاره؟
-          // لو مختلف بنقوله بصراحة بدل ما يكتشفه بعدين.
-          try {
-            final row = await sb.from('appointments').select('starts_at').eq('id', txt(aid)).maybeSingle();
-            final got = row == null ? null : DateTime.tryParse(txt(row['starts_at']));
-            final want = DateTime.tryParse(followUpSlot!);
-            if (got != null && want != null) {
-              final diffMin = got.difference(want).inMinutes.abs();
-              if (diffMin > 1 && mounted) {
-                toast(context, 'الميعاد اتحجز بس الوقت مختلف عن اللي اخترته (${fmtTime(got)} بدل ${fmtTime(want)}) — عدّله من المواعيد.');
-              }
+          }));
+          /* لو الحجز حفظ الساعة 12 بالليل بدل الوقت اللي الدكتور اختاره، بنصلّحها
+             على طول: إعادة جدولة بنفس الوقت، ولو مااتظبطتش، تعديل مباشر على الموعد.
+             وبعد كل خطوة بنقرا الموعد من السيرفر عشان نتأكد. */
+          var got = await apptStartOf(aid);
+          var fixed = got != null && want != null && got.difference(want).inMinutes.abs() <= 1;
+          if (!fixed && aid.isNotEmpty && want != null) {
+            try {
+              await sb.rpc('doctor_reschedule_appointment', params: {'p_appt': aid, 'p_start': wantIso});
+            } catch (_) {}
+            got = await apptStartOf(aid);
+            fixed = got != null && got.difference(want).inMinutes.abs() <= 1;
+            if (!fixed) {
+              try {
+                await sb.from('appointments').update({'starts_at': wantIso}).eq('id', aid);
+              } catch (_) {}
+              got = await apptStartOf(aid);
+              fixed = got != null && got.difference(want).inMinutes.abs() <= 1;
             }
-          } catch (_) {}
+          }
+          if (mounted) {
+            if (fixed) {
+              toast(context, 'ميعاد المتابعة اتحجز ' + fmtFull(wantIso) + ' ✅');
+            } else {
+              toast(context, 'الميعاد اتحجز بس الساعة اتحفظت ' +
+                  (got == null ? 'مش معروفة' : fmtTime(got)) +
+                  ' بدل ' + (want == null ? followUpSlot! : fmtTime(want)) +
+                  '. محتاج تعريف دالة الحجز عشان يتصلح من الأصل.');
+            }
+          }
         } catch (e) {
           if (mounted) toast(context, 'اتحفظ الكشف لكن حجز المتابعة مااتمش: ' + e.toString());
         }
