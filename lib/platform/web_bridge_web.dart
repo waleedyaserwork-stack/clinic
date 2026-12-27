@@ -169,3 +169,9 @@ Future<String> pushCurrentJson() async => (await _pushCurrent().toDart).toDart;
 Future<String> pushDisableJson() async => (await _pushDisable().toDart).toDart;
 Future<String> pushTestJson() async => (await _pushTest().toDart).toDart;
 Future<String> pushSubscriptionJson() async => (await _pushSubscription().toDart).toDart;
+
+
+// إشعارات الجهاز مش موجودة على الويب — الويب بيستخدم Web Push.
+Future<String> localNotifyStatusJson() async => '{"native":false}';
+Future<String> localNotifyAsk() async => '{"granted":false}';
+Future<String> localNotifySchedule(String payloadJson) async => '{"scheduled":0}';

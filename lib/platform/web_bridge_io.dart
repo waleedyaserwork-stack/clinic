@@ -7,6 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 final Map<String, String> _cache = {};
 bool _ready = false;
@@ -141,9 +144,126 @@ Future<void> openExternalUrl(String url, {bool sameTab = false}) async {
 
 // ------------------------------ إشعارات ------------------------------
 // إشعارات الويب مش موجودة على أندرويد. الرد بشكل صالح عشان الشاشات متقعش.
-Future<String> pushSupportJson() async => '{"sw":false,"push":false,"ios":false,"standalone":true}';
+Future<String> pushSupportJson() async => '{"sw":false,"push":false,"ios":false,"standalone":true,"native":true}';
 Future<String> pushEnableJson(String key) async => '{"ok":false,"reason":"android"}';
 Future<String> pushCurrentJson() async => '{"ok":false,"reason":"android"}';
 Future<String> pushDisableJson() async => '{"ok":true}';
 Future<String> pushTestJson() async => '{"ok":false,"reason":"android"}';
 Future<String> pushSubscriptionJson() async => '{}';
+
+
+// ------------------------- إشعارات محلية (أندرويد) -------------------------
+// الويب عنده Web Push، وأندرويد مش عنده Web Push خالص. هنا بنجدول التذكيرات
+// على الموبايل نفسه بـflutter_local_notifications + timezone: من غير سيرفر،
+// من غير Firebase، ومن غير أي فلوس. الجدولة بتتعاد كل ما التطبيق يتفتح.
+final FlutterLocalNotificationsPlugin _localNotif = FlutterLocalNotificationsPlugin();
+bool _localNotifReady = false;
+
+Future<void> _localNotifInit() async {
+  if (_localNotifReady) return;
+  tzdata.initializeTimeZones();
+  await _localNotif.initialize(
+    settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+  );
+  _localNotifReady = true;
+}
+
+AndroidFlutterLocalNotificationsPlugin? get _androidLocal =>
+    _localNotif.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+
+Future<String> localNotifyStatusJson() async {
+  try {
+    await _localNotifInit();
+    final on = await _androidLocal?.areNotificationsEnabled();
+    return jsonEncode({'native': true, 'granted': on == true});
+  } catch (e) {
+    return jsonEncode({'native': true, 'granted': false, 'error': e.toString()});
+  }
+}
+
+Future<String> localNotifyAsk() async {
+  try {
+    await _localNotifInit();
+    final granted = await _androidLocal?.requestNotificationsPermission();
+    return jsonEncode({'granted': granted == true});
+  } catch (e) {
+    return jsonEncode({'granted': false, 'error': e.toString()});
+  }
+}
+
+/* الجدولة: بنمسح كل القديم وبنعيد بناء كل حاجة من البيانات اللي جاية من الشاشة،
+   فمفيش تذكير مكرر ومفيش تذكير ملغي بيفضل شغال.
+   المواعيد: يوم قبل / ساعتين قبل / في الميعاد. الدوا: كل وقت لحد end_date،
+   ونافذة 14 يوم بحد أقصى 200 إشعار عشان ما نتقلش على أندرويد. */
+Future<String> localNotifySchedule(String payloadJson) async {
+  try {
+    await _localNotifInit();
+    await _localNotif.cancelAll();
+    final p = jsonDecode(payloadJson) as Map;
+    final clinic = (p['clinic'] ?? '').toString().trim();
+    final now = DateTime.now();
+    final items = <Map<String, dynamic>>[];
+
+    for (final m in (p['meds'] as List? ?? const [])) {
+      if (m is! Map) continue;
+      final times = [for (final t in (m['times'] as List? ?? const [])) t.toString()];
+      final end = DateTime.tryParse((m['end_date'] ?? '').toString());
+      if (times.isEmpty || end == null) continue;
+      for (var d = 0; d < 14; d++) {
+        final day = DateTime(now.year, now.month, now.day + d);
+        if (day.isAfter(DateTime(end.year, end.month, end.day))) break;
+        for (final t in times) {
+          final parts = t.split(':');
+          if (parts.length < 2) continue;
+          final h = int.tryParse(parts[0].trim());
+          final mi = int.tryParse(parts[1].trim());
+          if (h == null || mi == null || h < 0 || h > 23 || mi < 0 || mi > 59) continue;
+          final when = DateTime(day.year, day.month, day.day, h, mi);
+          if (!when.isAfter(now)) continue;
+          items.add({'w': when, 't': 'موعد الدوا', 'b': 'تذكير بموعد الدواء'});
+        }
+      }
+    }
+
+    for (final a in (p['appts'] as List? ?? const [])) {
+      if (a is! Map) continue;
+      final at = DateTime.tryParse((a['starts_at'] ?? '').toString());
+      if (at == null) continue;
+      const body = 'ميعادك في العيادة';
+      for (final off in const [Duration(hours: 24), Duration(hours: 2), Duration.zero]) {
+        final when = at.subtract(off);
+        if (!when.isAfter(now)) continue;
+        final title = off.inHours == 24 ? 'ميعادك بكرة' : (off.inHours == 2 ? 'ميعادك بعد ساعتين' : 'ميعادك دلوقتي');
+        items.add({'w': when, 't': title, 'b': body});
+      }
+    }
+
+    items.sort((x, y) => (x['w'] as DateTime).compareTo(y['w'] as DateTime));
+    final cap = items.length > 200 ? items.sublist(0, 200) : items;
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'clinic_reminders',
+        'تذكيرات العيادة',
+        channelDescription: 'مواعيد الدوا والزيارات',
+        importance: Importance.max,
+        priority: Priority.high,
+      ),
+    );
+    var n = 0;
+    for (final it in cap) {
+      final when = it['w'] as DateTime;
+      await _localNotif.zonedSchedule(
+        id: 1000 + n,
+        scheduledDate: tz.TZDateTime.from(when.toUtc(), tz.UTC),
+        notificationDetails: details,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        title: it['t'] as String?,
+        body: (clinic.isEmpty ? '' : clinic + '\n') + (it['b'] as String),
+      );
+      n++;
+    }
+    return jsonEncode({'scheduled': n});
+  } catch (e) {
+    return jsonEncode({'scheduled': 0, 'error': e.toString()});
+  }
+}

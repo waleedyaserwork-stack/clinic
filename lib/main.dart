@@ -745,7 +745,7 @@ void printPrescription(Map v, String patientName) {
   final rows = StringBuffer();
   var n = 1;
   for (final m in items) {
-    final parts = [txt(m['dose']), txt(m['frequency']), txt(m['duration'])].where((e) => e.isNotEmpty).join(' - ');
+    final parts = rxLine(m is Map ? m : const <String, dynamic>{});
     rows.write('<div class="m"><b>' + n.toString() + '. ' + esc(txt(m['medicine'])) + '</b><div>' + esc(parts) + '</div></div>');
     n++;
   }
@@ -760,6 +760,64 @@ void printPrescription(Map v, String patientName) {
       '<div class="meta"><span>المريض: <b>' + esc(patientName) + '</b></span><span>' + esc(fmtDay(v['visit_date'])) + '</span></div>' +
       diag + '<h2>Rx</h2>' + rows.toString() + follow + '<div class="sig">التوقيع: ______________</div></body></html>';
   runJs("var w=window.open('','_blank'); if(w){w.document.write(" + jsonEncode(html) + "); w.document.close(); w.focus(); setTimeout(function(){w.print();},400);}");
+}
+
+/* الروشتة بالكلام بدل أرقام: اللي متخزّن في prescription_items هو
+   dose = عدد الحبات، frequency = عدد المرات في اليوم، duration = عدد الأيام.
+   فـ 1 · 3 · 14 بتتقرا: «حبة واحدة كل 8 ساعات لمدة 14 يوم». */
+String _latinDigits(String s) {
+  const ar = '٠١٢٣٤٥٦٧٨٩';
+  var out = '';
+  for (final ch in s.split('')) {
+    final i = ar.indexOf(ch);
+    out += i >= 0 ? i.toString() : ch;
+  }
+  return out;
+}
+
+/* رقم صريح بس ("3" أو "١٤"). أي نص مكتوب بالكلام ("كل 8 ساعات") بيرجع زي ما هو. */
+double? _rxNum(String raw) {
+  final t = _latinDigits(raw.trim()).replaceAll(',', '.');
+  if (!RegExp(r'^[0-9]+(\.[0-9]+)?$').hasMatch(t)) return null;
+  final n = double.tryParse(t);
+  return (n == null || n <= 0) ? null : n;
+}
+
+String _rxCount(double n) => n == n.roundToDouble() ? n.toStringAsFixed(0) : n.toString();
+
+String rxDose(String raw) {
+  final n = _rxNum(raw);
+  if (n == null) return raw.trim();
+  if (n == 1) return 'حبة واحدة';
+  if (n == 2) return 'حبتين';
+  if (n == 0.5) return 'نص حبة';
+  return _rxCount(n) + ' حبة';
+}
+
+String rxFreq(String raw) {
+  final n = _rxNum(raw);
+  if (n == null) return raw.trim();
+  if (n == 1) return 'مرة واحدة في اليوم';
+  if (n > 24) return _rxCount(n) + ' مرة في اليوم';
+  final every = 24 / n;
+  if ((every - every.roundToDouble()).abs() < 0.01) return 'كل ' + _rxCount(every) + ' ساعات';
+  return _rxCount(n) + ' مرات في اليوم';
+}
+
+String rxDuration(String raw) {
+  final n = _rxNum(raw);
+  if (n == null) return raw.trim();
+  if (n == 1) return 'لمدة يوم';
+  if (n == 2) return 'لمدة يومين';
+  return 'لمدة ' + _rxCount(n) + ' يوم';
+}
+
+/* جملة الروشتة كاملة للمريض. */
+String rxLine(Map m) {
+  final parts = [rxDose(txt(m['dose'])), rxFreq(txt(m['frequency'])), rxDuration(txt(m['duration']))]
+      .where((e) => e.isNotEmpty)
+      .toList();
+  return parts.join(' ');
 }
 
 // Patients sign in with phone + password. Supabase needs an email, so the phone
@@ -1118,6 +1176,301 @@ class ApptTile extends StatelessWidget {
 }
 
 // One visit with its prescription. showPrivate is true only on the doctor side.
+/* خطط العلاج لكل سن — شكل واحد للدكتور والمريض.
+   المريض بيقراها من دالة my_tooth_plans (لو لسه مش متشغّلة على السيرفر بترجع
+   فاضي والكارت بيشتغل من غيرها)، والدكتور بيقراها من الجدول مباشرة. */
+Future<Map<String, List<Map<String, dynamic>>>> loadToothPlans({String patientId = '', bool mine = false}) async {
+  final out = <String, List<Map<String, dynamic>>>{};
+  void add(Map<String, dynamic> p) {
+    final t = txt(p['tooth']);
+    if (t.isEmpty) return;
+    out.putIfAbsent(t, () => <Map<String, dynamic>>[]).add(p);
+  }
+
+  if (mine) {
+    try {
+      final r = await sb.rpc('my_tooth_plans');
+      final list = r is List ? r : (r is Map ? [r] : const []);
+      for (final raw in list) {
+        if (raw is! Map) continue;
+        add({
+          'id': txt(raw['id']),
+          'title': txt(raw['title']),
+          'status': txt(raw['status']),
+          'tooth': txt(raw['tooth']),
+          'sessions': [
+            for (final s in (raw['sessions'] as List? ?? const []))
+              if (s is Map) {'id': txt(s['id']), 'title': txt(s['title']), 'done': s['done'] == true, 'session_no': s['session_no']}
+          ],
+        });
+      }
+      if (out.isNotEmpty) return out;
+    } catch (_) {}
+    // مفيش دالة؟ بنحاول نقرا الجدول على طول — لو الـRLS سامح للمريض بصفوفه هتشتغل.
+    if (patientId.isEmpty) {
+      try {
+        final rows = List<dynamic>.from(await sb
+            .from('treatment_plans')
+            .select('id, title, tooth, status, created_at, plan_sessions(id, session_no, title, done)')
+            .order('created_at', ascending: false));
+        for (final raw in rows) {
+          if (raw is! Map) continue;
+          add({
+            'id': txt(raw['id']),
+            'title': txt(raw['title']),
+            'status': txt(raw['status']),
+            'tooth': txt(raw['tooth']),
+            'sessions': [
+              for (final s in (raw['plan_sessions'] as List? ?? const []))
+                if (s is Map) {'id': txt(s['id']), 'title': txt(s['title']), 'done': s['done'] == true, 'session_no': s['session_no']}
+            ],
+          });
+        }
+      } catch (_) {}
+      return out;
+    }
+  }
+
+  if (patientId.isEmpty) return out;
+  try {
+    final rows = List<dynamic>.from(await sb
+        .from('treatment_plans')
+        .select('id, title, tooth, status, created_at, plan_sessions(id, session_no, title, done)')
+        .eq('patient_id', patientId)
+        .order('created_at', ascending: false));
+    for (final raw in rows) {
+      if (raw is! Map) continue;
+      add({
+        'id': txt(raw['id']),
+        'title': txt(raw['title']),
+        'status': txt(raw['status']),
+        'tooth': txt(raw['tooth']),
+        'sessions': [
+          for (final s in (raw['plan_sessions'] as List? ?? const []))
+            if (s is Map) {'id': txt(s['id']), 'title': txt(s['title']), 'done': s['done'] == true, 'session_no': s['session_no']}
+        ],
+      });
+    }
+  } catch (_) {}
+  return out;
+}
+
+/* أسنان الزيارة وتحتها الخطة العلاجية بتاعت كل سن.
+   الدكتور بيعلّم الجلسة والسن نفسه، والمريض بيشوف نفس الشكل للقراءة بس،
+   وبعلامة «خلصت ✓» واضحة أول ما الدكتور يعمل التشيك. */
+class VisitToothPlans extends StatefulWidget {
+  final List teeth; // صفوف visit_teeth
+  final Map<String, List<Map<String, dynamic>>> plans; // سن -> خططه
+  final bool readOnly;
+  final String visitId;
+  final Future<void> Function()? onChanged;
+  const VisitToothPlans({super.key, required this.teeth, required this.plans, this.readOnly = true, this.visitId = '', this.onChanged});
+  @override
+  State<VisitToothPlans> createState() => _VisitToothPlansState();
+}
+
+class _VisitToothPlansState extends State<VisitToothPlans> {
+  late List<Map<String, dynamic>> rows;
+  late Map<String, List<Map<String, dynamic>>> plans;
+
+  @override
+  void initState() {
+    super.initState();
+    _reset();
+  }
+
+  @override
+  void didUpdateWidget(covariant VisitToothPlans old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.teeth, widget.teeth) || !identical(old.plans, widget.plans)) _reset();
+  }
+
+  void _reset() {
+    rows = [
+      for (final t in widget.teeth)
+        if (t is Map) Map<String, dynamic>.from(t)
+    ];
+    plans = {
+      for (final e in widget.plans.entries)
+        e.key: [
+          for (final p in e.value)
+            {
+              ...p,
+              'sessions': [for (final s in (p['sessions'] as List? ?? const [])) if (s is Map) Map<String, dynamic>.from(s)],
+            }
+        ]
+    };
+  }
+
+  String _statusName(String st) {
+    final e = kToothStatus[st];
+    return e == null ? '' : L(e[0] as String, e[1] as String);
+  }
+
+  /* السن بيبان لو حالته مش «سليم»، أو عليه علامة، أو ليه خطة — مش كل الـ32. */
+  List<Map<String, dynamic>> get _shown => [
+        for (final t in rows)
+          if (txt(t['status']) != 'healthy' || t['treated'] == true || plans.containsKey(txt(t['tooth']))) t
+      ];
+
+  bool _planDone(Map<String, dynamic> p) {
+    final ss = (p['sessions'] as List? ?? const []);
+    if (ss.isEmpty) return txt(p['status']) == 'done';
+    return ss.every((x) => x is Map && x['done'] == true);
+  }
+
+  bool _allDone(String tooth) {
+    final ps = plans[tooth] ?? const <Map<String, dynamic>>[];
+    if (ps.isEmpty) return false;
+    return ps.every(_planDone);
+  }
+
+  Future<void> _toggleTooth(Map<String, dynamic> t) async {
+    if (widget.readOnly) return;
+    final vid = txt(t['visit_id']).isEmpty ? widget.visitId : txt(t['visit_id']);
+    final next = t['treated'] != true;
+    setState(() => t['treated'] = next);
+    try {
+      await sb.from('visit_teeth').update({'treated': next}).eq('visit_id', vid).eq('tooth', txt(t['tooth']));
+      if (widget.onChanged != null) await widget.onChanged!();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => t['treated'] = !next);
+      toast(context, L('مقدرتش أحفظ العلامة، جرّب تاني.', 'Could not save the mark, try again.'));
+    }
+  }
+
+  Future<void> _toggleSession(Map<String, dynamic> p, Map<String, dynamic> s) async {
+    if (widget.readOnly) return;
+    final id = txt(s['id']);
+    if (id.isEmpty) return;
+    final next = s['done'] != true;
+    setState(() => s['done'] = next);
+    try {
+      await sb.from('plan_sessions').update({'done': next, 'done_at': next ? DateTime.now().toUtc().toIso8601String() : null}).eq('id', id);
+      final ss = (p['sessions'] as List? ?? const []);
+      if (next && ss.isNotEmpty && ss.every((x) => x is Map && x['done'] == true)) {
+        final pid = txt(p['id']);
+        if (pid.isNotEmpty) await sb.from('treatment_plans').update({'status': 'done'}).eq('id', pid);
+        if (mounted) setState(() => p['status'] = 'done');
+        if (mounted) toast(context, L('الخطة خلصت — المريض هيشوف السن خلصت ✓', 'Plan complete — the patient will see the tooth as done ✓'));
+      }
+      if (widget.onChanged != null) await widget.onChanged!();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => s['done'] = !next);
+      toast(context, L('مقدرتش أحفظ، جرّب تاني.', 'Could not save, try again.'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = _shown;
+    if (shown.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final t in shown) _toothCard(t)]);
+  }
+
+  Widget _badge(bool done, {required bool tappable, VoidCallback? onTap}) {
+    final inner = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(color: done ? const Color(0xFF16A34A) : kChip, borderRadius: BorderRadius.circular(20)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(done ? Icons.check_circle_rounded : Icons.schedule_rounded, size: 13, color: done ? Colors.white : kMuted),
+        const SizedBox(width: 4),
+        Text(done ? 'خلصت ✓' : 'لسه', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: done ? Colors.white : kMuted)),
+      ]),
+    );
+    if (!tappable) return inner;
+    return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(20), child: inner);
+  }
+
+  Widget _toothCard(Map<String, dynamic> t) {
+    final tooth = txt(t['tooth']);
+    final name = _statusName(txt(t['status']));
+    final note = txt(t['note']);
+    final ps = plans[tooth] ?? const <Map<String, dynamic>>[];
+    final done = t['treated'] == true || _allDone(tooth);
+    final label = name.isEmpty ? note : (note.isEmpty || note == name ? name : name + ' — ' + note);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
+      decoration: BoxDecoration(
+        color: done ? const Color(0xFFEAF7EF) : const Color(0xFFF8F7FE),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: done ? const Color(0xFFBBE5C9) : kLine),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(color: done ? const Color(0xFFD6F0E0) : kPrimary.withAlpha(24), borderRadius: BorderRadius.circular(8)),
+            child: Text('سن ' + tooth, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: done ? const Color(0xFF15803D) : kPrimaryDark)),
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+              child: Text(label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: kInk, fontWeight: FontWeight.w600))),
+          const SizedBox(width: 6),
+          _badge(done, tappable: !widget.readOnly, onTap: () => _toggleTooth(t)),
+        ]),
+        for (final p in ps) ...[
+          const SizedBox(height: 6),
+          Row(children: [
+            const Icon(Icons.checklist_rounded, size: 14, color: kPrimary),
+            const SizedBox(width: 5),
+            Expanded(
+                child: Text(txt(p['title']),
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: kInk))),
+            if ((p['sessions'] as List? ?? const []).isNotEmpty)
+              Text(
+                (p['sessions'] as List).where((x) => x is Map && x['done'] == true).length.toString() +
+                    '/' +
+                    (p['sessions'] as List).length.toString(),
+                style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w900,
+                    color: _planDone(p) ? const Color(0xFF15803D) : kMuted),
+              ),
+          ]),
+          if ((p['sessions'] as List? ?? const []).isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(spacing: 5, runSpacing: 5, children: [
+                for (final s in (p['sessions'] as List))
+                  if (s is Map<String, dynamic>) _sessionChip(p, s),
+              ]),
+            ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _sessionChip(Map<String, dynamic> p, Map<String, dynamic> s) {
+    final done = s['done'] == true;
+    final title = txt(s['title']);
+    final label = title.isEmpty ? ('جلسة ' + txt(s['session_no'])) : title;
+    return InkWell(
+      onTap: widget.readOnly ? null : () => _toggleSession(p, s),
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(6, 4, 9, 4),
+        decoration: BoxDecoration(
+          color: done ? const Color(0xFFD6F0E0) : Colors.white,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: done ? const Color(0xFFBBE5C9) : kLine),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(done ? Icons.check_circle_rounded : Icons.radio_button_unchecked, size: 13, color: done ? const Color(0xFF16A34A) : kMuted),
+          const SizedBox(width: 4),
+          Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: done ? const Color(0xFF15803D) : kInk)),
+        ]),
+      ),
+    );
+  }
+}
+
 class VisitCard extends StatelessWidget {
   final Map v;
   final bool showPrivate;
@@ -1127,6 +1480,7 @@ class VisitCard extends StatelessWidget {
   /* عرض المريض: تاريخ بالسنة، وأسنان الزيارة (السن + الحالة + خلصت/لسه)،
      والفلوس بالتلاتة (مطلوب/مدفوع/باقي)، والجلسة الجاية. قراءة بس. */
   final bool patientView;
+  final Map<String, List<Map<String, dynamic>>> plans;
   const VisitCard({
     super.key,
     required this.v,
@@ -1135,6 +1489,7 @@ class VisitCard extends StatelessWidget {
     this.onPaid,
     this.onPayAmount,
     this.patientView = false,
+    this.plans = const {},
   });
 
   Widget row(String label, String value) => Padding(
@@ -1158,57 +1513,42 @@ class VisitCard extends StatelessWidget {
     return Panel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          const Icon(Icons.event_note_rounded, color: kPrimary, size: 20),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(patientView ? fmtFullYear(v['visit_date']) : fmtFull(v['visit_date']),
-                style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: patientView ? 14 : 15)),
-          ),
+          if (patientView) ...[
+            ClinicLogo(size: 34),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(gClinicName.isNotEmpty ? gClinicName : 'عيادة الأسنان',
+                    style: TextStyle(fontWeight: FontWeight.w900, color: kInk, fontSize: 14)),
+                const SizedBox(height: 1),
+                Text('زيارة ' + fmtFullYear(v['visit_date']),
+                    style: TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w700)),
+              ]),
+            ),
+          ] else ...[
+            const Icon(Icons.event_note_rounded, color: kPrimary, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(fmtFull(v['visit_date']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
+            ),
+          ],
         ]),
         const Divider(height: 24, color: kLine),
         if (txt(v['complaint']).isNotEmpty) row('الشكوى', txt(v['complaint'])),
         if (txt(v['diagnosis']).isNotEmpty) row('التشخيص', txt(v['diagnosis'])),
         if (txt(v['notes']).isNotEmpty) row('ملاحظات الدكتور', txt(v['notes'])),
-        // أسنان الزيارة: السن + اسم الحالة + خلصت ولا لسه
+        // أسنان الزيارة وتحتها الخطة العلاجية بتاعت كل سن
         if (patientView && (v['_teeth'] is List) && (v['_teeth'] as List).isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('الأسنان اللي اتعالجت في الزيارة دي', style: TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 5),
-              Wrap(spacing: 5, runSpacing: 5, children: [
-                for (final t in (v['_teeth'] as List))
-                  Builder(builder: (_) {
-                    final st = txt((t as Map)['status']);
-                    final note = txt(t['note']);
-                    final e = kToothStatus[st];
-                    // حالة مش في القاموس (زي deep_caries): منعرضش المفتاح الخام للمريض.
-                    final name = e == null ? '' : L(e[0] as String, e[1] as String);
-                    final tr = t['treated'];
-                    final doneTxt = tr == true ? ' · خلصت ✓' : (tr == false ? ' · لسه' : '');
-                    return Container(
-                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-                      decoration: BoxDecoration(
-                        color: tr == true ? const Color(0xFFEAF7EF) : const Color(0xFFF3F1FD),
-                        borderRadius: BorderRadius.circular(9),
-                        border: Border.all(color: tr == true ? const Color(0xFFBBE5C9) : kPrimary.withAlpha(60)),
-                      ),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Text('سن ' + txt(t['tooth']), style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: tr == true ? const Color(0xFF15803D) : kPrimaryDark)),
-                        if (name.isNotEmpty || note.isNotEmpty) ...[
-                          const SizedBox(width: 5),
-                          Text(name + (note.isEmpty ? '' : (name.isEmpty ? note : ' — ' + note)),
-                              style: TextStyle(fontSize: 11, color: kInk, fontWeight: FontWeight.w600)),
-                        ],
-                        if (doneTxt.isNotEmpty)
-                          Text(doneTxt, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: tr == true ? const Color(0xFF15803D) : kMuted)),
-                      ]),
-                    );
-                  }),
-              ]),
+              Text('الأسنان وخطة علاجها', style: TextStyle(color: kMuted, fontSize: 12, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              VisitToothPlans(teeth: v['_teeth'] as List, plans: plans, readOnly: true, visitId: txt(v['id'])),
             ]),
           ),
         ],
+
         // الجلسة الجاية (لو الدكتور حدد متابعة)
         if (patientView && txt(v['follow_up_date']).isNotEmpty)
           Padding(
@@ -1240,11 +1580,9 @@ class VisitCard extends StatelessWidget {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(txt(m['medicine']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
                     Builder(builder: (_) {
-                      final parts = [txt(m['dose']), txt(m['frequency']), txt(m['duration'])]
-                          .where((e) => e.isNotEmpty)
-                          .toList();
-                      if (parts.isEmpty) return const SizedBox.shrink();
-                      return Text(parts.join('  •  '), style: TextStyle(color: kMuted));
+                      final line = rxLine(m is Map ? m : const <String, dynamic>{});
+                      if (line.isEmpty) return const SizedBox.shrink();
+                      return Text(line, style: TextStyle(color: kMuted, height: 1.5));
                     }),
                   ]),
                 ),
@@ -8295,6 +8633,7 @@ class PatientDetail extends StatefulWidget {
 }
 
 class _PatientDetailState extends State<PatientDetail> {
+  Map<String, List<Map<String, dynamic>>> toothPlans = {}; // سن -> خططه العلاجية
   late Future<List<dynamic>> f;
   late Map p;
   final chargesKey = GlobalKey();
@@ -8321,12 +8660,40 @@ class _PatientDetailState extends State<PatientDetail> {
     final both = await Future.wait<List<dynamic>>([f, ev]);
     final out = <Map<String, dynamic>>[];
     for (final v in both[0]) {
-      out.add({'kind': 'visit', 't': txt(v['visit_date']), 'v': v});
+      out.add({'kind': 'visit', 't': txt(v['visit_date']), 'v': v, 'kids': <Map<String, dynamic>>[]});
     }
     for (final e in both[1]) {
       out.add({'kind': txt(e['kind']), 't': txt(e['created_at']), 'e': e});
     }
     out.sort((a, b) => txt(b['t']).compareTo(txt(a['t'])));
+    /* خطط العلاج وجلساتها بقت تتحط تحت زيارة نفس اليوم، بدل ما تبقى سطور
+       لوحدها تغطي على التشخيص. اللي مالوش زيارة في يومه بيفضل سطر لوحده. */
+    String dayOf(dynamic t) {
+      try {
+        return isoDate(dt(t));
+      } catch (_) {
+        return '';
+      }
+    }
+
+    final byDay = <String, Map<String, dynamic>>{};
+    for (final r in out) {
+      if (r['kind'] != 'visit') continue;
+      final d = dayOf(r['t']);
+      if (d.isEmpty) continue;
+      byDay.putIfAbsent(d, () => r);
+    }
+    for (final r in out.toList()) {
+      if (r['kind'] == 'visit' || r['kind'] == 'tooth_change') continue;
+      final host = byDay[dayOf(r['t'])];
+      if (host == null) continue;
+      (host['kids'] as List).add(r);
+      out.remove(r);
+    }
+    for (final r in out) {
+      final k = r['kids'];
+      if (k is List && k.length > 1) k.sort((a, b) => txt(a['t']).compareTo(txt(b['t'])));
+    }
     return out;
   }
 
@@ -8344,7 +8711,7 @@ class _PatientDetailState extends State<PatientDetail> {
     f = load();
     ev = loadEvents();
     tl = buildTimeline();
-    // جهّز التشخيص بدري عشان شاشة الزيارة تفتح بيه جاهز.
+    loadPlans();
     Future.microtask(() async {
       try {
         final pid = txt(p['id']);
@@ -8357,27 +8724,35 @@ class _PatientDetailState extends State<PatientDetail> {
     extras();
   }
 
-  Widget _eventRow(Map<String, dynamic> row) {
-    final e = row['e'] as Map;
-    final kind = txt(row['kind']);
-    IconData ic = Icons.auto_awesome_rounded;
-    String title = '';
+  /* عنوان حدث في التايم لاين. الملاحظة نفسها بتبدأ بـ«خطة علاج»، فمنكررهاش. */
+  String _eventTitle(Map e, String kind) {
     if (kind == 'tooth_change') {
-      ic = Icons.medical_information_outlined;
       final o = txt(e['old_status']);
       final n = txt(e['new_status']);
       final oa = o.isEmpty ? '' : L(kToothStatus[o]?[0] as String? ?? o, kToothStatus[o]?[1] as String? ?? o);
       final na = L(kToothStatus[n]?[0] as String? ?? n, kToothStatus[n]?[1] as String? ?? n);
-      title = 'سن ' + txt(e['tooth']) + ' · ' + (oa.isEmpty ? na : oa + ' ← ' + na);
+      return 'سن ' + txt(e['tooth']) + ' · ' + (oa.isEmpty ? na : oa + ' ← ' + na);
+    }
+    if (kind == 'plan_added') {
+      final note = txt(e['note']).trim();
+      return note.startsWith('خطة علاج') ? note : 'خطة علاج: ' + note;
+    }
+    if (kind == 'plan_session') return 'جلسة خلصت: ' + txt(e['note']);
+    return kind;
+  }
+
+  Widget _eventRow(Map<String, dynamic> row) {
+    final e = row['e'] as Map;
+    final kind = txt(row['kind']);
+    IconData ic = Icons.auto_awesome_rounded;
+    if (kind == 'tooth_change') {
+      ic = Icons.medical_information_outlined;
     } else if (kind == 'plan_added') {
       ic = Icons.assignment_outlined;
-      title = 'خطة علاج: ' + txt(e['note']);
     } else if (kind == 'plan_session') {
       ic = Icons.task_alt_rounded;
-      title = 'جلسة خلصت: ' + txt(e['note']);
-    } else {
-      title = kind;
     }
+    final title = _eventTitle(e, kind);
     return Panel(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(children: [
@@ -8393,7 +8768,8 @@ class _PatientDetailState extends State<PatientDetail> {
     );
   }
 
-  Widget _visitRow(Map v) {
+  Widget _visitRow(Map v, [List kids = const []]) {
+    final teeth = (v['_teeth'] is List) ? v['_teeth'] as List : const [];
     return Panel(
       onTap: () async {
         await Navigator.push(context, MaterialPageRoute(builder: (_) => VisitDetailPage(
@@ -8406,7 +8782,8 @@ class _PatientDetailState extends State<PatientDetail> {
         reloadAll();
       },
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Row(children: [
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
         const Icon(Icons.event_note_rounded, color: kPrimary, size: 22),
         const SizedBox(width: 10),
         Expanded(
@@ -8428,6 +8805,34 @@ class _PatientDetailState extends State<PatientDetail> {
             PopupMenuItem(value: 'del', child: mat.Text(L('حذف', 'Delete'), style: const TextStyle(color: Color(0xFFDC2626)))),
           ],
         ),
+        ]),
+        // تحت كل سن: خطته العلاجية، والدكتور بيعلّمها من هنا
+        if (teeth.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: VisitToothPlans(
+              teeth: teeth,
+              plans: toothPlans,
+              readOnly: false,
+              visitId: txt(v['id']),
+              onChanged: () async {
+                await loadPlans();
+              },
+            ),
+          ),
+        // خطط وجلسات نفس اليوم: بقت جوه الزيارة بدل ما تبقى سطور فوقها
+        for (final k in kids)
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Row(children: [
+              Icon(Icons.subdirectory_arrow_right_rounded, size: 14, color: kMuted),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(_eventTitle(k['e'] as Map, txt(k['kind'])),
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: kMuted, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+          ),
       ]),
     );
   }
@@ -8491,7 +8896,31 @@ class _PatientDetailState extends State<PatientDetail> {
         .select(gStaffMode ? '*, prescription_items(*)' : '*, prescription_items(*), visit_private_notes(note)')
         .eq('patient_id', p['id'])
         .order('visit_date', ascending: false);
-    return List<dynamic>.from(r);
+    final list = List<dynamic>.from(r);
+    // أسنان كل زيارة (السن + الحالة + خلصت/لسه) عشان تتحط تحتها خطتها.
+    try {
+      final ids = [for (final v in list) if (v['id'] != null) txt(v['id'])];
+      if (ids.isNotEmpty) {
+        final tt = List<dynamic>.from(await sb
+            .from('visit_teeth')
+            .select('visit_id, tooth, status, note, treated')
+            .inFilter('visit_id', ids));
+        final byVisit = <String, List<dynamic>>{};
+        for (final t in tt) {
+          byVisit.putIfAbsent(txt((t as Map)['visit_id']), () => <dynamic>[]).add(t);
+        }
+        for (final v in list) {
+          if (v is Map) v['_teeth'] = byVisit[txt(v['id'])] ?? <dynamic>[];
+        }
+      }
+    } catch (_) {}
+    return list;
+  }
+
+  Future<void> loadPlans() async {
+    final m = await loadToothPlans(patientId: txt(p['id']));
+    if (!mounted) return;
+    setState(() => toothPlans = m);
   }
 
   // باسورد جديد للمريض: بيرجع لأول ٨ أرقام من موبايله.
@@ -8723,7 +9152,9 @@ class _PatientDetailState extends State<PatientDetail> {
                 for (final row in rows)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: row['kind'] == 'visit' ? _visitRow(row['v'] as Map) : _eventRow(row),
+                    child: row['kind'] == 'visit'
+                        ? _visitRow(row['v'] as Map, (row['kids'] is List) ? row['kids'] as List : const [])
+                        : _eventRow(row),
                   ),
               ]);
             },
@@ -11354,6 +11785,8 @@ class _PatientHomeState extends State<PatientHome> {
     super.initState();
     f = load();
     WidgetsBinding.instance.addPostFrameCallback((_) => askIntakeOnce());
+    // كل فتحة للتطبيق: نعيد جدولة إشعارات الموبايل من بيانات السيرفر.
+    WidgetsBinding.instance.addPostFrameCallback((_) => syncLocalNotifications());
   }
 
   // First open: if the medical intake is still empty, ask for it right away (once per app run).
@@ -11820,6 +12253,7 @@ class MyVisits extends StatefulWidget {
 
 class _MyVisitsState extends State<MyVisits> {
   late Future<List<dynamic>> f;
+  Map<String, List<Map<String, dynamic>>> plans = {}; // سن -> خطته العلاجية
   @override
   void initState() {
     super.initState();
@@ -11859,6 +12293,10 @@ class _MyVisitsState extends State<MyVisits> {
         }
       } catch (_) {}
     }
+    // خطط العلاج لكل سن (دالة السيرفر، ولو لسه مش متشغّلة بترجع فاضي).
+    try {
+      plans = await loadToothPlans(mine: true);
+    } catch (_) {}
     return list;
   }
 
@@ -11880,6 +12318,7 @@ class _MyVisitsState extends State<MyVisits> {
                     child: VisitCard(
                       v: v,
                       patientView: true,
+                      plans: plans,
                       patientName: txt((sb.auth.currentUser?.userMetadata ?? {})['full_name']),
                     ),
                   ),
@@ -12783,6 +13222,43 @@ class PatientSettingsPage extends StatelessWidget {
       );
 }
 
+/* تذكيرات الموبايل نفسه (أندرويد). الويب مالوش دعوة — عنده Web Push.
+   بتتنادى عند فتح التطبيق وعند أي تغيير في التذكيرات، وبتعيد الجدولة من الأول
+   عشان مفيش تذكير قديم يفضل شغال. مفيش أي كتابة على الداتابيز هنا. */
+Future<void> syncLocalNotifications({List<dynamic>? reminders}) async {
+  try {
+    final st = jsonDecode(await localNotifyStatusJson());
+    if (st is! Map || st['native'] != true) return; // ويب: Web Push هو المسؤول
+    if (st['granted'] != true) return; // الإذن مقفول: بنستنى المريض يفعّله
+    final rem = reminders ??
+        List<dynamic>.from(await sb.from('med_reminders').select().gte('end_date', isoDate(DateTime.now())));
+    List<dynamic> appts = const [];
+    try {
+      appts = List<dynamic>.from(await sb
+          .from('appointments')
+          .select('id, starts_at, status')
+          .eq('status', 'booked')
+          .gte('starts_at', DateTime.now().toUtc().toIso8601String())
+          .limit(20));
+    } catch (_) {}
+    await localNotifySchedule(jsonEncode({
+      'clinic': gClinicName,
+      'meds': [
+        for (final r in rem)
+          if (r is Map)
+            {
+              'times': [for (final t in (r['times'] as List? ?? const [])) txt(t)],
+              'end_date': txt(r['end_date']),
+            }
+      ],
+      'appts': [
+        for (final a in appts)
+          if (a is Map) {'starts_at': txt(a['starts_at'])}
+      ],
+    }));
+  } catch (_) {}
+}
+
 class RemindersPage extends StatefulWidget {
   const RemindersPage({super.key});
   @override
@@ -12792,6 +13268,8 @@ class RemindersPage extends StatefulWidget {
 class _RemindersPageState extends State<RemindersPage> {
   Map<String, dynamic> sup = {};
   bool subscribed = false, busy = false, loading = true;
+  // إشعارات الجهاز (أندرويد): التطبيق بيجدولها على الموبايل نفسه.
+  bool native = false, nativeGranted = false;
   String vapidKey = '';
   List<dynamic> reminders = [];
   List<Map<String, String>> suggestions = [];
@@ -12808,6 +13286,13 @@ class _RemindersPageState extends State<RemindersPage> {
     } catch (_) {
       sup = {'sw': false, 'push': false};
     }
+    try {
+      final st = jsonDecode(await localNotifyStatusJson());
+      if (st is Map) {
+        native = st['native'] == true;
+        nativeGranted = st['granted'] == true;
+      }
+    } catch (_) {}
     try {
       final cur = await pushCurrentJson();
       subscribed = cur.isNotEmpty && sup['perm'] == 'granted';
@@ -12834,7 +13319,60 @@ class _RemindersPageState extends State<RemindersPage> {
       if (mounted) toast(context, L('مقدرتش أحمّل التذكيرات: ', "Couldn't load reminders: ") + e.toString());
     }
     if (mounted) setState(() => loading = false);
+    // كل ما الشاشة تفتح: نعيد جدولة إشعارات الموبايل من التذكيرات الحالية.
+    if (native && nativeGranted) await syncLocalNotifications(reminders: reminders);
   }
+
+  /* تفعيل إشعارات الموبايل: طلب الإذن ثم جدولة كل حاجة. */
+  Future<void> nativeEnable() async {
+    setState(() => busy = true);
+    try {
+      if (!nativeGranted) {
+        final r = jsonDecode(await localNotifyAsk());
+        nativeGranted = r is Map && r['granted'] == true;
+      }
+      if (nativeGranted) await syncLocalNotifications(reminders: reminders);
+      if (mounted) {
+        toast(context, nativeGranted
+            ? L('الإشعارات اتفعّلت ✅ هتوصلك حتى لو التطبيق مقفول.', 'Notifications are on ✅ You will get them even when the app is closed.')
+            : L('الإشعارات مرفوضة. فعّلها من إعدادات الموبايل للتطبيق ده.', 'Notifications were blocked. Allow them in the phone settings for this app.'));
+      }
+      await load();
+    } catch (_) {
+      if (mounted) toast(context, L('مقدرتش أفعّل الإشعارات.', "Couldn't enable notifications."));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /* كارت الإشعارات جوه التطبيق المثبت: بيقول الحقيقة بدل «المتصفح مش بيدعم». */
+  Widget nativeCard() => Panel(
+        color: nativeGranted ? const Color(0xFFECFDF5) : const Color(0xFFFFF7ED),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(nativeGranted ? Icons.notifications_active_rounded : Icons.notifications_off_rounded,
+                color: nativeGranted ? const Color(0xFF16A34A) : const Color(0xFFD97706)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: mat.Text(
+                  nativeGranted
+                      ? L('التذكيرات شغالة على الموبايل ده', 'Reminders are on for this phone')
+                      : L('الإشعارات مقفولة على الموبايل ده', 'Notifications are off on this phone'),
+                  style: TextStyle(fontWeight: FontWeight.w700, color: kInk)),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          mat.Text(
+              L('التطبيق بيحفظ مواعيد الدوا والمواعيد على الموبايل نفسه، فالإشعار بيوصلك حتى لو التطبيق مقفول. افتح التطبيق مرة بعد أي تذكير جديد عشان يتسجل.',
+                  'The app saves your medicine and appointment times on the phone itself, so reminders arrive even when the app is closed. Open the app once after any new reminder so it gets scheduled.'),
+              style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.5)),
+          const SizedBox(height: 10),
+          FilledButton(
+            onPressed: busy ? null : nativeEnable,
+            child: mat.Text(nativeGranted ? L('حدّث التذكيرات', 'Refresh reminders') : L('فعّل الإشعارات', 'Enable notifications')),
+          ),
+        ]),
+      );
 
   Future<void> enable() async {
     if (vapidKey.isEmpty) {
@@ -12891,6 +13429,7 @@ class _RemindersPageState extends State<RemindersPage> {
       );
 
   Widget statusCard() {
+    if (native) return nativeCard();
     final supported = sup['sw'] == true && sup['push'] == true;
     final ios = sup['ios'] == true;
     final standalone = sup['standalone'] == true;
@@ -15485,11 +16024,25 @@ class _StockPageState extends State<StockPage> {
               const SizedBox(height: 10),
               TextField(controller: unit, decoration: deco(L('الوحدة (علبة، قطعة...)', 'Unit'), Icons.straighten_rounded)),
               const SizedBox(height: 10),
-              TextField(controller: qty, keyboardType: TextInputType.number, decoration: deco(L('الكمية الحالية', 'Current quantity'), Icons.numbers_rounded)),
+              TextField(
+                controller: qty,
+                keyboardType: TextInputType.number,
+                decoration: deco(L('الكمية الحالية', 'Current quantity'), Icons.numbers_rounded),
+                // الاقتراح بيتحسب وانت بتكتب (٢٠٪ بحد أدنى ١)، وتقدر تعدّله.
+                onChanged: (v) {
+                  final n = double.tryParse(v.trim().replaceAll(',', '.')) ?? 0;
+                  final sug = (n * 0.2).roundToDouble();
+                  setD(() => min.text = n <= 0 ? '' : num2(sug < 1 ? 1 : sug));
+                },
+              ),
               const SizedBox(height: 10),
-              TextField(controller: min, keyboardType: TextInputType.number, decoration: deco(L('نبهني لو قلّ عن (سيبه فاضي = تلقائي)', 'Warn me below (empty = auto)'), Icons.notifications_active_outlined)),
+              TextField(
+                  controller: min,
+                  keyboardType: TextInputType.number,
+                  decoration: deco(L('نبهني لو قلّ عن (إجباري)', 'Warn me below (required)'), Icons.notifications_active_outlined)),
               const SizedBox(height: 4),
-              mat.Text(L('لو سيبته فاضي: ٢٠٪ من الكمية (بحد أدنى ١).', 'If left empty: 20% of the quantity (minimum 1).'),
+              mat.Text(L('بنتحسب ٢٠٪ من الكمية كاقتراح — عدّله براحتك. من غيره مفيش تنبيه قبل ما الصنف يخلص.',
+                      'We suggest 20% of the quantity — change it freely. Without it there is no warning before the item runs out.'),
                   style: TextStyle(color: kMuted, fontSize: 11.5)),
             ]),
           ),
@@ -15499,18 +16052,15 @@ class _StockPageState extends State<StockPage> {
     );
     if (ok != true || name.text.trim().isEmpty) return;
     final q0 = double.tryParse(qty.text.trim().replaceAll(',', '.')) ?? 0;
-    var mn0 = double.tryParse(min.text.trim().replaceAll(',', '.'));
-    var auto = false;
+    final mn0 = double.tryParse(min.text.trim().replaceAll(',', '.'));
     if (mn0 == null || mn0 <= 0) {
-      final calc = (q0 * 0.2).roundToDouble();
-      mn0 = q0 <= 0 ? 0 : (calc < 1 ? 1 : calc);
-      auto = mn0 > 0;
+      if (mounted) {
+        toast(context, L('اكتب حد أدنى أكبر من صفر — من غيره مفيش تنبيه قبل ما الصنف يخلص.', 'Set a minimum above zero — without it there is no warning before the item runs out.'));
+      }
+      return;
     }
     try {
       await sb.from('stock_items').insert({'clinic_id': widget.clinicId, 'name': name.text.trim(), 'unit': unit.text.trim(), 'qty': q0, 'min_qty': mn0});
-      if (mounted && auto) {
-        toast(context, L('الحد الأدنى اتحسب تلقائيًا: ${num2(mn0)} — تقدر تغيّره', 'Minimum set automatically: ${num2(mn0)} — you can change it'));
-      }
     } catch (e) {
       err(e);
     }
@@ -15632,9 +16182,22 @@ class _StockPageState extends State<StockPage> {
               const SizedBox(height: 10),
               TextField(controller: unit, decoration: deco(L('الوحدة (علبة، قطعة...)', 'Unit'), Icons.straighten_rounded)),
               const SizedBox(height: 10),
-              TextField(controller: qty, keyboardType: TextInputType.number, decoration: deco(L('الكمية اللي اشتريتها', 'Quantity bought'), Icons.numbers_rounded)),
+              TextField(
+                controller: qty,
+                keyboardType: TextInputType.number,
+                decoration: deco(L('الكمية اللي اشتريتها', 'Quantity bought'), Icons.numbers_rounded),
+                onChanged: (v) {
+                  if (item != null) return; // صنف موجود: حده الأدنى هو المرجع
+                  final n = double.tryParse(v.trim().replaceAll(',', '.')) ?? 0;
+                  final sug = (n * 0.2).roundToDouble();
+                  setD(() => min.text = n <= 0 ? '' : num2(sug < 1 ? 1 : sug));
+                },
+              ),
               const SizedBox(height: 10),
-              TextField(controller: min, keyboardType: TextInputType.number, decoration: deco(L('نبهني لو قلّ عن (فاضي = تلقائي)', 'Warn me below (empty = auto)'), Icons.notifications_active_outlined)),
+              TextField(
+                  controller: min,
+                  keyboardType: TextInputType.number,
+                  decoration: deco(L('نبهني لو قلّ عن (إجباري)', 'Warn me below (required)'), Icons.notifications_active_outlined)),
               const SizedBox(height: 10),
               TextField(controller: amount, keyboardType: TextInputType.number, decoration: deco(L('إجمالي المبلغ المدفوع', 'Total paid'), Icons.payments_outlined)),
               const SizedBox(height: 10),
@@ -15665,9 +16228,10 @@ class _StockPageState extends State<StockPage> {
         }
       }
       var mn = double.tryParse(min.text.trim().replaceAll(',', '.'));
+      if ((mn == null || mn <= 0) && target != null) mn = amt(target['min_qty']);
       if (mn == null || mn <= 0) {
-        final calc = (q * 0.2).roundToDouble();
-        mn = q <= 0 ? 0 : (calc < 1 ? 1 : calc);
+        if (mounted) toast(context, L('اكتب حد أدنى أكبر من صفر للصنف ده.', 'Set a minimum above zero for this item.'));
+        return;
       }
       if (target == null) {
         final created = await sb.from('stock_items').insert({
@@ -15699,17 +16263,63 @@ class _StockPageState extends State<StockPage> {
     reload();
   }
 
+  /* حذف شراء: بيتشال من المصاريف، والكمية بترجع من المخزون افتراضيًا
+     (لأنها اتزادت وقت الشراء)، وبيتسجل حركة عكسية في الاستهلاك عشان يبقى
+     فيه أثر مين شال إيه وامتى. لو الدكتور شايل الخانة، الكمية تفضل زي ما هي. */
   Future<void> deletePurchase(Map p) async {
+    var restore = true;
+    final q = amt(p['qty']);
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: mat.Text(L('حذف عملية الشراء؟', 'Delete purchase?')),
-        content: mat.Text(L('هتتشال من المصاريف. الكمية في المخزون مش هتتغير، عدّلها بإيدك لو عايز.', 'It leaves the expenses. Stock quantity is not changed.')),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لأ', 'No'))), FilledButton(style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)), onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('احذف', 'Delete')))],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: mat.Text(L('حذف عملية الشراء؟', 'Delete purchase?')),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            mat.Text(L('هتتشال من المصاريف.', 'It leaves the expenses.'), style: TextStyle(color: kMuted, fontSize: 13)),
+            const SizedBox(height: 6),
+            CheckboxListTile(
+              value: restore,
+              onChanged: (v) => setD(() => restore = v == true),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: mat.Text(L('أرجع الكمية للمخزون (${num2(q)})', 'Return the quantity to stock (${num2(q)})'), style: TextStyle(fontSize: 13.5, color: kInk)),
+              subtitle: mat.Text(L('شيل العلامة لو الشراء ده ماتزادش للمخزون أصلًا.', 'Uncheck if this purchase was never added to stock.'), style: TextStyle(fontSize: 11.5, color: kMuted)),
+            ),
+          ]),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: mat.Text(L('لأ', 'No'))), FilledButton(style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)), onPressed: () => Navigator.pop(ctx, true), child: mat.Text(L('احذف', 'Delete')))],
+        ),
       ),
     );
     if (ok != true) return;
     try {
+      final itemId = txt(p['item_id']);
+      if (restore && itemId.isNotEmpty && q > 0) {
+        Map? row;
+        try {
+          row = await sb.from('stock_items').select('id, name, qty, min_qty').eq('id', itemId).maybeSingle();
+        } catch (_) {}
+        if (row != null) {
+          final have = amt(row['qty']);
+          final left = have - q < 0 ? 0.0 : have - q;
+          await sb.from('stock_items').update({'qty': left}).eq('id', itemId);
+          // حركة عكسية: الشراء اتشال، فالكمية اللي كان زوّدها بتتشال معاه.
+          await sb.from('stock_usage').insert({
+            'clinic_id': widget.clinicId,
+            'item_id': itemId,
+            'qty': q,
+            'note': 'إرجاع شراء محذوف',
+            'used_on': isoDate(DateTime.now()),
+          });
+          if (mounted) {
+            final mn = amt(row['min_qty']);
+            toast(
+                context,
+                mn > 0 && left <= mn
+                    ? L('اتحذف، والمخزون بقى ${num2(left)} — ${txt(row['name'])} قرّب يخلص ⚠', 'Deleted. Stock is now ${num2(left)} — ${txt(row['name'])} is running low ⚠')
+                    : L('اتحذف، والكمية رجعت للمخزون: ${num2(left)}', 'Deleted. Stock is now ${num2(left)}'));
+          }
+        }
+      }
       await sb.from('purchases').delete().eq('id', p['id']);
     } catch (e) {
       err(e);
@@ -15865,7 +16475,7 @@ class _StockPageState extends State<StockPage> {
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               mat.Text(txt(it['name']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
-                              mat.Text(num2(it['qty']) + ' ' + txt(it['unit']) + (amt(it['min_qty']) > 0 ? L('  •  الحد الأدنى ${num2(it['min_qty'])}', '  •  min ${num2(it['min_qty'])}') + (amt(it['min_qty']) == ((amt(it['qty']) * 0.2).roundToDouble() < 1 ? 1 : (amt(it['qty']) * 0.2).roundToDouble()) ? L(' (تلقائي)', ' (auto)') : '') : ''),
+                              mat.Text(num2(it['qty']) + ' ' + txt(it['unit']) + (amt(it['min_qty']) > 0 ? L('  •  الحد الأدنى ${num2(it['min_qty'])}', '  •  min ${num2(it['min_qty'])}') : L('  •  مفيش حد أدنى', '  •  no minimum')),
                                   style: TextStyle(color: amt(it['min_qty']) > 0 && amt(it['qty']) <= amt(it['min_qty']) ? const Color(0xFFDC2626) : kMuted, fontWeight: FontWeight.w600, fontSize: 13)),
                             ]),
                           ),
@@ -18370,7 +18980,7 @@ class DayDetailPage extends StatelessWidget {
                               txt(m['medicine']) +
                                   (txt(m['dose']).isEmpty ? '' : ' — ' + txt(m['dose'])) +
                                   (m['times'] is List && (m['times'] as List).isNotEmpty
-                                      ? '  (' + (m['times'] as List).map((x) => txt(x)).where((x) => x.isNotEmpty).join('، ') + ')'
+                                      ? '  (' + (m['times'] as List).map((x) => hm(txt(x))).where((x) => x.isNotEmpty).join(' · ') + ')'
                                       : ''),
                               style: TextStyle(fontSize: 12, color: kInk, height: 1.45),
                             ),
