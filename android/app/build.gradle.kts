@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "com.waleedyaser.clinic"
-    compileSdk = flutter.compileSdkVersion
+    // API 37 is required by flutter_local_notifications 23.2.0 / AndroidX Core.
+    compileSdk = 37
 
     compileOptions {
         // flutter_local_notifications بيحتاج desugaring على أندرويد القديم
