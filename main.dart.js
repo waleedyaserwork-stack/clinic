@@ -39032,7 +39032,7 @@ q=a5
 s=1
 break}a5.d=!1
 p=$.bjV()
-p.cA(B.fU,"Initialize Supabase v2.18.5",null,null)
+p.cA(B.fU,"Initialize Supabase v2.18.6",null,null)
 o=new A.aFv(new A.by(new A.aA($.aQ,t.U),t.h))
 o.Gi()
 n=B.a_5.aIV(o)
@@ -39067,7 +39067,7 @@ a2=A.db($.bt_(),o,o)
 a2.P(0,b)
 b=new A.asw(new A.b4g(),i,a2,d,A.z(o,t.QK),a0,a,n.b,c,a1)
 b.y=!0
-a1.cA(B.fU,"Initialize GoTrueClient v2.27.3 with url: "+i+", autoRefreshToken: true, flowType: "+c.b+", tickDuration: "+B.pQ.j(0)+", tickThreshold: 3",null,null)
+a1.cA(B.fU,"Initialize GoTrueClient v2.27.4 with url: "+i+", autoRefreshToken: true, flowType: "+c.b+", tickDuration: "+B.pQ.j(0)+", tickThreshold: 3",null,null)
 a1.cA(B.c6,"Initialize with headers: "+a2.j(0),null,null)
 c=new A.asr(i,a2,d)
 c.ga0N()
@@ -39129,7 +39129,7 @@ m.P(0,A.lw(f,o,o))
 o=A.bCa(j,B.XG,null,null,m,b,null,g,B.pQ,null)
 e.ch!==$&&A.bs()
 e.ch=o
-l.cA(B.fU,"Initialize SupabaseClient v2.16.6 with no custom access token",null,null)
+l.cA(B.fU,"Initialize SupabaseClient v2.16.7 with no custom access token",null,null)
 e.axQ()
 a5.b=e
 a5.aCY()
@@ -40104,7 +40104,7 @@ $iam9:1}
 A.baX.prototype={
 $1(a){var s=A.eM().b
 s=s==null?null:s.canvasKitBaseUrl
-return(s==null?"https://www.gstatic.com/flutter-canvaskit/95122026668d749d712dbdb069255e7385e5029f/":s)+a},
+return(s==null?"https://www.gstatic.com/flutter-canvaskit/9cd60c2018612c4602571f959abc20236181c996/":s)+a},
 $S:38}
 A.UJ.prototype={
 m(){if(this.b)return
@@ -155100,7 +155100,7 @@ s($,"bMk","bt0",()=>{var q=t.N
 return A.S(["X-Client-Info",A.DB("functions-dart","2.7.2",null)],q,q)})
 s($,"bQW","bvv",()=>A.fK("supabase.auth"))
 s($,"bMl","bt_",()=>{var q=t.N
-return A.S(["X-Client-Info",A.DB("gotrue-dart","2.27.3",null)],q,q)})
+return A.S(["X-Client-Info",A.DB("gotrue-dart","2.27.4",null)],q,q)})
 s($,"bM3","bje",()=>A.bwL("2024-01-01",A.bz("2024-01-01T00:00:00.0Z")))
 s($,"bM8","beJ",()=>A.cC("^[\\w!#%&'*+\\-.^`|~]+$",!0,!1))
 s($,"bR0","beX",()=>A.cC("\\r\\n|\\r|\\n",!0,!1))
@@ -155235,9 +155235,9 @@ return q})
 s($,"bMn","bt1",()=>{var q=t.N
 return A.S(["X-Client-Info",A.DB("storage-dart","2.8.1",null)],q,q)})
 s($,"bMo","bsZ",()=>{var q=t.z,p=t.N
-return A.lw(A.S(["X-Client-Info",A.DB("supabase-dart","2.16.6",A.bny(null,null,null))],q,q),p,p)})
+return A.lw(A.S(["X-Client-Info",A.DB("supabase-dart","2.16.7",A.bny(null,null,null))],q,q),p,p)})
 s($,"bMp","bsY",()=>{var q=t.z,p=t.N
-return A.lw(A.S(["X-Client-Info",A.DB("supabase-flutter","2.18.5",A.bny(null,null,null))],q,q),p,p)})
+return A.lw(A.S(["X-Client-Info",A.DB("supabase-flutter","2.18.6",A.bny(null,null,null))],q,q),p,p)})
 s($,"bQV","ako",()=>A.a4(A.a4(A.q7(),"window"),"localStorage"))
 s($,"bQX","bjV",()=>A.fK("supabase.supabase_flutter"))
 s($,"bOS","nM",()=>new A.a4y(B.vh,A.ec(null,t.H)))
