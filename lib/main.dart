@@ -16405,19 +16405,43 @@ class _AccExpensesPageState extends State<AccExpensesPage> {
 Future<Map<String, dynamic>?> myPatientRow(String clinicId) async {
   final uid = sb.auth.currentUser?.id;
   if (uid == null || clinicId.isEmpty) return null;
+  // limit(1) مش maybeSingle: صفين لنفس الحساب في نفس العيادة (بيحصل) كانوا
+  // بيخلّوا maybeSingle يرمي، فالصفحة تفضل فاضية من غير سبب واضح.
+  List<dynamic> rows = const [];
   try {
-    // limit(1) مش maybeSingle: صفين لنفس الحساب في نفس العيادة (بيحصل) كانوا
-    // بيخلّوا maybeSingle يرمي، فالصفحة تفضل فاضية من غير سبب واضح.
-    final rows = List<dynamic>.from(await sb
+    // ترتيب ثابت (الأقدم الأول) عشان نفس الحساب مايتنقلش بين صفّين من فتحة لفتحة.
+    rows = List<dynamic>.from(await sb
         .from('patients')
         .select('id, full_name')
         .eq('clinic_id', clinicId)
         .eq('user_id', uid)
-        .limit(1));
-    return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first as Map);
+        .order('created_at', ascending: true)
+        .limit(5));
   } catch (_) {
-    return null;
+    try {
+      rows = List<dynamic>.from(await sb
+          .from('patients')
+          .select('id, full_name')
+          .eq('clinic_id', clinicId)
+          .eq('user_id', uid)
+          .limit(1));
+    } catch (_) {
+      return null;
+    }
   }
+  if (rows.isEmpty) return null;
+  if (rows.length == 1) return Map<String, dynamic>.from(rows.first as Map);
+  // لو فيه أكتر من صف: نفضّل الصف اللي عنده تاريخ مرضي محفوظ، وإلا الأقدم
+  try {
+    final ids = [for (final r in rows) txt((r as Map)['id'])];
+    final inRows = List<dynamic>.from(
+        await sb.from('patient_intake').select('patient_id').inFilter('patient_id', ids));
+    final withIntake = {for (final r in inRows) txt((r as Map)['patient_id'])};
+    for (final r in rows) {
+      if (withIntake.contains(txt((r as Map)['id']))) return Map<String, dynamic>.from(r as Map);
+    }
+  } catch (_) {}
+  return Map<String, dynamic>.from(rows.first as Map);
 }
 
 // ===== v40: first-booking medical history (intake) =====
@@ -16481,6 +16505,15 @@ class IntakeFormPage extends StatefulWidget {
 class _IntakeFormPageState extends State<IntakeFormPage> {
   final ans = <String, bool?>{};
   final det = <String, TextEditingController>{};
+  // مفتاح لكل سؤال عشان ننزل عليه لو لسه من غير إجابة
+  final qKeys = <String, GlobalKey>{for (final q in kIntakeQs) q[0]: GlobalKey()};
+  bool showMissing = false;
+
+  // عدد الأسئلة اللي لسه من غير إجابة (السؤال اللي مش بيتعرض مش بيتحسب)
+  int get missingCount => [
+        for (final q in kIntakeQs)
+          if (!(q[0] == 'pregnant' && sex != 'female') && ans[q[0]] == null) q[0]
+      ].length;
   final complaint = TextEditingController();
   String? sex;
   final age = TextEditingController();
@@ -16522,7 +16555,17 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
     }
     final missing = [for (final q in kIntakeQs) if (!(q[0] == 'pregnant' && sex != 'female') && ans[q[0]] == null) q[0]];
     if (missing.isNotEmpty) {
-      toast(context, L('لسه ${missing.length} سؤال ما اتجاوبش. اختار نعم أو لا لكل سؤال.', '${missing.length} question(s) still unanswered. Choose Yes or No for each.'));
+      // بنعلّم السؤال الناقص وننزل عليه، بدل توست صغير ممكن ميتقراش
+      setState(() => showMissing = true);
+      final k = qKeys[missing.first];
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = k?.currentContext;
+        if (ctx != null) {
+          Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 350), alignment: 0.15);
+        }
+      });
+      toast(context, L('لسه ${missing.length} سؤال ما اتجاوبش — علّمناهم بالأحمر. اختار نعم أو لا لكل سؤال عشان يتحفظ.',
+          '${missing.length} question(s) still unanswered — marked in red. Choose Yes or No for each so it saves.'));
       return;
     }
     if (widget.patientId.trim().isEmpty) {
@@ -16619,8 +16662,15 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
         for (final q in kIntakeQs)
           if (q[0] != 'pregnant' || sex == 'female')
             Padding(
+              key: qKeys[q[0]],
               padding: const EdgeInsets.only(top: 10),
-              child: Panel(
+              child: Container(
+                decoration: (showMissing && ans[q[0]] == null)
+                    ? BoxDecoration(
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(color: const Color(0xFFDC2626), width: 2))
+                    : null,
+                child: Panel(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   mat.Text('${++n}. ' + L(q[1], q[2]), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, height: 1.4)),
                   const SizedBox(height: 10),
@@ -16630,6 +16680,7 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
                     TextField(controller: det[q[0]], decoration: deco(q[3], Icons.edit_note_rounded)),
                   ],
                 ]),
+              ),
               ),
             ),
         Padding(
@@ -16646,7 +16697,13 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
         FilledButton(
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(54), backgroundColor: kPrimary),
           onPressed: busy ? null : save,
-          child: mat.Text(busy ? L('جاري الحفظ...', 'Saving...') : (edit ? L('حفظ', 'Save') : L('كمّل الحجز', 'Continue booking')), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          child: mat.Text(
+              busy
+                  ? L('جاري الحفظ...', 'Saving...')
+                  : (missingCount > 0
+                      ? L('ناقص $missingCount سؤال', '$missingCount question(s) left')
+                      : (edit ? L('حفظ', 'Save') : L('كمّل الحجز', 'Continue booking'))),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
         ),
       ]),
     );
