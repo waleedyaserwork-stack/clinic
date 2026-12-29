@@ -2647,6 +2647,52 @@ class _NoClinicScreenState extends State<_NoClinicScreen> {
       );
 }
 
+// فشل فحص الاشتراك: الشاشة دي بدل الداشبورد. مفيش فتح، مفيش قفل من غير دليل — بس محاولة تانية.
+class SubCheckFailedScreen extends StatelessWidget {
+  final VoidCallback onRetry;
+  const SubCheckFailedScreen({super.key, required this.onRetry});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: pageBar(context, 'العيادة'),
+        body: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Panel(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.wifi_off_rounded, size: 46, color: Color(0xFF92400E)),
+                  const SizedBox(height: 12),
+                  mat.Text(L('مش قادرين نتأكد من حالة الاشتراك', "Couldn't confirm the subscription"),
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk), textAlign: TextAlign.center),
+                  const SizedBox(height: 8),
+                  mat.Text(
+                      L('القراءة من السيرفر فشلت دلوقتي، فمش هنفتح الشاشة قبل ما نتأكد. جرّب تاني بعد شوية.',
+                          "The server read failed, so the screen stays closed until we can confirm it. Try again in a moment."),
+                      style: TextStyle(color: kMuted, fontSize: 13, height: 1.6), textAlign: TextAlign.center),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: onRetry,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: mat.Text(L('جرّب تاني', 'Try again')),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  TextButton.icon(
+                    onPressed: () => sb.auth.signOut(),
+                    icon: const Icon(Icons.logout_rounded, size: 18),
+                    label: mat.Text(L('تسجيل الخروج', 'Sign out'), style: TextStyle(color: kMuted)),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
 // ---------------- doctor or patient ----------------
 class RoleRouter extends StatefulWidget {
   const RoleRouter({super.key});
@@ -2656,11 +2702,50 @@ class RoleRouter extends StatefulWidget {
 
 class _RoleRouterState extends State<RoleRouter> {
   Future<Map<String, dynamic>>? _f;
+  AppLifecycleListener? _life;
+  Timer? _subTimer;
+  String _clinicId = '';
+  // آخر قراءة لـ paid_until فشلت (شبكة/صلاحيات). فشل الفحص مش دليل إن الاشتراك سليم.
+  bool subCheckFailed = false;
 
   @override
   void initState() {
     super.initState();
     _f = load();
+    // رجوع التطبيق للشاشة (من تاب تاني أو من الخلفية): بنعيد قراءة paid_until،
+    // عشان القفل من لوحة المالك يبان من غير ما حد يقفل التطبيق ويفتحه.
+    _life = AppLifecycleListener(onResume: _recheckOnResume);
+    // شبكة أمان لو التطبيق فضل مفتوح ومحصلش resume (تاب على الويب مثلاً):
+    // بنقرا paid_until لوحدها كل 3 دقايق، ومن غير ما نعيد بناء الشاشة إلا لو القفل اتغير.
+    _subTimer = Timer.periodic(const Duration(minutes: 3), (_) => _lightSubCheck());
+  }
+
+  @override
+  void dispose() {
+    _subTimer?.cancel();
+    _life?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _lightSubCheck() async {
+    if (!mounted || sb.auth.currentUser == null || _clinicId.isEmpty) return;
+    try {
+      final sub = await sb.from('clinic_subscription').select('paid_until').eq('clinic_id', _clinicId).maybeSingle();
+      final until = sub == null ? null : DateTime.tryParse(txt(sub['paid_until']));
+      if (!mounted) return;
+      final wasLocked = gSubPriceSet && gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now());
+      final nowLocked = gSubPriceSet && until != null && until.isBefore(DateTime.now());
+      gPaidUntil = until;
+      gPaidUntilClinic = _clinicId;
+      if (wasLocked != nowLocked) setState(() {});
+    } catch (_) {
+      // فشل القراءة الخفيفة مش بيغيّر حاجة: القفل بيفضل على آخر حالة معروفة.
+    }
+  }
+
+  void _recheckOnResume() {
+    if (!mounted || sb.auth.currentUser == null) return;
+    _reload();
   }
 
   void _reload() => setState(() { _f = load(); });
@@ -2673,8 +2758,9 @@ class _RoleRouterState extends State<RoleRouter> {
     gStaffMode = false;
     gStaffRole = null;
     gIsPlatformAdmin = false;
-    gPaidUntil = null;
     gVoltixBlockedNew = false;
+    // ملاحظة: gPaidUntil مش بيتصفّر هنا. لو قراءة الاشتراك فشلت، بنسيب آخر قيمة معروفة
+    // (بتاعة نفس العيادة) بدل ما نصفّرها — لأن الصفر معناه «مفيش انتهاء» وده بيفتح التطبيق.
     Map<String, dynamic>? clinic;
     try {
       clinic = await sb.from('clinics').select().limit(1).maybeSingle();
@@ -2736,11 +2822,23 @@ class _RoleRouterState extends State<RoleRouter> {
     } catch (_) {
       gIsPlatformAdmin = false;
     }
+    subCheckFailed = false;
+    _clinicId = txt(clinic['id']);
     try {
       final sub = await sb.from('clinic_subscription').select('paid_until').eq('clinic_id', clinic['id']).maybeSingle();
       gPaidUntil = sub == null ? null : DateTime.tryParse(txt(sub['paid_until']));
-    } catch (_) {
-      gPaidUntil = null; // table not created yet: no lock
+      gPaidUntilClinic = txt(clinic['id']);
+    } catch (e) {
+      /* القراءة فشلت. فشل الفحص ميفتحش التطبيق أبداً:
+         بنسيب آخر قيمة معروفة (لو بتاعة نفس العيادة) وبنعلّم إن الفحص فشل،
+         والشاشة بتعرض «جرّب تاني» بدل الداشبورد.
+         الاستثناء الوحيد: جدول الاشتراك نفسه مش موجود (تركيب قديم) — مفيش نظام اشتراك أصلاً. */
+      final low = e.toString().toLowerCase();
+      final missingTable = low.contains('42p01') || low.contains('does not exist') || low.contains('pgrst205');
+      if (!missingTable) {
+        subCheckFailed = true;
+        if (gPaidUntilClinic != txt(clinic['id'])) gPaidUntil = null; // قيمة عيادة تانية: مش دليل
+      }
     }
     return {'clinic': clinic, 'member': member, 'doctor': doc};
   }
@@ -2769,6 +2867,8 @@ class _RoleRouterState extends State<RoleRouter> {
           if (d['member'] != null && d['member']['role'] == 'staff') {
             gStaffMode = true;
             gStaffRole = true;
+            // فحص الاشتراك فشل: مش بنفتح الشاشة ومش بنقفل من غير دليل — بنطلب محاولة تانية.
+            if (subCheckFailed) return SubCheckFailedScreen(onRetry: _reload);
             return VoltixGuard(clinic: d['clinic'], child: StaffShell(clinic: d['clinic']));
           }
           if (d['member'] != null) {
@@ -2778,6 +2878,8 @@ class _RoleRouterState extends State<RoleRouter> {
             if (gSubPriceSet && gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now())) {
               return SubscriptionLock(clinic: d['clinic'], onPaid: _reload);
             }
+            // معروف إنه منتهي؟ فوق. مش معروف؟ (فشل الفحص) مفيش داشبورد.
+            if (subCheckFailed) return SubCheckFailedScreen(onRetry: _reload);
             return VoltixGuard(clinic: d['clinic'], child: DoctorShell(clinic: d['clinic']));
           }
           gStaffMode = false;
@@ -2804,6 +2906,8 @@ String subDaysLeftTxt(int d) => d == 1
     : (d == 2 ? L('باقي يومين', '2 days left') : L('باقي ' + '$d' + ' أيام', '$d days left'));
 // Subscription: the clinic's paid-until date (null = not set up / no lock).
 DateTime? gPaidUntil;
+// العيادة اللي القيمة دي بتاعتها. لو قراءة الاشتراك فشلت، مش بنستخدم قيمة عيادة تانية.
+String gPaidUntilClinic = '';
 // Platform owner: the only role that confirms subscription payments.
 bool gIsPlatformAdmin = false;
 // Secretary mode: the same screens, without the exam/chart buttons.
@@ -6165,56 +6269,10 @@ class VoltixGuard extends StatefulWidget {
 }
 
 class _VoltixGuardState extends State<VoltixGuard> {
-  VoltixStatus? st;
-  Timer? _t;
-
+  /* فولتكس مابقاش له أي دور: مفيش نداء لشبكة فولتكس، ومفيش بانر «شغال بآخر حالة معروفة»،
+     ومفيش قفل ولا منع من عنده. القفل الوحيد في RoleRouter من clinic_subscription.paid_until. */
   @override
-  void initState() {
-    super.initState();
-    voltixEnsureRegistered(widget.clinic).then((_) => refresh());
-    // إعادة المحاولة بهدوء كل ٣٠ دقيقة، من غير ما نعطّل الشاشة.
-    _t = Timer.periodic(const Duration(minutes: 30), (_) => refresh());
-  }
-
-  @override
-  void dispose() {
-    _t?.cancel();
-    super.dispose();
-  }
-
-  Future<void> refresh() async {
-    final v = await voltixCheck();
-    if (!mounted) return;
-    setState(() => st = v);
-    final appPaidOk = gPaidUntil != null && gPaidUntil!.isAfter(DateTime.now());
-    gVoltixBlockedNew = gStaffMode && (v?.blocked ?? false) && !appPaidOk;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final v = st;
-    /* القفل بيدور على اشتراك العيادة نفسه بس: clinic_subscription.paid_until
-       في RoleRouter (شاشة SubscriptionLock). فولتكس (خدمة التجديد) مابقاش له
-       أي سلطة يقفل بيها التطبيق: لو مش موجود أو النت وقع، الدكتور بيكمل شغل
-       عادي، واللي بيتأثر هو صفحة التجديد بس.
-       كان بيحصل: العيادة مدفوعة لحد ٢٠٢٧، وفولتكس وقع، فالتطبيق قفل عليها. */
-    // لو الكاش قديم والنت مش راجعة، بنقول للدكتور بهدوء — من غير قفل.
-    if (gStaffMode && v != null && !v.fresh && v.stale) {
-      return Column(children: [
-        Container(
-          width: double.infinity,
-          color: const Color(0xFFFFF7E6),
-          padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-          child: mat.Text(
-            L('مش قادرين نتأكد من الاشتراك دلوقتي — شغال بآخر حالة معروفة.', 'Cannot confirm the subscription right now — running on the last known state.'),
-            style: const TextStyle(color: Color(0xFF92400E), fontSize: 12, fontWeight: FontWeight.w600),
-          ),
-        ),
-        Expanded(child: widget.child),
-      ]);
-    }
-    return widget.child;
-  }
+  Widget build(BuildContext context) => widget.child;
 }
 
 // ================= التجديد: على مشروع العيادة، مش على فولتكس =================
