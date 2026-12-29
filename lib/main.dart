@@ -1089,10 +1089,38 @@ Widget logoutButton(BuildContext context) => IconButton(
       },
     );
 
-AppBar pageBar(BuildContext context, String title, {List<Widget> extra = const []}) => AppBar(
+// زرار الرجوع الموحّد: نفس شكل «رجوع» بتاع شاشات الدكتور (سهم + كلمة) وبيعمل pop فعلاً.
+Widget backPill(BuildContext context) {
+  final rtl = Directionality.of(context) == TextDirection.rtl;
+  return Padding(
+    padding: const EdgeInsetsDirectional.only(start: 6, end: 4),
+    child: Material(
+      color: kPrimary.withAlpha(18),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => Navigator.maybePop(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(rtl ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded, size: 16, color: kPrimaryDark),
+            const SizedBox(width: 3),
+            mat.Text(L('رجوع', 'Back'), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: kPrimaryDark)),
+          ]),
+        ),
+      ),
+    ),
+  );
+}
+
+AppBar pageBar(BuildContext context, String title, {List<Widget> extra = const []}) {
+  final canBack = Navigator.canPop(context);
+  return AppBar(
+      leadingWidth: canBack ? 84 : null,
+      leading: canBack ? backPill(context) : null,
       title: Row(mainAxisSize: MainAxisSize.min, children: [
-        const ClinicLogo(size: 32),
-        const SizedBox(width: 10),
+        // الشاشات الفرعية بتاخد «رجوع» مكان اللوجو، عشان العنوان ميتقطعش.
+        if (!canBack) ...[const ClinicLogo(size: 32), const SizedBox(width: 10)],
         Flexible(child: Text(title, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800))),
       ]),
       centerTitle: false,
@@ -1101,7 +1129,8 @@ AppBar pageBar(BuildContext context, String title, {List<Widget> extra = const [
       elevation: 0,
       scrolledUnderElevation: 0,
       actions: [...extra, const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: Center(child: LangToggle())), logoutButton(context), const SizedBox(width: 4)],
-    );
+  );
+}
 
 // An appointment as a card. Used by both doctor and patient screens.
 class ApptTile extends StatelessWidget {
@@ -3683,7 +3712,11 @@ class _StaffShellState extends State<StaffShell> {
             );
         return SafeArea(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
+            Align(alignment: AlignmentDirectional.centerStart, child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: ShellBackBar(onTap: () => Navigator.pop(ctx)),
+            )),
             it(Icons.lock_clock_rounded, 'إقفال اليوم', 'Day closing', DayClosingPage(clinicId: cid)),
             it(Icons.add_card_rounded, 'تحصيل جديد', 'New payment', StaffNewPayment(clinicId: cid)),
             it(Icons.account_balance_wallet_rounded, 'المديونيات والأقساط', 'Debts', RouteScaffold(child: DebtsPage(clinicId: cid))),
@@ -3708,7 +3741,13 @@ class _StaffShellState extends State<StaffShell> {
       OrthoDuesPage(clinicId: cid),
       PatientsTab(clinicId: cid),
     ];
-    return Scaffold(
+    return PopScope(
+      // زرار الرجوع بتاع الموبايل: من أي تاب بيرجع للوحة التحكم، ومن اللوحة بيخرج عادي.
+      canPop: i == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && i != 0) setState(() => i = 0);
+      },
+      child: Scaffold(
       body: KeyedSubtree(key: ValueKey(i), child: pages[i]),
       bottomNavigationBar: NotchNav(
         index: i,
@@ -3726,6 +3765,7 @@ class _StaffShellState extends State<StaffShell> {
           NavItem(Icons.groups_rounded, L('المرضى', 'Patients')),
           NavItem(Icons.menu_rounded, L('القائمة', 'Menu')),
         ],
+      ),
       ),
     );
   }
@@ -7044,15 +7084,10 @@ class RouteScaffold extends StatelessWidget {
   const RouteScaffold({super.key, required this.child});
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          foregroundColor: kInk,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          toolbarHeight: 52,
-          title: const SizedBox.shrink(),
-        ),
-        body: child,
+        body: Column(children: [
+          ShellBackBar(onTap: () => Navigator.maybePop(context)),
+          Expanded(child: child),
+        ]),
       );
 }
 
