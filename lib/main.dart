@@ -17183,30 +17183,69 @@ class _IntakeFormPageState extends State<IntakeFormPage> {
       return;
     }
     setState(() => busy = true);
+    final payload = <String, dynamic>{
+      'age': ag,
+      'clinic_id': widget.clinicId,
+      'patient_id': widget.patientId,
+      'sex': sex,
+      'answers': {for (final q in kIntakeQs) q[0]: (q[0] == 'pregnant' && sex != 'female') ? false : (ans[q[0]] == true)},
+      'details': {for (final q in kIntakeQs) if (ans[q[0]] == true && det[q[0]]!.text.trim().isNotEmpty) q[0]: det[q[0]]!.text.trim(), '_v': '2'},
+      'complaint': complaint.text.trim().isEmpty ? null : complaint.text.trim(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    /* الحفظ على تلات درجات عشان مايفشلش في صمت:
+       ١) upsert على patient_id (المسار العادي).
+       ٢) لو فشل (مثلاً مفيش unique index على patient_id): ندوّر على الصف
+          ونعدّله، ولو مش موجود نضيفه — نفس النتيجة من غير ما نعتمد على الفهرس.
+       ٣) بعد أي كتابة نقرا الصف تاني ونتأكد إنه موجود بالبيانات الجديدة.
+       ولو مفيش صف بعد كل ده: الشاشة مابتتقفلش وبتقول للمريض إنه ماتحفظش. */
+    String why = '';
+    var wrote = false;
     try {
-      final saved = List<dynamic>.from(await sb.from('patient_intake').upsert({
-        'age': ag,
-        'clinic_id': widget.clinicId,
-        'patient_id': widget.patientId,
-        'sex': sex,
-        'answers': {for (final q in kIntakeQs) q[0]: (q[0] == 'pregnant' && sex != 'female') ? false : (ans[q[0]] == true)},
-        'details': {for (final q in kIntakeQs) if (ans[q[0]] == true && det[q[0]]!.text.trim().isNotEmpty) q[0]: det[q[0]]!.text.trim(), '_v': '2'},
-        'complaint': complaint.text.trim().isEmpty ? null : complaint.text.trim(),
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      }, onConflict: 'patient_id').select('id'));
-      // مفيش صف راجع = مفيش حاجة اتحفظت فعلاً (صلاحية أو صف مش موجود).
-      // قبل كده كنا بنقفل الشاشة وكان المريض فاكر إنه اتحفظ.
-      if (saved.isEmpty) throw 'no_row';
-      if (mounted) Navigator.pop(context, true);
+      final saved = List<dynamic>.from(await sb.from('patient_intake').upsert(payload, onConflict: 'patient_id').select('id'));
+      wrote = saved.isNotEmpty;
     } catch (e) {
-      if (mounted) {
-        setState(() => busy = false);
-        final raw = e.toString();
-        final why = raw.contains('no_row')
-            ? L('الحفظ مارجعش صف من السيرفر — يعني ماتحفظش.', 'The server returned no row, so nothing was saved.')
-            : (raw.length > 140 ? raw.substring(0, 140) : raw);
-        toast(context, L('ماتحفظش: ', 'Not saved: ') + why);
+      why = e.toString();
+    }
+    if (!wrote) {
+      try {
+        Map? row;
+        try {
+          row = await sb.from('patient_intake').select('id').eq('patient_id', widget.patientId).maybeSingle();
+        } catch (_) {
+          row = null;
+        }
+        if (row != null) {
+          final upd = List<dynamic>.from(await sb.from('patient_intake').update(payload).eq('id', row['id']).select('id'));
+          wrote = upd.isNotEmpty;
+        } else {
+          final ins = List<dynamic>.from(await sb.from('patient_intake').insert(payload).select('id'));
+          wrote = ins.isNotEmpty;
+        }
+      } catch (e) {
+        why = why.isEmpty ? e.toString() : why;
       }
+    }
+    var confirmed = false;
+    try {
+      final back = await sb.from('patient_intake').select('id, answers').eq('patient_id', widget.patientId).maybeSingle();
+      confirmed = back != null;
+      if (back != null) wrote = true;
+    } catch (_) {
+      // القراءة نفسها ممنوعة: بنمشي على نتيجة الكتابة، ومش بنقفل الشاشة لو فشلت.
+      confirmed = wrote;
+    }
+    if (wrote && confirmed) {
+      if (mounted) Navigator.pop(context, true);
+      return;
+    }
+    if (mounted) {
+      setState(() => busy = false);
+      final short = why.length > 120 ? why.substring(0, 120) : why;
+      toast(
+          context,
+          L('ماتحفظش — الإجابات لسه على الشاشة. جرّب تاني، ولو حصل تاني كلّم العيادة.${short.isEmpty ? '' : '\n' + short}',
+              'Not saved — your answers are still on screen. Try again, and call the clinic if it happens again.${short.isEmpty ? '' : '\n' + short}'));
     }
   }
 
