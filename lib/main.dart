@@ -2792,7 +2792,7 @@ String gVoltixClinicCode = '';
 String get kVoltixClinicCode => gVoltixClinicCode;
 const kVoltixStatusRpc = '/rest/v1/rpc/voltix_clinic_status';
 const kVoltixPaymentRpc = '/rest/v1/rpc/voltix_submit_payment_request';
-const kVoltixProofBucket = 'subscription-proofs'; // bucket في مشروع فولتكس (anon insert)
+const kVoltixProofBucket = 'subscription-proofs'; // قديم/مش مستخدم — الرفع بقى على bucket مشروع العيادة نفسه
 const kVoltixPaymentsTable = 'voltix_payments'; // للمرجع بس — بنكتب من خلال الـRPC
 const kVoltixGraceHours = 72; // مدة السماح للشغل بدون تأكيد (بنسجّل بيها بس، مش بنقفل بيها)
 const kVoltixLockAllWork = true; // true = القفل يمنع كل حاجة · false = يمنع الشغل الجديد بس
@@ -6134,7 +6134,6 @@ class _VoltixGuardState extends State<VoltixGuard> {
     voltixEnsureRegistered(widget.clinic).then((_) => refresh());
     // إعادة المحاولة بهدوء كل ٣٠ دقيقة، من غير ما نعطّل الشاشة.
     _t = Timer.periodic(const Duration(minutes: 30), (_) => refresh());
-    retryPendingProof();
   }
 
   @override
@@ -6151,53 +6150,14 @@ class _VoltixGuardState extends State<VoltixGuard> {
     gVoltixBlockedNew = gStaffMode && (v?.blocked ?? false) && !appPaidOk;
   }
 
-  // لو الدكتور رفع صورة التحويل وفولتكس كان واقف، بنحاول نرفعها أول ما يرجع.
-  Future<void> retryPendingProof() async {
-    final raw = lsGet(kVoltixPendingProof);
-    if (raw == null || raw.isEmpty || !voltixConfigured) return;
-    final ok = await voltixUploadProof(raw);
-    if (ok) {
-      lsDel(kVoltixPendingProof);
-      if (mounted) toast(context, L('طلب التجديد اللي كان في الانتظار اترفع ✅', 'Your pending renewal request was uploaded ✅'));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final v = st;
-    /* قفل الدكتور يعتمد فقط على clinic_subscription.paid_until في RoleRouter.
-       حالة Voltix لا تقفل شاشة الدكتور ولا تعطل أزراره. للسكرتارية يبقى قفل Voltix
-       كما هو، مع تجاهله إذا كان اشتراك العيادة في التطبيق ساريا. */
-    final appPaidOk = gPaidUntil != null && gPaidUntil!.isAfter(DateTime.now());
-    // App-subscription expiry is enforced by RoleRouter for doctors. Voltix never locks doctor screens.
-    final locked = gStaffMode && v?.blocked == true && !appPaidOk;
-    if (locked && kVoltixLockAllWork) {
-      return VoltixLockScreen(clinic: widget.clinic, status: v, onRetry: refresh);
-    }
-    if (locked) {
-      return Column(children: [
-        Container(
-          width: double.infinity,
-          color: const Color(0xFFFEE2E2),
-          padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-          child: Row(children: [
-            const Icon(Icons.lock_clock_rounded, color: Color(0xFFB91C1C), size: 20),
-            const SizedBox(width: 8),
-            Expanded(
-                child: mat.Text(
-              L('الاشتراك متوقف — الشغل الجديد مقفول لحد التجديد', 'Subscription is paused — new work is locked until renewal'),
-              style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.4),
-            )),
-            TextButton(
-              onPressed: () => Navigator.push(
-                  context, MaterialPageRoute(builder: (_) => VoltixLockScreen(clinic: widget.clinic, status: v, onRetry: refresh, embedded: true))),
-              child: const Text('تجديد'),
-            ),
-          ]),
-        ),
-        Expanded(child: widget.child),
-      ]);
-    }
+    /* القفل بيدور على اشتراك العيادة نفسه بس: clinic_subscription.paid_until
+       في RoleRouter (شاشة SubscriptionLock). فولتكس (خدمة التجديد) مابقاش له
+       أي سلطة يقفل بيها التطبيق: لو مش موجود أو النت وقع، الدكتور بيكمل شغل
+       عادي، واللي بيتأثر هو صفحة التجديد بس.
+       كان بيحصل: العيادة مدفوعة لحد ٢٠٢٧، وفولتكس وقع، فالتطبيق قفل عليها. */
     // لو الكاش قديم والنت مش راجعة، بنقول للدكتور بهدوء — من غير قفل.
     if (gStaffMode && v != null && !v.fresh && v.stale) {
       return Column(children: [
@@ -6217,287 +6177,10 @@ class _VoltixGuardState extends State<VoltixGuard> {
   }
 }
 
-// رفع صورة التحويل على مشروع فولتكس. بيرجع true لو اترفعت.
-Future<bool> voltixUploadProof(String base64Data, {String? note}) async {
-  if (gVoltixClinicCode.isEmpty) gVoltixClinicCode = await vx.voltixClinicCode();
-  try {
-    final bytes = base64Decode(base64Data);
-    if (bytes.length > 5 * 1024 * 1024) return false; // أقصى ٥ ميجا
-    // الترتيب إلزامي: نرفع الصورة الأول، وبعدها نسجّل الطلب.
-    final path = await vx.voltixUploadProof(code: gVoltixClinicCode, bytes: bytes);
-    await vx.voltixSubmitPaymentRequest(
-      code: gVoltixClinicCode,
-      proofPath: path,
-      note: (note != null && note.trim().isNotEmpty)
-          ? note.trim()
-          : 'طلب تجديد من تطبيق العيادة — ' + DateTime.now().toIso8601String(),
-    );
-    return true;
-  } catch (_) {
-    return false;
-  }
-}
-
-// شاشة القفل: اشتراكك انتهى + رفع صورة التحويل + تواصل.
-class VoltixLockScreen extends StatefulWidget {
-  final Map clinic;
-  final VoltixStatus? status;
-  final Future<void> Function() onRetry;
-  final bool embedded;
-  final bool initiallySent;
-  const VoltixLockScreen({super.key, required this.clinic, required this.status, required this.onRetry, this.embedded = false, this.initiallySent = false});
-  @override
-  State<VoltixLockScreen> createState() => _VoltixLockScreenState();
-}
-
-class _VoltixLockScreenState extends State<VoltixLockScreen> {
-  bool busy = false;
-  bool sent = false;
-  final note = TextEditingController();
-  Uint8List? picked;
-  String pickedSize = '';
-
-  @override
-  void initState() {
-    super.initState();
-    sent = widget.initiallySent;
-  }
-
-  @override
-  void dispose() {
-    note.dispose();
-    super.dispose();
-  }
-
-  String get _stateName {
-    final s = widget.status?.status;
-    if (s == 'suspended') return L('اشتراك العيادة متوقف', 'The clinic subscription is paused');
-    if (s == 'trial') return L('فترة التجربة خلصت', 'The trial period ended');
-    if (s == 'unknown') return L('مش قادر أتعرف على العيادة', "Can't identify this clinic");
-    return L('اشتراكك انتهى', 'Your subscription has ended');
-  }
-
-  Color get _stateColor {
-    final s = widget.status?.status;
-    if (s == 'suspended') return const Color(0xFFB91C1C);
-    if (s == 'unknown') return const Color(0xFF92400E);
-    return kAmber;
-  }
-
-  String get _daysLine {
-    final until = widget.status?.until;
-    if (until == null) return L('مفيش تاريخ اشتراك مسجل', 'No subscription date on record');
-    final d = DateTime(until.year, until.month, until.day)
-        .difference(DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day))
-        .inDays;
-    if (d < 0) return L('منتهي من ' + (-d).toString() + ' أيام', 'Ended ' + (-d).toString() + ' days ago');
-    if (d == 0) return L('آخر يوم النهاردة', 'Last day is today');
-    return L('باقي ' + d.toString() + ' يوم', d.toString() + ' days left');
-  }
-
-  Future<void> pickProof() async {
-    final picker = ImagePicker();
-    final x = await picker.pickImage(source: ImageSource.gallery, maxWidth: 1400, imageQuality: 70);
-    if (x == null) return;
-    final bytes = await x.readAsBytes();
-    if (!mounted) return;
-    if (bytes.length > 5 * 1024 * 1024) {
-      toast(context, L('الصورة أكبر من ٥ ميجا — اختار صورة أصغر', 'Image is over 5 MB — pick a smaller one'));
-      return;
-    }
-    setState(() {
-      picked = bytes;
-      pickedSize = (bytes.length / 1024).round().toString() + ' KB';
-    });
-  }
-
-  Future<void> send() async {
-    if (picked == null) {
-      toast(context, L('اختار صورة التحويل الأول', 'Pick the transfer photo first'));
-      return;
-    }
-    setState(() => busy = true);
-    final b64 = base64Encode(picked!);
-    final ok = await voltixUploadProof(b64, note: note.text);
-    if (!ok) {
-      try {
-        lsSet(kVoltixPendingProof, b64);
-      } catch (_) {}
-    }
-    if (!mounted) return;
-    setState(() {
-      busy = false;
-      if (ok) sent = true;
-    });
-    if (!ok) {
-      toast(context, L('مش قادر أرفع دلوقتي — الصورة محفوظة وهترفع لوحدها أول ما النت يرجع', "Can't upload right now — saved, it will upload by itself"));
-    }
-  }
-
-  Widget _row(IconData ic, String label, Widget value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        child: Row(children: [
-          Icon(ic, size: 18, color: kMuted),
-          const SizedBox(width: 10),
-          Expanded(child: mat.Text(label, style: TextStyle(color: kMuted, fontSize: 13))),
-          value,
-        ]),
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    final until = widget.status?.until;
-    final inner = sent ? _sentBody() : _formBody(until);
-    final body = Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 440), child: inner),
-      ),
-    );
-    if (widget.embedded) {
-      return Scaffold(
-        appBar: AppBar(backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0),
-        body: body,
-      );
-    }
-    return Scaffold(body: body);
-  }
-
-  Widget _sentBody() => Panel(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.mark_email_read_rounded, size: 56, color: Color(0xFF1E9E5A)),
-          const SizedBox(height: 14),
-          mat.Text(L('تم استلام طلبك', 'Request received'),
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: kInk), textAlign: TextAlign.center),
-          const SizedBox(height: 8),
-          mat.Text(L('هيتم التفعيل بعد المراجعة. الشغل هيرجع لوحده أول ما الاشتراك يتفعل.',
-                  'It will be activated after review. Work unlocks by itself once the subscription is active.'),
-              style: TextStyle(color: kMuted, fontSize: 13.5, height: 1.6), textAlign: TextAlign.center),
-          const SizedBox(height: 18),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () => widget.onRetry(),
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: Text(L('تحقق من الحالة', 'Check status')),
-            ),
-          ),
-          const AutomexFooter(),
-        ]),
-      );
-
-  Widget _formBody(DateTime? until) => Panel(
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: _stateColor.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(14)),
-              child: Icon(Icons.lock_clock_rounded, size: 26, color: _stateColor),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                mat.Text(_stateName, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
-                const SizedBox(height: 3),
-                mat.Text(_daysLine, style: TextStyle(fontSize: 13, color: _stateColor, fontWeight: FontWeight.w700)),
-              ]),
-            ),
-          ]),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: kPrimary.withValues(alpha: 0.06),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: kPrimary.withValues(alpha: 0.18)),
-            ),
-            child: Column(children: [
-              _row(Icons.account_balance_wallet_rounded, L('حوّل على', 'Transfer to'),
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    mat.Text(vx.voltixWalletNumber,
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kPrimaryDark)),
-                    const SizedBox(width: 6),
-                    InkWell(
-                      onTap: () {
-                        Clipboard.setData(ClipboardData(text: vx.voltixWalletNumber));
-                        toast(context, L('الرقم اتنسخ', 'Number copied'));
-                      },
-                      child: Icon(Icons.copy_rounded, size: 16, color: kPrimary),
-                    ),
-                  ])),
-              Divider(height: 16, color: kPrimary.withValues(alpha: 0.15)),
-              _row(Icons.payments_rounded, L('المبلغ', 'Amount'),
-                  mat.Text(vx.voltixMonthlyPrice.toString() + ' ' + L('جنيه', 'EGP'),
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk))),
-              Divider(height: 16, color: kPrimary.withValues(alpha: 0.15)),
-              _row(Icons.swap_horiz_rounded, L('الطريقة', 'Method'),
-                  mat.Text(L('فودافون كاش أو إنستاباي', 'Vodafone Cash or InstaPay'),
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kInk))),
-            ]),
-          ),
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
-            onPressed: busy ? null : pickProof,
-            icon: Icon(picked == null ? Icons.add_photo_alternate_rounded : Icons.check_circle_rounded,
-                size: 18, color: picked == null ? null : const Color(0xFF1E9E5A)),
-            label: Text(
-              picked == null ? L('اختار صورة التحويل', 'Pick the transfer photo') : L('الصورة اتاختارت — ', 'Photo picked — ') + pickedSize,
-              style: const TextStyle(fontSize: 13),
-            ),
-          ),
-          if (picked != null) ...[
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.memory(picked!, height: 150, fit: BoxFit.cover),
-            ),
-          ],
-          const SizedBox(height: 12),
-          TextField(
-            controller: note,
-            maxLines: 2,
-            decoration: deco(L('ملاحظة (اختياري)', 'Note (optional)'), Icons.edit_note_rounded),
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            height: 48,
-            child: FilledButton.icon(
-              onPressed: busy ? null : send,
-              icon: busy
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.send_rounded, size: 18),
-              label: Text(busy ? L('بيتبعت...', 'Sending...') : L('إرسال طلب التجديد', 'Send renewal request')),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Row(children: [
-            Expanded(
-              child: TextButton.icon(
-                onPressed: () => callPhone(kVoltixSupportPhone),
-                icon: const Icon(Icons.call_rounded, size: 17),
-                label: Text(L('اتصال', 'Call'), style: const TextStyle(fontSize: 13)),
-              ),
-            ),
-            Expanded(
-              child: TextButton.icon(
-                onPressed: () => openUrl(voltixSupportWa()),
-                icon: const Icon(Icons.chat_rounded, size: 17),
-                label: Text(L('واتساب', 'WhatsApp'), style: const TextStyle(fontSize: 13)),
-              ),
-            ),
-            Expanded(
-              child: TextButton.icon(
-                onPressed: () => widget.onRetry(),
-                icon: const Icon(Icons.refresh_rounded, size: 17),
-                label: Text(L('تحديث', 'Refresh'), style: const TextStyle(fontSize: 13)),
-              ),
-            ),
-          ]),
-          const AutomexFooter(),
-        ]),
-      );
-}
+// ================= التجديد: على مشروع العيادة، مش على فولتكس =================
+// مسار الرفع القديم بتاع فولتكس اتشال بالكامل: مفيش رفع ولا طلب بيروح على مشروع
+// فولتكس (اللي مش قايم أصلاً)، ومفيش أي fallback ليه. التجديد كله على مشروع
+// العيادة: bucket subscription-proofs + جدول subscription_payments.
 
 class SubscriptionLock extends StatefulWidget {
   final Map clinic;
@@ -6508,6 +6191,27 @@ class SubscriptionLock extends StatefulWidget {
 }
 
 class _SubscriptionLockState extends State<SubscriptionLock> {
+  bool checking = false;
+
+  // بنقرا clinic_subscription.paid_until بس. لو اتجدد من لوحة الإدارة، الشاشة بتفتح.
+  Future<void> _recheck() async {
+    if (checking) return;
+    setState(() => checking = true);
+    try {
+      final s = await sb.from('clinic_subscription').select('paid_until').eq('clinic_id', widget.clinic['id']).maybeSingle();
+      final until = s == null ? null : DateTime.tryParse(txt(s['paid_until']));
+      if (!mounted) return;
+      if (until != null && until.isAfter(DateTime.now())) {
+        widget.onPaid();
+        return;
+      }
+      toast(context, L('الاشتراك لسه منتهي — بنستنى موافقة الإدارة على التحويل.', 'Still expired — waiting for the admin to approve the transfer.'));
+    } catch (_) {
+      if (mounted) toast(context, L('مقدرتش أتحقق دلوقتي — جرّب تاني.', "Couldn't check right now — try again."));
+    } finally {
+      if (mounted) setState(() => checking = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -6537,6 +6241,17 @@ class _SubscriptionLockState extends State<SubscriptionLock> {
                     ),
                   ),
                   const SizedBox(height: 6),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: checking ? null : _recheck,
+                      icon: checking
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.refresh_rounded, size: 18),
+                      label: mat.Text(L('تحقق من الحالة', 'Check status')),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
                   TextButton(
                     onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SubscriptionPricingPage(clinic: widget.clinic))),
                     child: mat.Text(L('تفاصيل الاشتراك وطلباتي', 'Subscription details and my requests'), style: const TextStyle(fontSize: 12.5)),
@@ -6553,6 +6268,63 @@ class _SubscriptionLockState extends State<SubscriptionLock> {
 
 
 // =================== Subscription renewal: transfer screenshot + owner approval ===================
+// هل السيرفر بتاع العيادة بيرد دلوقتي؟ بنسأل عشان منقولش «النت» إلا لو فعلاً مفيش اتصال.
+Future<bool> clinicServerReachable() async {
+  try {
+    await sb.from('clinics').select('id').limit(1);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+String shortErr(Object e) {
+  final s = e.toString().split('\n').first.trim();
+  return s.length > 180 ? s.substring(0, 180) + '…' : s;
+}
+
+// رسالة فشل صادقة: السبب الحقيقي بدل «النت».
+Future<String> renewalFailText(Object e, String step) async {
+  final s = e.toString();
+  final low = s.toLowerCase();
+  final looksNetwork = low.contains('failed host lookup') ||
+      low.contains('socketexception') ||
+      low.contains('clientexception') ||
+      low.contains('connection refused') ||
+      low.contains('connection closed') ||
+      low.contains('connection reset') ||
+      low.contains('timed out') ||
+      low.contains('timeout') ||
+      low.contains('network is unreachable') ||
+      low.contains('xmlhttprequest error') ||
+      low.contains('failed to fetch');
+  if (looksNetwork) {
+    final online = await clinicServerReachable();
+    if (online) {
+      return L('السيرفر استقبل الطلب وقطع الاتصال في نص ', 'The server dropped the connection during ') +
+          step +
+          L('. جرّب تاني.', '. Try again.');
+    }
+    return L('مفيش اتصال بالسيرفر دلوقتي (', 'No connection to the server right now (') +
+        step +
+        L('). الصورة محفوظة هنا، جرّب تاني لما النت يرجع.', '). The photo is kept here; try again once the network is back.');
+  }
+  if (s.contains('413') || low.contains('too large')) {
+    return L('السيرفر رفض الصورة لأن حجمها كبير. اختار صورة أصغر.', 'The server rejected the photo as too large. Pick a smaller one.');
+  }
+  if (s.contains('403') ||
+      s.contains('401') ||
+      low.contains('row-level security') ||
+      low.contains('policy') ||
+      low.contains('unauthorized') ||
+      low.contains('jwt')) {
+    return L('السيرفر رفض العملية (', 'The server refused it (') +
+        step +
+        L(') بسبب الصلاحيات. اطلب من الإدارة تتأكد من صلاحية حسابك للرفع.', ') on permissions. Ask the admin to check your upload permission.');
+  }
+  return L('السيرفر رفض العملية (', 'The server refused it (') + step + L('): ', '): ') + shortErr(e);
+}
+
 Future<void> openRenewalSheet(BuildContext context, Map clinic, {VoidCallback? onChanged}) async {
   final cid = txt(clinic['id']);
   Map? row;
@@ -6573,39 +6345,72 @@ Future<void> openRenewalSheet(BuildContext context, Map clinic, {VoidCallback? o
     builder: (cx) {
       bool busy = false;
       String method = 'vodafone_cash';
+      Uint8List? proof;
+      String proofPath = '';
+      String? failText;
       return StatefulBuilder(builder: (cx, setS) {
-        Future<void> pick() async {
-          setS(() => busy = true);
-          try {
+        Future<void> send() async {
+          setS(() {
+            busy = true;
+            failText = null;
+          });
+          // ١) الصورة: بنختارها مرة، وبنسبها محفوظة لو الرفع فشل عشان «جرّب تاني» ميرجعش يختارها.
+          if (proof == null) {
             final x = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1200, imageQuality: 80);
             if (x == null) {
               setS(() => busy = false);
               return;
             }
             final bytes = await x.readAsBytes();
-            final path = cid + '/' + DateTime.now().millisecondsSinceEpoch.toString() + '.jpg';
-            await sb.storage.from('subscription-proofs').uploadBinary(path, bytes, fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
+            if (bytes.length > 5 * 1024 * 1024) {
+              setS(() {
+                busy = false;
+                failText = L('الصورة أكبر من ٥ ميجا — اختار صورة أصغر.', 'The photo is over 5 MB — pick a smaller one.');
+              });
+              return;
+            }
+            proof = bytes;
+            proofPath = cid + '/' + DateTime.now().millisecondsSinceEpoch.toString() + '.jpg';
+          }
+          // ٢) الرفع على bucket مشروع العيادة نفسه (private + صلاحيات الدكتور).
+          try {
+            await sb.storage.from('subscription-proofs').uploadBinary(proofPath, proof!,
+                fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'));
+          } catch (e) {
+            final msg = await renewalFailText(e, L('رفع الصورة', 'photo upload'));
+            setS(() {
+              busy = false;
+              failText = msg;
+            });
+            return;
+          }
+          // ٣) تسجيل الطلب في subscription_payments.
+          try {
             await sb.from('subscription_payments').insert({
               'clinic_id': cid,
               'amount': price > 0 ? price : null,
               'method': method,
-              'proof_url': path,
+              'proof_url': proofPath,
               'status': 'pending',
             });
-            if (cx.mounted) Navigator.pop(cx);
-            toast(context, L('وصل طلب التجديد ✅ هنراجعه ونفعّله', 'Renewal request sent ✅'));
-            onChanged?.call();
           } catch (e) {
-            if (cx.mounted) {
-              setS(() => busy = false);
-              toast(context, L('مقدرتش أرفع الصورة: ', "Couldn't upload the photo: ") + e.toString());
-            }
+            final msg = await renewalFailText(e, L('تسجيل الطلب', 'saving the request'));
+            setS(() {
+              busy = false;
+              failText = L('الصورة اترفعت بس الطلب مسجلش. ', 'The photo uploaded but the request did not save. ') + msg;
+            });
+            return;
           }
+          if (cx.mounted) Navigator.pop(cx);
+          toast(context, L('وصل طلب التجديد ✅ هنراجعه ونفعّله', 'Renewal request sent ✅'));
+          onChanged?.call();
         }
 
         return Padding(
           padding: EdgeInsets.only(left: 20, right: 20, top: 18, bottom: 20 + MediaQuery.of(cx).viewInsets.bottom),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          // Scrollable: رسالة الفشل بتزوّد ارتفاع الشيت، وعلى الموبايل الصغير لازم يفضل مقروء.
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
               const Icon(Icons.workspace_premium_rounded, color: kAmber),
               const SizedBox(width: 8),
@@ -6652,13 +6457,26 @@ Future<void> openRenewalSheet(BuildContext context, Map clinic, {VoidCallback? o
                 child: mat.Text(L('إنستاباي', 'InstaPay'), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: method == 'instapay' ? kPrimary : kMuted)),
               )),
             ]),
+            if (failText != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(14)),
+                child: Row(children: [
+                  const Icon(Icons.error_outline_rounded, color: Color(0xFFB91C1C), size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(child: mat.Text(failText!, style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12.5, height: 1.45))),
+                ]),
+              ),
+            ],
             const SizedBox(height: 12),
             FilledButton.icon(
-              onPressed: busy ? null : pick,
+              onPressed: busy ? null : send,
               icon: busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.upload_file_rounded),
-              label: mat.Text(L('ارفع صورة التحويل', 'Upload the transfer photo')),
+              label: mat.Text(proof == null ? L('ارفع صورة التحويل', 'Upload the transfer photo') : L('جرّب تاني', 'Try again')),
             ),
-          ]),
+            ]),
+          ),
         );
       });
     },
