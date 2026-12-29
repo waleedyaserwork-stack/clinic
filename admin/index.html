@@ -24,6 +24,7 @@
     .grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(330px,.9fr);gap:16px;align-items:start}.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}.panel-head{display:flex;align-items:center;gap:10px;padding:15px 17px;border-bottom:1px solid var(--line)}.panel-head h2{font-size:15px;margin:0;font-weight:800}.count{border-radius:999px;background:#fbbf2426;color:var(--amber);padding:1px 9px;font-size:11px;font-weight:800}.panel-body{padding:14px 16px}.search{max-width:300px;margin-inline-start:auto}table{width:100%;border-collapse:collapse}th,td{text-align:start;padding:11px 12px;border-bottom:1px solid #1f3d5780;font-size:12.5px;vertical-align:middle}th{font-size:11px;color:var(--muted);font-weight:600;background:#0b1b2e80}tbody tr:hover{background:#22d3ee0a}.clinic-name{font-weight:800}.clinic-meta{font-size:11px;color:var(--muted);direction:ltr;text-align:right}.status{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:800;white-space:nowrap}.status::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}.active{background:#34d39920;color:var(--green)}.expired{background:#f8717120;color:#ff9696}.unset{background:#94a3b820;color:#b5c2cf}.subdate{white-space:nowrap}.empty{padding:26px 16px;text-align:center;color:var(--muted);font-size:13px}.proof-list{display:grid;gap:10px}.proof{display:grid;grid-template-columns:48px minmax(0,1fr) auto auto;gap:11px;align-items:center;background:linear-gradient(150deg,#173b52,#122a3e);border:1px solid #2b4c66;border-radius:13px;padding:10px}.proof-icon{width:46px;height:46px;border-radius:11px;display:grid;place-items:center;background:#22d3ee14;color:var(--cyan);font-size:20px}.proof-title{font-size:12px;font-weight:800}.proof-meta{font-size:11px;color:var(--muted)}.proof-amount{font-size:12px;color:var(--cyan);font-weight:800;white-space:nowrap}.split{display:flex;justify-content:space-between;gap:10px;align-items:center}.foot{padding:16px;text-align:center;color:var(--muted);font-size:11px}.overlay{position:fixed;inset:0;background:#030b12d9;z-index:20;display:grid;place-items:center;padding:20px}.dialog{width:min(100%,420px);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 22px 70px #0008}.dialog h2{font-size:17px;margin:0 0 6px}.dialog p{font-size:12px;color:var(--muted);margin:0 0 16px}.dialog-actions{display:flex;gap:8px;margin-top:16px}.dialog-actions>*{flex:1}.image-dialog{width:min(100%,800px);max-height:90vh;display:flex;flex-direction:column}.image-dialog img{max-width:100%;max-height:70vh;object-fit:contain;background:#091522;border-radius:12px}.image-dialog .btn{align-self:flex-end;margin-top:12px}
     @media(max-width:900px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.proof-panel{grid-row:auto}}
     @media(max-width:620px){.shell{padding:12px}.top{padding:10px 12px;top:5px}.top .brand img{width:36px;height:36px}.top .brand-title{font-size:15px}.top .brand-sub{font-size:9px}.who{display:none}.head{align-items:start;flex-direction:column}.head h1{font-size:20px}.metrics{gap:8px}.metric{padding:12px}.metric strong{font-size:20px}.metric span{font-size:10px}.panel-head{padding:13px}.panel-body{padding:10px}.search{max-width:none}.table-wrap{overflow:visible}table,tbody,tr,td{display:block;width:100%}thead{display:none}tbody{display:grid;gap:8px}tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#0f2438}td{border:0;padding:0}td:nth-child(1){grid-column:1;grid-row:1}td:nth-child(2){grid-column:1;grid-row:2;white-space:normal}td:nth-child(3){grid-column:1;grid-row:3}td:nth-child(2)::before{content:"ساري حتى: ";color:var(--muted)}td:nth-child(3)::before{content:"الحالة: ";color:var(--muted)}td:nth-child(4){grid-column:2;grid-row:1/4;align-self:center}.proof{grid-template-columns:42px minmax(0,1fr) auto auto}.proof-icon{width:40px;height:40px}.proof-meta{font-size:10px}}
+    .clinic-actions{display:flex;gap:6px;flex-wrap:wrap}.btn.danger{background:#f871711a;border:1px solid #f8717166;color:#ffb4b4;box-shadow:none}.image-dialog .dialog-actions{width:100%}.image-dialog .dialog-actions .btn{margin-top:0}.proof-error{margin-top:12px}
   </style>
 </head>
 <body>
@@ -95,6 +96,11 @@
         const value = Object.fromEntries(parts.map(part => [part.type,part.value]));
         return `${value.year}-${value.month}-${value.day}`;
       };
+      const yesterdayCairo = () => {
+        const yesterday = new Date(`${todayCairo()}T12:00:00Z`);
+        yesterday.setUTCDate(yesterday.getUTCDate()-1);
+        return yesterday.toISOString().slice(0,10);
+      };
       const dateLabel = (d) => { if (!d) return 'غير محدد'; const p=String(d).slice(0,10).split('-'); return p.length===3 ? `${p[2]}/${p[1]}/${p[0]}` : String(d); };
       const localDateTime = (d) => d ? new Intl.DateTimeFormat('ar-EG',{timeZone:'Africa/Cairo',dateStyle:'medium',timeStyle:'short'}).format(new Date(d)) : '';
 
@@ -141,7 +147,7 @@
         clearError(ui.appError); ui.loading.classList.remove('hidden'); ui.dashboard.classList.add('hidden');
         try {
           const [clinicResult, subResult, paymentResult] = await Promise.all([
-            client.from('clinics').select('id,name,phone,address').order('name'),
+            client.from('clinics').select('id,name,phone,subscription_price').order('name'),
             client.from('clinic_subscription').select('clinic_id,paid_until'),
             client.from('subscription_payments').select('id,clinic_id,amount,method,proof_url,status,created_at').eq('status','pending').order('created_at',{ascending:false}).limit(100)
           ]);
@@ -169,9 +175,10 @@
         const body = rows.map(c => {
           const until = c.subscription && c.subscription.paid_until ? String(c.subscription.paid_until).slice(0,10) : '';
           const status = !until ? ['unset','غير محدد'] : until >= todayCairo() ? ['active','ساري'] : ['expired','منتهي'];
-          return `<tr><td><div class="clinic-name">${esc(c.name || 'عيادة')}</div><div class="clinic-meta">${esc(c.phone || '')}</div></td><td class="subdate">${until ? dateLabel(until) : '—'}</td><td><span class="status ${status[0]}">${status[1]}</span></td><td><button class="btn sm extend" data-id="${esc(c.id)}" ${busy?'disabled':''}>تمديد</button></td></tr>`;
+          return `<tr><td><div class="clinic-name">${esc(c.name || 'عيادة')}</div><div class="clinic-meta">${esc(c.phone || '')}</div></td><td class="subdate">${until ? dateLabel(until) : '—'}</td><td><span class="status ${status[0]}">${status[1]}</span></td><td><div class="clinic-actions"><button class="btn sm extend" data-id="${esc(c.id)}" ${busy?'disabled':''}>تمديد</button><button class="btn danger sm lock" data-id="${esc(c.id)}" ${busy || !until || !(Number(c.subscription_price)>0)?'disabled':''}>قفل</button></div></td></tr>`;
         }).join('');
         byId('clinic-table').innerHTML = `<table><thead><tr><th>العيادة</th><th>ساري حتى</th><th>الحالة</th><th></th></tr></thead><tbody>${body}</tbody></table>`;
+        document.querySelectorAll('.lock').forEach(btn => btn.addEventListener('click', () => openLock(btn.dataset.id)));
         document.querySelectorAll('.extend').forEach(btn => btn.addEventListener('click', () => openExtend(btn.dataset.id)));
       }
 
@@ -205,14 +212,55 @@
           } finally { busy = false; renderClinics(); }
         };
       }
+      function bindOwnerAction(confirmId,cancelId,request,success,errorText) {
+        const button=byId(confirmId), cancel=byId(cancelId), errorBox=byId('action-error');
+        cancel.onclick=closeModal;
+        button.onclick=async () => {
+          if (!authorized || busy || button.disabled) return;
+          busy=true; button.disabled=true; cancel.disabled=true; clearError(errorBox);
+          try {
+            const {data,error}=await request();
+            if (error) throw error;
+            closeModal();
+            if (authorized) { await loadData(); alert(success(data)); }
+          } catch (e) {
+            showError(errorBox,errorText(e));
+          } finally {
+            busy=false; cancel.disabled=false;
+            if (authorized) renderClinics();
+          }
+        };
+      }
+      function openLock(id) {
+        if (!authorized || busy) return;
+        const c=clinics.find(row => String(row.id)===String(id));
+        const paidUntil=c?.subscription?.paid_until;
+        if (!paidUntil || !(Number(c.subscription_price)>0)) return;
+        const yesterday=yesterdayCairo();
+        modal(`<h2>قفل اشتراك العيادة</h2><p>هيتم تغيير تاريخ انتهاء اشتراك <b>${esc(c.name || 'العيادة')}</b> من <b>${esc(dateLabel(paidUntil))}</b> إلى <b>${esc(dateLabel(yesterday))}</b>. ده هيقفل شاشة شغل الدكتور لحد التجديد.</p><div id="action-error" class="error hidden" role="alert"></div><div class="dialog-actions"><button class="btn ghost" id="cancel-lock">إلغاء</button><button class="btn danger" id="confirm-lock">تأكيد القفل</button></div>`);
+        bindOwnerAction('confirm-lock','cancel-lock',() => client.rpc('automix_lock_clinic',{p_clinic:c.id,p_yesterday:yesterday,p_paid_until:paidUntil}),
+          date => `اتقفل اشتراك العيادة. تاريخ الانتهاء: ${dateLabel(date)}.`,
+          e => /confirmation_date_changed|subscription_changed/.test(String(e?.message)) ? 'تاريخ الاشتراك اتغيّر. اقفل الرسالة واضغط «تحديث» قبل المحاولة.' : 'مقدرناش نأكد القفل. اضغط «تحديث» عشان تشوف حالة الاشتراك قبل أي محاولة تانية.');
+      }
       async function openProof(id) {
-        if (!authorized) return;
+        if (!authorized || busy) return;
         const p = proofs.find(row => String(row.id) === String(id)); if (!p || !p.proof_url) return;
         try {
           const {data,error} = await client.storage.from('subscription-proofs').createSignedUrl(p.proof_url,600);
           if (error) throw error;
-          byId('modal-root').innerHTML = `<div class="overlay"><section class="dialog image-dialog" role="dialog" aria-modal="true"><div class="split"><div><h2>إثبات التحويل</h2><p>${esc(p.clinic_name)} · ${esc(localDateTime(p.created_at))}</p></div><span class="status" style="background:#fbbf2426;color:var(--amber)">معلّق</span></div><img src="${esc(data.signedUrl)}" alt="صورة إثبات التحويل"><button class="btn ghost" id="close-proof">إغلاق</button></section></div>`;
-          byId('close-proof').onclick = closeModal;
+          if (!authorized || busy) return;
+          byId('modal-root').innerHTML = `<div class="overlay"><section class="dialog image-dialog" role="dialog" aria-modal="true"><div class="split"><div><h2>إثبات التحويل</h2><p>${esc(p.clinic_name)} · ${esc(localDateTime(p.created_at))}</p></div><span class="status" style="background:#fbbf2426;color:var(--amber)">معلّق</span></div><img src="${esc(data.signedUrl)}" alt="صورة إثبات التحويل" id="proof-preview"><p>الموافقة بتسجّل الطلب كمُراجع وتمدّد الاشتراك حسب مدة العيادة.</p><div id="action-error" class="error proof-error hidden" role="alert"></div><div class="dialog-actions"><button class="btn ghost" id="close-proof">إغلاق</button><button class="btn" id="approve-proof" disabled>موافقة</button></div></section></div>`;
+          const img=byId('proof-preview'), approve=byId('approve-proof');
+          const showProofState=() => {
+            approve.disabled=!(img.complete && img.naturalWidth>0);
+            if (img.complete && !img.naturalWidth) showError(byId('action-error'),'الصورة ما اتحمّلتش. افتح الطلب تاني قبل الموافقة.');
+          };
+          img.addEventListener('load',showProofState,{once:true});
+          img.addEventListener('error',showProofState,{once:true});
+          if (img.complete) showProofState();
+          bindOwnerAction('approve-proof','close-proof',() => client.rpc('automix_approve_proof',{p_payment:p.id,p_clinic:p.clinic_id}),
+            date => `اتوافق على الطلب، والاشتراك ساري لحد ${dateLabel(date)}.`,
+            e => String(e?.message).includes('payment_already_reviewed') ? 'الطلب ده اتراجع قبل كده. الاشتراك ما اتمددش مرة تانية.' : 'مقدرناش نأكد الموافقة. اقفل الرسالة واضغط «تحديث» عشان تتأكد من حالة الطلب.');
         } catch (err) {
           console.error('Could not open transfer proof',err);
           alert('تعذر فتح الصورة. قد لا يكون لها ملف مرفق.');
@@ -230,12 +278,12 @@
       byId('logout').addEventListener('click', async () => { authorized=false; await client.auth.signOut({scope:'local'}); setScreen('auth'); clearError(ui.authError); });
       byId('refresh').addEventListener('click', () => loadData());
       byId('search').addEventListener('input', renderClinics);
-      document.addEventListener('click', e => { if (e.target.classList && e.target.classList.contains('overlay')) closeModal(); });
+      document.addEventListener('click', e => { if (!busy && e.target.classList && e.target.classList.contains('overlay')) closeModal(); });
 
       if (window.supabase && window.supabase.createClient) {
         client = window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'automix-clinic-admin-auth'}});
         client.auth.onAuthStateChange((event,session) => {
-          if (event === 'SIGNED_OUT' || !session) { authorized=false; setScreen('auth'); }
+          if (event === 'SIGNED_OUT' || !session) { authorized=false; closeModal(); setScreen('auth'); }
           else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') { setTimeout(() => verifyAdmin(),0); }
         });
         client.auth.getSession().then(({data:{session}}) => { if (session) verifyAdmin(); else setScreen('auth'); });
