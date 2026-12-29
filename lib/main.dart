@@ -1089,7 +1089,33 @@ Widget logoutButton(BuildContext context) => IconButton(
       },
     );
 
+// زرار الرجوع الموحّد: نفس شكل «رجوع» بتاع شاشات الدكتور (سهم + كلمة) وبيعمل pop فعلاً.
+Widget backPill(BuildContext context) {
+  final rtl = Directionality.of(context) == TextDirection.rtl;
+  return Padding(
+    padding: const EdgeInsets.only(left: 6, right: 6),
+    child: Material(
+      color: kPrimary.withAlpha(18),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => Navigator.maybePop(context),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(rtl ? Icons.arrow_forward_rounded : Icons.arrow_back_rounded, size: 18, color: kPrimaryDark),
+            const SizedBox(width: 4),
+            mat.Text(L('رجوع', 'Back'), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: kPrimaryDark)),
+          ]),
+        ),
+      ),
+    ),
+  );
+}
+
 AppBar pageBar(BuildContext context, String title, {List<Widget> extra = const []}) => AppBar(
+      leadingWidth: 104,
+      leading: Navigator.canPop(context) ? backPill(context) : null,
       title: Row(mainAxisSize: MainAxisSize.min, children: [
         const ClinicLogo(size: 32),
         const SizedBox(width: 10),
@@ -3683,7 +3709,11 @@ class _StaffShellState extends State<StaffShell> {
             );
         return SafeArea(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
+            Align(alignment: AlignmentDirectional.centerStart, child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: ShellBackBar(onTap: () => Navigator.pop(ctx)),
+            )),
             it(Icons.lock_clock_rounded, 'إقفال اليوم', 'Day closing', DayClosingPage(clinicId: cid)),
             it(Icons.add_card_rounded, 'تحصيل جديد', 'New payment', StaffNewPayment(clinicId: cid)),
             it(Icons.account_balance_wallet_rounded, 'المديونيات والأقساط', 'Debts', RouteScaffold(child: DebtsPage(clinicId: cid))),
@@ -3708,7 +3738,13 @@ class _StaffShellState extends State<StaffShell> {
       OrthoDuesPage(clinicId: cid),
       PatientsTab(clinicId: cid),
     ];
-    return Scaffold(
+    return PopScope(
+      // زرار الرجوع بتاع الموبايل: من أي تاب بيرجع للوحة التحكم، ومن اللوحة بيخرج عادي.
+      canPop: i == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && i != 0) setState(() => i = 0);
+      },
+      child: Scaffold(
       body: KeyedSubtree(key: ValueKey(i), child: pages[i]),
       bottomNavigationBar: NotchNav(
         index: i,
@@ -3726,6 +3762,7 @@ class _StaffShellState extends State<StaffShell> {
           NavItem(Icons.groups_rounded, L('المرضى', 'Patients')),
           NavItem(Icons.menu_rounded, L('القائمة', 'Menu')),
         ],
+      ),
       ),
     );
   }
@@ -7044,15 +7081,10 @@ class RouteScaffold extends StatelessWidget {
   const RouteScaffold({super.key, required this.child});
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          foregroundColor: kInk,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          toolbarHeight: 52,
-          title: const SizedBox.shrink(),
-        ),
-        body: child,
+        body: Column(children: [
+          ShellBackBar(onTap: () => Navigator.maybePop(context)),
+          Expanded(child: child),
+        ]),
       );
 }
 
