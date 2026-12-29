@@ -1176,6 +1176,19 @@ class ApptTile extends StatelessWidget {
 }
 
 // One visit with its prescription. showPrivate is true only on the doctor side.
+/* صف جلسة بشكل موحّد: اللي جوه الخطة بيتعرض في شيت التفاصيل. */
+Map<String, dynamic> _sessMap(dynamic s) => s is Map
+    ? {
+        'id': txt(s['id']),
+        'title': txt(s['title']),
+        'done': s['done'] == true,
+        'session_no': s['session_no'],
+        'done_at': txt(s['done_at']),
+        'scheduled_on': txt(s['scheduled_on']),
+        'amount': amt(s['amount']),
+      }
+    : <String, dynamic>{};
+
 /* خطط العلاج لكل سن — شكل واحد للدكتور والمريض.
    المريض بيقراها من دالة my_tooth_plans (لو لسه مش متشغّلة على السيرفر بترجع
    فاضي والكارت بيشتغل من غيرها)، والدكتور بيقراها من الجدول مباشرة. */
@@ -1198,9 +1211,11 @@ Future<Map<String, List<Map<String, dynamic>>>> loadToothPlans({String patientId
           'title': txt(raw['title']),
           'status': txt(raw['status']),
           'tooth': txt(raw['tooth']),
+          'total': amt(raw['total']),
+          'created_at': txt(raw['created_at']),
           'sessions': [
             for (final s in (raw['sessions'] as List? ?? const []))
-              if (s is Map) {'id': txt(s['id']), 'title': txt(s['title']), 'done': s['done'] == true, 'session_no': s['session_no']}
+              if (s is Map) _sessMap(s)
           ],
         });
       }
@@ -1211,7 +1226,7 @@ Future<Map<String, List<Map<String, dynamic>>>> loadToothPlans({String patientId
       try {
         final rows = List<dynamic>.from(await sb
             .from('treatment_plans')
-            .select('id, title, tooth, status, created_at, plan_sessions(id, session_no, title, done)')
+            .select('id, title, tooth, status, total, created_at, plan_sessions(id, session_no, title, done, done_at, scheduled_on, amount)')
             .order('created_at', ascending: false));
         for (final raw in rows) {
           if (raw is! Map) continue;
@@ -1220,9 +1235,11 @@ Future<Map<String, List<Map<String, dynamic>>>> loadToothPlans({String patientId
             'title': txt(raw['title']),
             'status': txt(raw['status']),
             'tooth': txt(raw['tooth']),
+            'total': amt(raw['total']),
+            'created_at': txt(raw['created_at']),
             'sessions': [
               for (final s in (raw['plan_sessions'] as List? ?? const []))
-                if (s is Map) {'id': txt(s['id']), 'title': txt(s['title']), 'done': s['done'] == true, 'session_no': s['session_no']}
+                if (s is Map) _sessMap(s)
             ],
           });
         }
@@ -1235,7 +1252,7 @@ Future<Map<String, List<Map<String, dynamic>>>> loadToothPlans({String patientId
   try {
     final rows = List<dynamic>.from(await sb
         .from('treatment_plans')
-        .select('id, title, tooth, status, created_at, plan_sessions(id, session_no, title, done)')
+        .select('id, title, tooth, status, total, created_at, plan_sessions(id, session_no, title, done, done_at, scheduled_on, amount)')
         .eq('patient_id', patientId)
         .order('created_at', ascending: false));
     for (final raw in rows) {
@@ -1245,14 +1262,153 @@ Future<Map<String, List<Map<String, dynamic>>>> loadToothPlans({String patientId
         'title': txt(raw['title']),
         'status': txt(raw['status']),
         'tooth': txt(raw['tooth']),
+        'total': amt(raw['total']),
+        'created_at': txt(raw['created_at']),
         'sessions': [
           for (final s in (raw['plan_sessions'] as List? ?? const []))
-            if (s is Map) {'id': txt(s['id']), 'title': txt(s['title']), 'done': s['done'] == true, 'session_no': s['session_no']}
+            if (s is Map) _sessMap(s)
         ],
       });
     }
   } catch (_) {}
   return out;
+}
+
+/* تفاصيل خطة العلاج: جلساتها، اللي خلص وامتى، واللي لسه. قراءة بس — مابتعدلش حاجة. */
+Future<void> showPlanSheet(BuildContext context, Map<String, dynamic> plan) async {
+  final sessions = [for (final s in (plan['sessions'] as List? ?? const [])) if (s is Map) Map<String, dynamic>.from(s)];
+  final done = sessions.where((s) => s['done'] == true).length;
+  final status = txt(plan['status']);
+  final tooth = txt(plan['tooth']);
+  final finished = status == 'done' || (sessions.isNotEmpty && done == sessions.length);
+  final color = status == 'cancelled' ? const Color(0xFFDC2626) : (finished ? const Color(0xFF16A34A) : kPrimary);
+  final label = status == 'cancelled' ? 'ملغية' : (finished ? 'خلصت ✓' : 'شغالة');
+  final tName = tooth.isEmpty ? '' : toothName(tooth);
+
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: kSoft,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+    builder: (ctx) => SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.82),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 42,
+            height: 4,
+            margin: const EdgeInsets.only(top: 10, bottom: 12),
+            decoration: BoxDecoration(color: kLine, borderRadius: BorderRadius.circular(4)),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(txt(plan['title']), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: kInk, height: 1.35)),
+                  const SizedBox(height: 7),
+                  Wrap(spacing: 6, runSpacing: 6, children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                      decoration: BoxDecoration(color: color.withAlpha(28), borderRadius: BorderRadius.circular(20)),
+                      child: Text(label, style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: color)),
+                    ),
+                    if (tooth.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                        decoration: BoxDecoration(color: kChip, borderRadius: BorderRadius.circular(20)),
+                        child: Text('سن ' + tooth + (tName.isEmpty ? '' : ' · ' + tName),
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: kInk)),
+                      ),
+                  ]),
+                ]),
+              ),
+              IconButton(onPressed: () => Navigator.pop(ctx), icon: Icon(Icons.close_rounded, color: kMuted)),
+            ]),
+          ),
+          if (sessions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 2),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Text('خلصت ' + done.toString() + ' من ' + sessions.length.toString() + (sessions.length <= 2 ? ' جلسة' : ' جلسات'),
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: kInk)),
+                  const Spacer(),
+                  if (amt(plan['total']) > 0) Text(money(plan['total']), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900, color: kPrimaryDark)),
+                ]),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: done / sessions.length,
+                    minHeight: 7,
+                    backgroundColor: kLine,
+                    valueColor: AlwaysStoppedAnimation<Color>(color),
+                  ),
+                ),
+              ]),
+            ),
+          Flexible(
+            child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(18, 12, 18, 6), children: [
+              if (sessions.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Text('الخطة دي من غير جلسات مسجّلة.', style: TextStyle(color: kMuted, fontSize: 13)),
+                ),
+              for (final se in sessions) _planSessionRow(se),
+              const SizedBox(height: 2),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text('ده عرض للقراءة بس — التعديل من شاشة الخطة عند الدكتور.',
+                    style: TextStyle(fontSize: 11, color: kMuted, height: 1.5)),
+              ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+            child: FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48), backgroundColor: kPrimary),
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('تمام', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+            ),
+          ),
+        ]),
+      ),
+    ),
+  );
+}
+
+Widget _planSessionRow(Map<String, dynamic> se) {
+  final isDone = se['done'] == true;
+  final at = txt(se['done_at']);
+  final sched = txt(se['scheduled_on']);
+  final title = txt(se['title']);
+  return Container(
+    margin: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+    decoration: BoxDecoration(
+      color: isDone ? const Color(0xFFEAF7EF) : Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: isDone ? const Color(0xFFBBE5C9) : kLine),
+    ),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Icon(isDone ? Icons.check_circle_rounded : Icons.radio_button_unchecked, size: 18, color: isDone ? const Color(0xFF16A34A) : kMuted),
+      const SizedBox(width: 9),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title.isEmpty ? 'جلسة ' + txt(se['session_no']) : title,
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: kInk, height: 1.4)),
+          const SizedBox(height: 3),
+          Text(
+            isDone ? (at.isEmpty ? 'خلصت' : 'خلصت · ' + fmtDay(at)) : (sched.isEmpty ? 'لسه' : 'لسه · مجدولة ' + fmtDay(sched)),
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: isDone ? const Color(0xFF15803D) : kMuted),
+          ),
+        ]),
+      ),
+      if (amt(se['amount']) > 0) Text(money(se['amount']), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kMuted)),
+    ]),
+  );
 }
 
 /* أسنان الزيارة وتحتها الخطة العلاجية بتاعت كل سن.
@@ -1363,6 +1519,56 @@ class _VisitToothPlansState extends State<VisitToothPlans> {
     }
   }
 
+  /* الجلسة اللي بعدها: أول جلسة لسه مخلصتش في ترتيب الخطة. */
+  Map? _nextSession(Map<String, dynamic> p) {
+    final ss = [for (final s in (p['sessions'] as List? ?? const [])) if (s is Map) s];
+    for (final s in ss) {
+      if (s['done'] != true) return s;
+    }
+    return null;
+  }
+
+  Widget _stageRow(Map se) {
+    final done = se['done'] == true;
+    final at = txt(se['done_at']);
+    final title = txt(se['title']);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(done ? Icons.check_circle_rounded : Icons.radio_button_unchecked,
+            size: 13, color: done ? const Color(0xFF16A34A) : kMuted),
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            (title.isEmpty ? 'جلسة ' + txt(se['session_no']) : title) + (done && at.isNotEmpty ? ' — ' + fmtDay(at) : ''),
+            style: TextStyle(fontSize: 11, height: 1.45, color: done ? const Color(0xFF15803D) : kInk, fontWeight: done ? FontWeight.w600 : FontWeight.w500),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _nextLine(Map<String, dynamic> p) {
+    final next = _nextSession(p);
+    if (next == null) return const SizedBox.shrink(); // الخطة خلصت: مفيش جلسة جاية
+    final sched = txt(next['scheduled_on']);
+    final title = txt(next['title']);
+    final when = sched.isNotEmpty ? fmtDay(sched) : '';
+    return Padding(
+      padding: const EdgeInsets.only(top: 3),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.event_available_rounded, size: 13, color: Color(0xFF16A34A)),
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            'الجلسة الجاية: ' + (when.isEmpty ? (title.isEmpty ? 'لسه من غير ميعاد' : title) : when + (title.isEmpty ? '' : ' — ' + title)),
+            style: TextStyle(fontSize: 11, height: 1.45, fontWeight: FontWeight.w800, color: const Color(0xFF15803D)),
+          ),
+        ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final shown = _shown;
@@ -1417,7 +1623,10 @@ class _VisitToothPlansState extends State<VisitToothPlans> {
         ]),
         for (final p in ps) ...[
           const SizedBox(height: 6),
-          Row(children: [
+          InkWell(
+            onTap: () => showPlanSheet(context, p),
+            borderRadius: BorderRadius.circular(8),
+            child: Row(children: [
             const Icon(Icons.checklist_rounded, size: 14, color: kPrimary),
             const SizedBox(width: 5),
             Expanded(
@@ -1433,14 +1642,23 @@ class _VisitToothPlansState extends State<VisitToothPlans> {
                     fontWeight: FontWeight.w900,
                     color: _planDone(p) ? const Color(0xFF15803D) : kMuted),
               ),
+            Icon(Icons.chevron_left_rounded, size: 15, color: kMuted),
           ]),
+          ),
           if ((p['sessions'] as List? ?? const []).isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Wrap(spacing: 5, runSpacing: 5, children: [
-                for (final s in (p['sessions'] as List))
-                  if (s is Map<String, dynamic>) _sessionChip(p, s),
-              ]),
+              child: widget.readOnly
+                  // المريض: كل مرحلة بسطر مفهوم — اللي خلص وامتى، واللي لسه
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      for (final s in (p['sessions'] as List))
+                        if (s is Map) _stageRow(s),
+                      _nextLine(p),
+                    ])
+                  : Wrap(spacing: 5, runSpacing: 5, children: [
+                      for (final s in (p['sessions'] as List))
+                        if (s is Map<String, dynamic>) _sessionChip(p, s),
+                    ]),
             ),
         ],
       ]),
@@ -8724,6 +8942,93 @@ class _PatientDetailState extends State<PatientDetail> {
     extras();
   }
 
+  /* سطر في التايم لاين -> خطة العلاج بتاعته. بنطابق بالعنوان أو باسم الجلسة،
+     ولو مفيش مطابقة بنعرض خطط نفس السن، ولو مفيش أي حاجة بنعرض نص الحدث. */
+  Future<void> openEventPlan(Map e) async {
+    final note = txt(e['note']).trim();
+    final tooth = txt(e['tooth']).trim();
+    final all = <Map<String, dynamic>>[];
+    toothPlans.forEach((t, list) => all.addAll(list));
+
+    bool sessionHit(Map<String, dynamic> pl) {
+      if (note.isEmpty) return false;
+      for (final se in (pl['sessions'] as List? ?? const [])) {
+        if (se is Map && txt(se['title']).trim() == note) return true;
+      }
+      return false;
+    }
+
+    bool titleHit(Map<String, dynamic> pl) {
+      final t = txt(pl['title']).trim();
+      if (t.isEmpty || note.isEmpty) return false;
+      return t == note || note.contains(t) || t.contains(note);
+    }
+
+    var cand = all.where((pl) => sessionHit(pl) || titleHit(pl)).toList();
+    if (cand.isEmpty && tooth.isNotEmpty) cand = all.where((pl) => txt(pl['tooth']) == tooth).toList();
+
+    if (cand.length == 1) {
+      await showPlanSheet(context, cand.first);
+      return;
+    }
+    if (cand.isEmpty) {
+      if (!mounted) return;
+      await showModalBottomSheet(
+        context: context,
+        backgroundColor: kSoft,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(note.isEmpty ? _eventTitle(e, txt(e['kind'])) : note,
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: kInk, height: 1.4)),
+              const SizedBox(height: 8),
+              Text('مفيش خطة علاج مسجّلة مطابقة للسطر ده.',
+                  style: TextStyle(fontSize: 12.5, color: kMuted, height: 1.5)),
+              const SizedBox(height: 12),
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46), backgroundColor: kPrimary),
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('تمام', style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ]),
+          ),
+        ),
+      );
+      return;
+    }
+    if (!mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: kSoft,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 6),
+            child: Row(children: [
+              Expanded(child: Text('خطط العلاج', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: kInk))),
+              IconButton(onPressed: () => Navigator.pop(ctx), icon: Icon(Icons.close_rounded, color: kMuted)),
+            ]),
+          ),
+          for (final pl in cand)
+            ListTile(
+              leading: const Icon(Icons.checklist_rounded, color: kPrimary),
+              title: Text(txt(pl['title']), style: TextStyle(fontWeight: FontWeight.w700, color: kInk, fontSize: 14)),
+              subtitle: Text(txt(pl['tooth']).isEmpty ? '' : 'سن ' + txt(pl['tooth']),
+                  style: TextStyle(color: kMuted, fontSize: 12)),
+              onTap: () {
+                Navigator.pop(ctx);
+                showPlanSheet(context, pl);
+              },
+            ),
+          const SizedBox(height: 8),
+        ]),
+      ),
+    );
+  }
+
   /* عنوان حدث في التايم لاين. الملاحظة نفسها بتبدأ بـ«خطة علاج»، فمنكررهاش. */
   String _eventTitle(Map e, String kind) {
     if (kind == 'tooth_change') {
@@ -8754,6 +9059,7 @@ class _PatientDetailState extends State<PatientDetail> {
     }
     final title = _eventTitle(e, kind);
     return Panel(
+      onTap: () => openEventPlan(e),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       child: Row(children: [
         Icon(ic, color: kMuted, size: 20),
@@ -8822,16 +9128,21 @@ class _PatientDetailState extends State<PatientDetail> {
           ),
         // خطط وجلسات نفس اليوم: بقت جوه الزيارة بدل ما تبقى سطور فوقها
         for (final k in kids)
-          Padding(
-            padding: const EdgeInsets.only(top: 5),
-            child: Row(children: [
-              Icon(Icons.subdirectory_arrow_right_rounded, size: 14, color: kMuted),
-              const SizedBox(width: 5),
-              Expanded(
-                child: Text(_eventTitle(k['e'] as Map, txt(k['kind'])),
-                    maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: kMuted, fontWeight: FontWeight.w600)),
-              ),
-            ]),
+          InkWell(
+            onTap: () => openEventPlan(k['e'] as Map),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 5, bottom: 3),
+              child: Row(children: [
+                Icon(Icons.subdirectory_arrow_right_rounded, size: 14, color: kMuted),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(_eventTitle(k['e'] as Map, txt(k['kind'])),
+                      maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: kMuted, fontWeight: FontWeight.w600)),
+                ),
+                Icon(Icons.chevron_left_rounded, size: 14, color: kMuted),
+              ]),
+            ),
           ),
       ]),
     );
