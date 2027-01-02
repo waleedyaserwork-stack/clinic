@@ -196,3 +196,7 @@ Future<String?> pickTextFile() async {
   final r = reader.result;
   return r is String ? r : null;
 }
+
+
+// الويب: تنبيه الاشتراك محتاج Web Push من سيرفر (مش موجود في الريبو) — بيرجع صفر.
+Future<String> localNotifySubscription(String payloadJson) async => '{"scheduled":0}';

@@ -2059,9 +2059,7 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
           top: y,
           child: Transform.rotate(
             angle: angle,
-            child: i % 3 == 0
-                ? Opacity(opacity: 0.09, child: LogoMark(size: 34))
-                : Icon(icons[i % icons.length], size: 30, color: kPrimary.withAlpha(26)),
+            child: Icon(icons[i % icons.length], size: i % 3 == 0 ? 34 : 30, color: kPrimary.withAlpha(26)),
           ),
         ));
       }
@@ -2112,11 +2110,9 @@ class _SplashScreenState extends State<SplashScreen> with SingleTickerProviderSt
                       child: SizedBox(
                         width: logoW,
                         height: logoW,
-                        child: Image.network(
-                          Uri.base.resolve('logo.png').toString(),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => LogoMark(size: logoW),
-                        ),
+                        /* لوجو العيادة نفسها (اللي الدكتور رفعه) — مش ملف ثابت.
+                           لو العيادة مالهاش لوجو، ClinicLogo بيرجع للشعار العام. */
+                        child: ClinicLogo(size: logoW),
                       ),
                     ),
                   ),
@@ -2979,7 +2975,8 @@ class _RoleRouterState extends State<RoleRouter> {
       if (clinic == null) throw const _NoClinicError();
     }
     gClinicName = txt(clinic['name']);
-    gClinicLogo = txt(clinic['logo_url']).isNotEmpty ? txt(clinic['logo_url']) : txt(clinic['photo_url']);
+    // اللوجو من عمود اللوجو بس. صورة الدكتور مش بديل للوجو أبداً.
+    gClinicLogo = txt(clinic['logo_url']);
     gClinicAddress = txt(clinic['address']);
     gClinicPhone = txt(clinic['phone']);
     gDefaultFee = amt(clinic['default_fee']);
@@ -3030,6 +3027,15 @@ class _RoleRouterState extends State<RoleRouter> {
         if (gPaidUntilClinic != txt(clinic['id'])) gPaidUntil = null; // قيمة عيادة تانية: مش دليل
       }
     }
+    // تنبيه الدكتور قبل انتهاء الاشتراك (أندرويد: إشعار محلي، الويب: صفر).
+    if (member != null && member['role'] == 'doctor') {
+      try {
+        await localNotifySubscription(jsonEncode({
+          'clinic': txt(clinic['name']),
+          'paid_until': gPaidUntil?.toIso8601String(),
+        }));
+      } catch (_) {}
+    }
     return {'clinic': clinic, 'member': member, 'doctor': doc};
   }
 
@@ -3064,8 +3070,14 @@ class _RoleRouterState extends State<RoleRouter> {
           if (d['member'] != null) {
             gStaffMode = false;
             gStaffRole = false;
-            // مفيش سعر متحدد = مفيش قفل. القفل بس لما صاحب العيادة يكون محدد سعر.
-            if (gSubPriceSet && gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now())) {
+            /* القفل:
+               ١) فيه سعر متحدد وتاريخه عدّى -> مقفول.
+               ٢) مفيش سعر متحدد (0) -> «مش متظبّط»، مش «مجاني للأبد»: العيادة القديمة
+                  بتتقفل برضه، والجديدة عندها ١٤ يوم سماح عشان تقدر تبدأ.
+               (فشل قراءة الاشتراك ليه مساره لوحده تحت — مابيفتحش ولا بيقفل بالغلط.) */
+            final expired = gSubPriceSet && gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now());
+            final unconfigured = !gSubPriceSet && gPaidUntil == null && clinicOlderThan(d['clinic'], 14);
+            if (expired || unconfigured) {
               return SubscriptionLock(clinic: d['clinic'], onPaid: _reload);
             }
             // معروف إنه منتهي؟ فوق. مش معروف؟ (فشل الفحص) مفيش داشبورد.
@@ -3078,6 +3090,16 @@ class _RoleRouterState extends State<RoleRouter> {
           return PatientShell(key: ValueKey('ps' + txt(d['clinic']['id'])), clinic: d['clinic'], doctor: d['doctor']);
         },
       );
+}
+
+/* عيادة أقدم من عدد أيام؟ بنستخدمه لسماح الاشتراك اللي لسه ماتظبّطش.
+   لو تاريخ الإنشاء مش موجود، مابنقفلش — أحسن من قفل عيادة بالغلط. */
+bool clinicOlderThan(Map clinic, int days) {
+  final raw = txt(clinic['created_at']);
+  if (raw.isEmpty) return false;
+  final d = DateTime.tryParse(raw);
+  if (d == null) return false;
+  return DateTime.now().difference(d).inDays >= days;
 }
 
 double gDefaultFee = 0;
@@ -9034,7 +9056,7 @@ class _PatientsTabState extends State<PatientsTab> {
                                 if (hasDebt.contains(txt(p['id']))) miniIcon(Icons.account_balance_wallet_rounded, kCoral, L('عليه فلوس', 'Has balance'), () => Navigator.push(context, MaterialPageRoute(builder: (_) => PatientDetail(p: p, clinicId: widget.clinicId)))),
                               ]),
                               Text(txt(p['phone']) + '  •  ' + L('${visitsOf(p as Map)} زيارة', '${visitsOf(p)} visits'), style: TextStyle(color: kMuted)),
-                              if (txt(p['chronic_conditions']).isNotEmpty) Text(L('أمراض مزمنة: ', 'Chronic: ') + txt(p['chronic_conditions']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kCoral, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                              if (!gStaffMode && txt(p['chronic_conditions']).isNotEmpty) Text(L('أمراض مزمنة: ', 'Chronic: ') + txt(p['chronic_conditions']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: kCoral, fontSize: 12.5, fontWeight: FontWeight.w600)),
                             ]),
                           ),
                           Icon(Icons.chevron_left_rounded, color: kMuted),
@@ -9495,7 +9517,8 @@ class _PatientDetailState extends State<PatientDetail> {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(fmtDay(v['visit_date']), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15)),
-            if (txt(v['diagnosis']).isNotEmpty || txt(v['complaint']).isNotEmpty)
+            // التشخيص والشكوى للدكتور بس. السكرتيرة بتشوف اليوم والفلوس والحالة.
+            if (!gStaffMode && (txt(v['diagnosis']).isNotEmpty || txt(v['complaint']).isNotEmpty))
               Text(txt(v['diagnosis']).isNotEmpty ? txt(v['diagnosis']) : txt(v['complaint']), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: kMuted, fontSize: 13)),
           ]),
         ),
@@ -9886,8 +9909,11 @@ class _PatientDetailState extends State<PatientDetail> {
                 IconButton(onPressed: editMedical, icon: const Icon(Icons.edit_outlined), tooltip: 'تعديل المعلومات الطبية'),
               ]),
               const Divider(height: 24, color: kLine),
-              if (txt(p['allergies']).isNotEmpty) ...[Text('الحساسية: ' + txt(p['allergies'])), const SizedBox(height: 4)],
-              Text('أمراض مزمنة: ' + (txt(p['chronic_conditions']).isEmpty ? 'لا يوجد' : txt(p['chronic_conditions']))),
+              // الحساسية والأمراض المزمنة للدكتور بس — السكرتيرة مالها دعوة بالمحتوى الطبي.
+              if (!gStaffMode) ...[
+                if (txt(p['allergies']).isNotEmpty) ...[Text('الحساسية: ' + txt(p['allergies'])), const SizedBox(height: 4)],
+                Text('أمراض مزمنة: ' + (txt(p['chronic_conditions']).isEmpty ? 'لا يوجد' : txt(p['chronic_conditions']))),
+              ],
             ]),
           ),
           Padding(
@@ -13935,7 +13961,6 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
       _signedExpiry.clear();
       await sb.from('clinics').update({'photo_url': url}).eq('id', widget.clinic['id']);
       widget.clinic['photo_url'] = url;
-      gClinicLogo = url;
       if (mounted) {
         setState(() => photo = url);
         toast(context, L('تم رفع الصورة ✅', 'Photo uploaded ✅'));
@@ -14734,7 +14759,14 @@ Future<void> saveSubscription(Map<String, dynamic> sub) async {
 // Shown on every app open while notifications are not enabled yet (and on iPhone, explains the Home Screen step).
 Future<void> shareAppLink(BuildContext context) async {
   try {
-    final ok = await shareText(title: 'د/ محمد العزب — عيادة أسنان', text: 'تطبيق العيادة', url: kAppLink);
+    /* اسم العيادة اللي في الإعدادات — كل دكتور بيشير تطبيقه باسمه هو،
+       مش اسم ثابت في الكود. */
+    final clinicName = gClinicName.trim();
+    final ok = await shareText(
+      title: clinicName.isEmpty ? L('تطبيق العيادة', 'Clinic app') : clinicName,
+      text: L('تطبيق العيادة — احجز وشوف ملفك ومواعيدك', 'Clinic app — book and see your file and appointments'),
+      url: kAppLink,
+    );
     if (ok) return;
   } catch (_) {}
   await Clipboard.setData(const ClipboardData(text: kAppLink));

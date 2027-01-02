@@ -259,8 +259,9 @@ Future<String> localNotifySchedule(String payloadJson) async {
         scheduledDate: tz.TZDateTime.from(when.toUtc(), tz.UTC),
         notificationDetails: details,
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        title: it['t'] as String?,
-        body: (clinic.isEmpty ? '' : clinic + '\n') + (it['b'] as String),
+        // اسم العيادة في العنوان نفسه: الإشعار يبان من العيادة مش تذكير عام.
+        title: clinic.isEmpty ? (it['t'] as String?) : clinic + ' — ' + (it['t'] as String),
+        body: it['b'] as String,
       );
       n++;
     }
@@ -301,5 +302,44 @@ Future<String?> pickTextFile() async {
     return utf8.decode(bytes);
   } catch (_) {
     return null;
+  }
+}
+
+
+// ---------- تنبيه الدكتور قبل انتهاء الاشتراك ----------
+// إشعار محلي على الموبايل قبل الانتهاء بـ٥ أيام. الويب محتاج Web Push من سيرفر،
+// فالويب بيرجع صفر (المسار ده للـAPK).
+Future<String> localNotifySubscription(String payloadJson) async {
+  try {
+    await _localNotifInit();
+    final p = jsonDecode(payloadJson) as Map;
+    final clinic = (p['clinic'] ?? '').toString().trim();
+    final until = DateTime.tryParse((p['paid_until'] ?? '').toString());
+    const id = 9000;
+    await _localNotif.cancel(id: id);
+    if (until == null) return jsonEncode({'scheduled': 0});
+    var when = DateTime(until.year, until.month, until.day - 5, 10, 0);
+    if (when.isBefore(DateTime.now())) {
+      when = DateTime.now().add(const Duration(minutes: 10));
+    }
+    await _localNotif.zonedSchedule(
+      id: id,
+      scheduledDate: tz.TZDateTime.from(when.toUtc(), tz.UTC),
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'clinic_subscription',
+          'اشتراك العيادة',
+          channelDescription: 'تنبيه قبل انتهاء الاشتراك',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+      ),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      title: clinic.isEmpty ? 'اشتراك العيادة' : clinic,
+      body: 'الاشتراك قرب يخلص — ' + until.day.toString() + '/' + until.month.toString() + '/' + until.year.toString(),
+    );
+    return jsonEncode({'scheduled': 1});
+  } catch (e) {
+    return jsonEncode({'scheduled': 0, 'error': e.toString()});
   }
 }
