@@ -3011,6 +3011,10 @@ class _RoleRouterState extends State<RoleRouter> {
     }
     subCheckFailed = false;
     _clinicId = txt(clinic['id']);
+    // نهاية التجربة = تاريخ إنشاء العيادة + ١٤ يوم (لو التاريخ موجود).
+    final createdRaw = txt(clinic['created_at']);
+    final created = createdRaw.isEmpty ? null : DateTime.tryParse(createdRaw);
+    gTrialEnd = created == null ? null : DateTime(created.year, created.month, created.day).add(const Duration(days: kTrialDays));
     try {
       final sub = await sb.from('clinic_subscription').select('paid_until').eq('clinic_id', clinic['id']).maybeSingle();
       gPaidUntil = sub == null ? null : DateTime.tryParse(txt(sub['paid_until']));
@@ -3032,7 +3036,8 @@ class _RoleRouterState extends State<RoleRouter> {
       try {
         await localNotifySubscription(jsonEncode({
           'clinic': txt(clinic['name']),
-          'paid_until': gPaidUntil?.toIso8601String(),
+          'paid_until': gPaidActive ? gPaidUntil?.toIso8601String() : null,
+          'trial_end': gTrialEnd?.toIso8601String(),
         }));
       } catch (_) {}
     }
@@ -3075,9 +3080,11 @@ class _RoleRouterState extends State<RoleRouter> {
                ٢) مفيش سعر متحدد (0) -> «مش متظبّط»، مش «مجاني للأبد»: العيادة القديمة
                   بتتقفل برضه، والجديدة عندها ١٤ يوم سماح عشان تقدر تبدأ.
                (فشل قراءة الاشتراك ليه مساره لوحده تحت — مابيفتحش ولا بيقفل بالغلط.) */
-            final expired = gSubPriceSet && gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now());
-            final unconfigured = !gSubPriceSet && gPaidUntil == null && clinicOlderThan(d['clinic'], 14);
-            if (expired || unconfigured) {
+            /* القفل: مفيش اشتراك مدفوع ساري، و(الاشتراك عدّى أو التجربة خلصت).
+               التجربة ١٤ يوم من إنشاء العيادة — اليوم ال١٥ بيتقفل لو مفيش دفع. */
+            final paidExpired = gPaidUntil != null && gPaidUntil!.isBefore(DateTime.now());
+            final trialOver = gTrialEnd != null && !DateTime.now().isBefore(gTrialEnd!);
+            if (!gPaidActive && (paidExpired || trialOver)) {
               return SubscriptionLock(clinic: d['clinic'], onPaid: _reload);
             }
             // معروف إنه منتهي؟ فوق. مش معروف؟ (فشل الفحص) مفيش داشبورد.
@@ -3223,6 +3230,31 @@ String voltixSupportWa() {
   final p = kVoltixSupportPhone.replaceAll('+', '').replaceAll(' ', '');
   return 'https://wa.me/' + p + '?text=' + Uri.encodeComponent('السلام عليكم، بخصوص اشتراك العيادة (' + kVoltixClinicCode + ')');
 }
+/* فترة تجربة ١٤ يوم من تاريخ إنشاء العيادة. في آخر ٣ أيام تنبيه كل يوم،
+   وفي اليوم ال١٥ لو مفيش اشتراك مدفوع بتتقفل. */
+const kTrialDays = 14;
+DateTime? gTrialEnd;
+bool get gPaidActive => gPaidUntil != null && gPaidUntil!.isAfter(DateTime.now());
+bool get gOnTrial => !gPaidActive && gTrialEnd != null;
+int get gTrialLeft {
+  final e = gTrialEnd;
+  if (e == null) return 999;
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final end = DateTime(e.year, e.month, e.day);
+  return end.difference(today).inDays;
+}
+String get gSubWarnLine {
+  if (gPaidUntil != null) {
+    if (gDaysLeft <= 0) return L('الاشتراك خلص', 'Subscription expired');
+    return L('باقي $gDaysLeft أيام على الاشتراك', 'Subscription ends in $gDaysLeft days');
+  }
+  if (gTrialLeft <= 0) return L('التجربة خلصت', 'Trial ended');
+  if (gTrialLeft == 1) return L('فاضل يوم في التجربة', '1 day left in the trial');
+  if (gTrialLeft == 2) return L('فاضل يومين في التجربة', '2 days left in the trial');
+  return L('فاضل $gTrialLeft أيام في التجربة', '$gTrialLeft days left in the trial');
+}
+
 int get gDaysLeft {
   if (gPaidUntil == null) return 999;
   final now = DateTime.now();
@@ -7277,7 +7309,7 @@ class _DoctorShellState extends State<DoctorShell> {
                 const Divider(height: 1),
                 Expanded(
                   child: ListView(padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10), children: [
-                    if (gPaidUntil != null && gDaysLeft <= 5)
+                    if ((gPaidUntil != null && gDaysLeft <= 5) || (gOnTrial && gTrialLeft <= 3))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Container(
@@ -7287,7 +7319,7 @@ class _DoctorShellState extends State<DoctorShell> {
                             Row(children: [
                               const Icon(Icons.workspace_premium_rounded, size: 18, color: kAmber),
                               const SizedBox(width: 8),
-                              Expanded(child: mat.Text(gDaysLeft <= 0 ? L('الاشتراك خلص', 'Subscription expired') : L('باقي $gDaysLeft أيام على الاشتراك', 'Subscription ends in $gDaysLeft days'), style: const TextStyle(fontSize: 12, color: kAmber, fontWeight: FontWeight.w700))),
+                              Expanded(child: mat.Text(gSubWarnLine, style: const TextStyle(fontSize: 12, color: kAmber, fontWeight: FontWeight.w700))),
                             ]),
                             const SizedBox(height: 6),
                             SizedBox(
@@ -13922,13 +13954,9 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
     ['default_fee', 'سعر الكشف الافتراضي (جنيه)', 'Default visit fee (EGP)'],
     ['hours_text', 'مواعيد العمل للعرض (عربي)', 'Hours text (Arabic)'],
     ['hours_text_en', 'مواعيد العمل للعرض (إنجليزي)', 'Hours text (English)'],
-    ['wallet_number', 'رقم المحفظة اللي بيتحوّل عليه', 'Wallet number for transfers'],
-    ['wallet_name', 'اسم صاحب المحفظة', 'Wallet holder name'],
-    ['subscription_price', 'سعر الاشتراك (جنيه)', 'Subscription price (EGP)'],
-    ['subscription_months', 'مدة الاشتراك (بالشهور)', 'Subscription duration (months)'],
   ];
-  bool _canEditField(String key) =>
-      gIsPlatformAdmin || (key != 'subscription_price' && key != 'subscription_months');
+  /* سعر الاشتراك ومدته ومحفظة التحويل بتاعة الشركة — مش شغل الدكتور.
+     مكانها لوحة الأونر بس، ومابتظهرش هنا خالص (مش مخفية ولا مقفولة: مش موجودة). */
 
   @override
   void initState() {
@@ -14004,7 +14032,7 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
     setState(() => busy = true);
     try {
       final upd = <String, dynamic>{};
-      for (final f in fields.where((f) => _canEditField(f[0]))) {
+      for (final f in fields) {
         final v = c[f[0]]!.text.trim();
         if (f[0] == 'years_experience') {
           upd[f[0]] = int.tryParse(v);
@@ -14106,7 +14134,7 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
           const SizedBox(height: 14),
           Panel(
             child: Column(children: [
-              for (final f in fields.where((f) => _canEditField(f[0])))
+              for (final f in fields)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: TextField(

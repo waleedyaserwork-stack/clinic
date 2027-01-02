@@ -314,31 +314,51 @@ Future<String> localNotifySubscription(String payloadJson) async {
     await _localNotifInit();
     final p = jsonDecode(payloadJson) as Map;
     final clinic = (p['clinic'] ?? '').toString().trim();
-    final until = DateTime.tryParse((p['paid_until'] ?? '').toString());
-    const id = 9000;
-    await _localNotif.cancel(id: id);
-    if (until == null) return jsonEncode({'scheduled': 0});
-    var when = DateTime(until.year, until.month, until.day - 5, 10, 0);
-    if (when.isBefore(DateTime.now())) {
-      when = DateTime.now().add(const Duration(minutes: 10));
-    }
-    await _localNotif.zonedSchedule(
-      id: id,
-      scheduledDate: tz.TZDateTime.from(when.toUtc(), tz.UTC),
-      notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails(
-          'clinic_subscription',
-          'اشتراك العيادة',
-          channelDescription: 'تنبيه قبل انتهاء الاشتراك',
-          importance: Importance.high,
-          priority: Priority.high,
-        ),
+    final title = clinic.isEmpty ? 'اشتراك العيادة' : clinic;
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        'clinic_subscription',
+        'اشتراك العيادة',
+        channelDescription: 'تنبيهات الاشتراك والتجربة',
+        importance: Importance.high,
+        priority: Priority.high,
       ),
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-      title: clinic.isEmpty ? 'اشتراك العيادة' : clinic,
-      body: 'الاشتراك قرب يخلص — ' + until.day.toString() + '/' + until.month.toString() + '/' + until.year.toString(),
     );
-    return jsonEncode({'scheduled': 1});
+    // بنمسح أي تنبيه اشتراك قديم قبل ما نجدول من جديد (مفيش تكرار)
+    for (final id in [9000, 9001, 9002, 9003]) {
+      await _localNotif.cancel(id: id);
+    }
+
+    Future<void> at(int id, DateTime when, String body) async {
+      if (when.isBefore(DateTime.now())) return;
+      await _localNotif.zonedSchedule(
+        id: id,
+        scheduledDate: tz.TZDateTime.from(when.toUtc(), tz.UTC),
+        notificationDetails: details,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        title: title,
+        body: body,
+      );
+    }
+
+    final paid = DateTime.tryParse((p['paid_until'] ?? '').toString());
+    if (paid != null && paid.isAfter(DateTime.now())) {
+      // مشترك: تنبيه واحد قبل الانتهاء بـ٥ أيام
+      await at(9000, DateTime(paid.year, paid.month, paid.day - 5, 10, 0),
+          'الاشتراك قرب يخلص — ' + paid.day.toString() + '/' + paid.month.toString() + '/' + paid.year.toString());
+      return jsonEncode({'scheduled': 1});
+    }
+
+    final trialEnd = DateTime.tryParse((p['trial_end'] ?? '').toString());
+    if (trialEnd != null) {
+      // تجربة: تنبيه كل يوم في آخر ٣ أيام
+      final e = DateTime(trialEnd.year, trialEnd.month, trialEnd.day);
+      await at(9001, e.subtract(const Duration(days: 3)).add(const Duration(hours: 10)), 'فاضل ٣ أيام على نهاية التجربة');
+      await at(9002, e.subtract(const Duration(days: 2)).add(const Duration(hours: 10)), 'فاضل يومين على نهاية التجربة');
+      await at(9003, e.subtract(const Duration(days: 1)).add(const Duration(hours: 10)), 'فاضل يوم واحد على نهاية التجربة');
+      return jsonEncode({'scheduled': 3});
+    }
+    return jsonEncode({'scheduled': 0});
   } catch (e) {
     return jsonEncode({'scheduled': 0, 'error': e.toString()});
   }
