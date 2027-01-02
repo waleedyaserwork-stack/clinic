@@ -6621,6 +6621,8 @@ Future<void> openRenewalSheet(BuildContext context, Map clinic, {VoidCallback? o
       Uint8List? proof;
       String proofPath = '';
       String? failText;
+      // رقم المحوّل: بيتحفظ ويتملّى لوحده المرة الجاية (نفس الرقم في العادة).
+      final senderCtl = TextEditingController(text: lsGet('renew_sender_v1') ?? '');
       return StatefulBuilder(builder: (cx, setS) {
         Future<void> send() async {
           setS(() {
@@ -6659,11 +6661,14 @@ Future<void> openRenewalSheet(BuildContext context, Map clinic, {VoidCallback? o
           }
           // ٣) تسجيل الطلب في subscription_payments.
           try {
+            final sender = _latinDigits(senderCtl.text.trim()).replaceAll(RegExp(r'[^0-9]'), '');
+            if (sender.isNotEmpty) lsSet('renew_sender_v1', sender);
             await sb.from('subscription_payments').insert({
               'clinic_id': cid,
               'amount': price > 0 ? price : null,
               'method': method,
               'proof_url': proofPath,
+              'sender_ref': sender.isEmpty ? null : sender,
               'status': 'pending',
             });
           } catch (e) {
@@ -6730,8 +6735,16 @@ Future<void> openRenewalSheet(BuildContext context, Map clinic, {VoidCallback? o
                 child: mat.Text(L('إنستاباي', 'InstaPay'), style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: method == 'instapay' ? kPrimary : kMuted)),
               )),
             ]),
+            const SizedBox(height: 12),
+            TextField(
+              controller: senderCtl,
+              keyboardType: TextInputType.phone,
+              maxLength: 11,
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9٠-٩]'))],
+              decoration: deco('الرقم اللي حوّلت منه', Icons.account_balance_wallet_outlined).copyWith(counterText: ''),
+            ),
             if (failText != null) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 4),
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: const Color(0xFFFEE2E2), borderRadius: BorderRadius.circular(14)),
