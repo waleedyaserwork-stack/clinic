@@ -175,3 +175,24 @@ Future<String> pushSubscriptionJson() async => (await _pushSubscription().toDart
 Future<String> localNotifyStatusJson() async => '{"native":false}';
 Future<String> localNotifyAsk() async => '{"granted":false}';
 Future<String> localNotifySchedule(String payloadJson) async => '{"scheduled":0}';
+
+
+// ---------- ملفات: تنزيل نص + اختيار ملف نصي ----------
+Future<bool> saveTextFile(String name, String text) async {
+  final js = '(function(){var s=' + jsonEncode(text) + ';var b=new Blob([s],{type:"application/json;charset=utf-8"});var a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=' + jsonEncode(name) + ';document.body.appendChild(a);a.click();setTimeout(function(){a.remove();},500);})()';
+  runJs(js);
+  return true;
+}
+
+Future<String?> pickTextFile() async {
+  final input = html.FileUploadInputElement()..accept = '.json,application/json';
+  input.click();
+  await input.onChange.first;
+  final files = input.files;
+  if (files == null || files.isEmpty) return null;
+  final reader = html.FileReader();
+  reader.readAsText(files.first);
+  await reader.onLoad.first;
+  final r = reader.result;
+  return r is String ? r : null;
+}

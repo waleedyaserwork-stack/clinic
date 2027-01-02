@@ -1,12 +1,14 @@
 // تنفيذ الأندرويد: shared_preferences بدل localStorage، وبديل مؤقت للشارت.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -265,5 +267,39 @@ Future<String> localNotifySchedule(String payloadJson) async {
     return jsonEncode({'scheduled': n});
   } catch (e) {
     return jsonEncode({'scheduled': 0, 'error': e.toString()});
+  }
+}
+
+
+// ---------- ملفات على الموبايل: حفظ في التنزيلات + اختيار ملف ----------
+// file_picker بيستخدم شيت الحفظ بتاع أندرويد نفسه، فالدكتور بيختار «التنزيلات»
+// ويبقى الملف في مكان يعرفه. البايتس بتتحفظ كاملة (مش نص ممكن يتقص).
+Future<bool> saveTextFile(String name, String text) async {
+  try {
+    final bytes = Uint8List.fromList(utf8.encode(text));
+    final uri = await FilePicker.saveFile(
+      fileName: name,
+      bytes: bytes,
+      mimeType: 'application/json',
+      dialogTitle: name,
+    );
+    return uri != null;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<String?> pickTextFile() async {
+  try {
+    final f = await FilePicker.pickFile(
+      dialogTitle: 'اختار ملف النسخة',
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+    );
+    if (f == null) return null;
+    final bytes = await f.readAsBytes();
+    return utf8.decode(bytes);
+  } catch (_) {
+    return null;
   }
 }
