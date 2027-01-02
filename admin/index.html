@@ -21,10 +21,28 @@
     .error{padding:10px 12px;margin:0 0 14px;border:1px solid #f871714d;background:#f8717117;border-radius:10px;color:#ffc0c0;font-size:13px}.notice{padding:10px 12px;margin:0 0 14px;border:1px solid #22d3ee4d;background:#22d3ee12;border-radius:10px;color:#b7f5ff;font-size:13px}
     .shell{max-width:1320px;margin:auto;padding:22px}.top{display:flex;align-items:center;gap:14px;padding:14px 18px;background:#0b1b2ee8;border:1px solid var(--line);border-radius:16px;position:sticky;top:10px;z-index:3;backdrop-filter:blur(10px)}.top .brand{justify-content:flex-start;margin:0}.top .brand img{width:42px;height:42px}.top .brand-title{font-size:18px}.top .brand-sub{letter-spacing:.8px}.grow{flex:1}.who{font-size:12px;color:var(--muted);direction:ltr}.head{display:flex;align-items:end;justify-content:space-between;gap:18px;margin:24px 2px 16px}.head h1{text-align:start;font-size:23px}.head p{margin:4px 0 0;color:var(--muted);font-size:13px}
     .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:18px}.metric{background:linear-gradient(150deg,#173b52,#122a3e);border:1px solid #2b4c66;border-radius:var(--r);padding:16px}.metric strong{display:block;font-size:25px;color:var(--cyan);line-height:1.2}.metric span{font-size:12px;color:var(--muted)}
-    .grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(330px,.9fr);gap:16px;align-items:start}.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}.panel-head{display:flex;align-items:center;gap:10px;padding:15px 17px;border-bottom:1px solid var(--line)}.panel-head h2{font-size:15px;margin:0;font-weight:800}.count{border-radius:999px;background:#fbbf2426;color:var(--amber);padding:1px 9px;font-size:11px;font-weight:800}.panel-body{padding:14px 16px}.search{max-width:300px;margin-inline-start:auto}table{width:100%;border-collapse:collapse}th,td{text-align:start;padding:11px 12px;border-bottom:1px solid #1f3d5780;font-size:12.5px;vertical-align:middle}th{font-size:11px;color:var(--muted);font-weight:600;background:#0b1b2e80}tbody tr:hover{background:#22d3ee0a}.clinic-name{font-weight:800}.clinic-meta{font-size:11px;color:var(--muted);direction:ltr;text-align:right}.status{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:800;white-space:nowrap}.status::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}.active{background:#34d39920;color:var(--green)}.expired{background:#f8717120;color:#ff9696}.unset{background:#94a3b820;color:#b5c2cf}.subdate{white-space:nowrap}.empty{padding:26px 16px;text-align:center;color:var(--muted);font-size:13px}.proof-list{display:grid;gap:10px}.proof{display:grid;grid-template-columns:48px minmax(0,1fr) auto auto;gap:11px;align-items:center;background:linear-gradient(150deg,#173b52,#122a3e);border:1px solid #2b4c66;border-radius:13px;padding:10px}.proof-icon{width:46px;height:46px;border-radius:11px;display:grid;place-items:center;background:#22d3ee14;color:var(--cyan);font-size:20px}.proof-title{font-size:12px;font-weight:800}.proof-meta{font-size:11px;color:var(--muted)}.proof-amount{font-size:12px;color:var(--cyan);font-weight:800;white-space:nowrap}.split{display:flex;justify-content:space-between;gap:10px;align-items:center}.foot{padding:16px;text-align:center;color:var(--muted);font-size:11px}.overlay{position:fixed;inset:0;background:#030b12d9;z-index:20;display:grid;place-items:center;padding:20px}.dialog{width:min(100%,420px);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 22px 70px #0008}.dialog h2{font-size:17px;margin:0 0 6px}.dialog p{font-size:12px;color:var(--muted);margin:0 0 16px}.dialog-actions{display:flex;gap:8px;margin-top:16px}.dialog-actions>*{flex:1}.image-dialog{width:min(100%,800px);max-height:90vh;display:flex;flex-direction:column}.image-dialog img{max-width:100%;max-height:70vh;object-fit:contain;background:#091522;border-radius:12px}.image-dialog .btn{align-self:flex-end;margin-top:12px}
-    @media(max-width:900px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.proof-panel{grid-row:auto}}
-    @media(max-width:620px){.shell{padding:12px}.top{padding:10px 12px;top:5px}.top .brand img{width:36px;height:36px}.top .brand-title{font-size:15px}.top .brand-sub{font-size:9px}.who{display:none}.head{align-items:start;flex-direction:column}.head h1{font-size:20px}.metrics{gap:8px}.metric{padding:12px}.metric strong{font-size:20px}.metric span{font-size:10px}.panel-head{padding:13px}.panel-body{padding:10px}.search{max-width:none}.table-wrap{overflow:visible}table,tbody,tr,td{display:block;width:100%}thead{display:none}tbody{display:grid;gap:8px}tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#0f2438}td{border:0;padding:0}td:nth-child(1){grid-column:1;grid-row:1}td:nth-child(2){grid-column:1;grid-row:2;white-space:normal}td:nth-child(3){grid-column:1;grid-row:3}td:nth-child(2)::before{content:"ساري حتى: ";color:var(--muted)}td:nth-child(3)::before{content:"الحالة: ";color:var(--muted)}td:nth-child(4){grid-column:2;grid-row:1/4;align-self:center}.proof{grid-template-columns:42px minmax(0,1fr) auto auto}.proof-icon{width:40px;height:40px}.proof-meta{font-size:10px}}
-    .clinic-actions{display:flex;gap:6px;flex-wrap:wrap}.btn.danger{background:#f871711a;border:1px solid #f8717166;color:#ffb4b4;box-shadow:none}.image-dialog .dialog-actions{width:100%}.image-dialog .dialog-actions .btn{margin-top:0}.proof-error{margin-top:12px}
+    .panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}.panel-head{display:flex;align-items:center;gap:10px;padding:15px 17px;border-bottom:1px solid var(--line)}.panel-head h2{font-size:15px;margin:0;font-weight:800}.panel-body{padding:14px 16px}
+    .count{border-radius:999px;background:#fbbf2426;color:var(--amber);padding:1px 9px;font-size:11px;font-weight:800}
+    .search{max-width:300px;margin-inline-start:auto}
+    table{width:100%;border-collapse:collapse}th,td{text-align:start;padding:11px 12px;border-bottom:1px solid #1f3d5780;font-size:12.5px;vertical-align:middle}th{font-size:11px;color:var(--muted);font-weight:600;background:#0b1b2e80}tbody tr:hover{background:#22d3ee0a}
+    .clinic-name{font-weight:800;font-size:14px}.clinic-meta{font-size:11px;color:var(--muted);direction:ltr;text-align:right}
+    .status{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:800;white-space:nowrap}.status::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+    .active{background:#34d39920;color:var(--green)}.expired{background:#f8717120;color:#ff9696}.unset{background:#94a3b820;color:#b5c2cf}.pending{background:#fbbf2426;color:var(--amber)}.approved{background:#34d39920;color:var(--green)}.rejected{background:#f8717120;color:#ff9696}
+    .subdate{white-space:nowrap}.empty{padding:26px 16px;text-align:center;color:var(--muted);font-size:13px}
+    .clinic-actions{display:flex;gap:6px;flex-wrap:wrap}.btn.danger{background:#f871711a;border:1px solid #f8717166;color:#ffb4b4;box-shadow:none}
+    .overlay{position:fixed;inset:0;background:#030b12d9;z-index:20;display:grid;place-items:center;padding:20px}.dialog{width:min(100%,420px);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 22px 70px #0008}.dialog h2{font-size:17px;margin:0 0 6px}.dialog p{font-size:12px;color:var(--muted);margin:0 0 16px}.dialog-actions{display:flex;gap:8px;margin-top:16px}.dialog-actions>*{flex:1}
+    .image-dialog{width:min(100%,800px);max-height:90vh;display:flex;flex-direction:column}.image-dialog img{max-width:100%;max-height:70vh;object-fit:contain;background:#091522;border-radius:12px}.image-dialog .btn{align-self:flex-end;margin-top:12px}
+    /* clinic page */
+    .back{display:inline-flex;align-items:center;gap:8px;margin:18px 0 12px;color:var(--cyan);font-weight:800;font-size:13px;background:none}
+    .clinic-hero{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(280px,.9fr);gap:16px;align-items:start;margin-bottom:16px}
+    .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;margin:0}.kv dt{color:var(--muted);font-size:12px}.kv dd{margin:0;font-weight:700}
+    .req{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;background:linear-gradient(150deg,#173b52,#122a3e);border:1px solid #2b4c66;border-radius:13px;padding:12px;margin-bottom:10px}
+    .req-icon{width:44px;height:44px;border-radius:11px;display:grid;place-items:center;background:#22d3ee14;color:var(--cyan);font-size:18px}
+    .req-title{font-size:13px;font-weight:800}.req-meta{font-size:11.5px;color:var(--muted)}.req-amount{font-size:14px;color:var(--cyan);font-weight:900;white-space:nowrap}
+    .req-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+    .foot{padding:16px;text-align:center;color:var(--muted);font-size:11px}
+    @media(max-width:900px){.clinic-hero{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+    @media(max-width:620px){.shell{padding:12px}.top{padding:10px 12px;top:5px}.top .brand img{width:36px;height:36px}.top .brand-title{font-size:15px}.top .brand-sub{font-size:9px}.who{display:none}.head{align-items:start;flex-direction:column}.head h1{font-size:20px}.metrics{gap:8px}.metric{padding:12px}.metric strong{font-size:20px}.metric span{font-size:10px}.panel-head{padding:13px}.panel-body{padding:10px}.search{max-width:none}table,tbody,tr,td{display:block;width:100%}thead{display:none}tbody{display:grid;gap:8px}tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#0f2438}td{border:0;padding:0}td:nth-child(1){grid-column:1;grid-row:1}td:nth-child(2){grid-column:1;grid-row:2}td:nth-child(3){grid-column:1;grid-row:3}td:nth-child(4){grid-column:1;grid-row:4}td:nth-child(5){grid-column:2;grid-row:1/5;align-self:center}.req{grid-template-columns:40px minmax(0,1fr)}.req-actions{grid-column:1/-1;justify-content:flex-start}}
   </style>
 </head>
 <body>
@@ -49,26 +67,29 @@
         <div class="brand"><img src="automix-mark.png" alt=""><div><div class="brand-title">AUTOMIX</div><div class="brand-sub">CLINIC CONTROL</div></div></div>
         <div class="grow"></div><span id="who" class="who"></span><button id="refresh" class="btn ghost sm" type="button">تحديث</button><button id="logout" class="btn ghost sm" type="button">خروج</button>
       </header>
-      <div class="head"><div><h1>إدارة اشتراكات العيادات</h1><p>حالة الاشتراك وطلبات التجديد المعلّقة</p></div></div>
+
       <div id="app-error" class="error hidden" role="alert"></div>
       <div id="loading" class="notice">جاري تحميل بيانات الحساب...</div>
+
+      <!-- ================= الشاشة الأولى: كل العيادات ================= -->
       <div id="dashboard" class="hidden">
+        <div class="head"><div><h1>العيادات</h1><p>كل عيادة بسطر واحد — دوس على العيادة تشوف اشتراكها وكل تحويلاتها</p></div></div>
         <div class="metrics">
           <div class="metric"><strong id="metric-total">—</strong><span>إجمالي العيادات</span></div>
           <div class="metric"><strong id="metric-active">—</strong><span>اشتراكات سارية</span></div>
           <div class="metric"><strong id="metric-pending">—</strong><span>طلبات تحويل معلّقة</span></div>
         </div>
-        <div class="grid">
-          <section class="panel">
-            <div class="panel-head"><h2>العيادات والاشتراكات</h2><input id="search" class="search" type="search" placeholder="ابحث باسم العيادة أو الرقم" aria-label="ابحث باسم العيادة أو الرقم"></div>
-            <div id="clinic-table" class="table-wrap"></div>
-          </section>
-          <section class="panel proof-panel">
-            <div class="panel-head"><h2>إثباتات التحويل</h2><span id="pending-count" class="count">0</span></div>
-            <div id="proof-list" class="panel-body"><div class="empty">لا توجد طلبات معلّقة.</div></div>
-          </section>
-        </div>
-        <div class="foot">تظهر هنا الطلبات التي تنتظر المراجعة. عرض الإثبات لا يغيّر حالة الطلب.</div>
+        <section class="panel">
+          <div class="panel-head"><h2>كل العيادات</h2><input id="search" class="search" type="search" placeholder="ابحث باسم العيادة أو الدكتور أو الرقم" aria-label="ابحث"></div>
+          <div id="clinic-table" class="table-wrap"></div>
+        </section>
+        <div class="foot">الطلبات المعلّقة بتبان جوه صفحة كل عيادة.</div>
+      </div>
+
+      <!-- ================= الشاشة التانية: عيادة واحدة ================= -->
+      <div id="clinic-view" class="hidden">
+        <button class="back" id="back-home" type="button">→ كل العيادات</button>
+        <div id="clinic-detail"></div>
       </div>
     </div>
   </section>
@@ -81,34 +102,32 @@
       const SUPABASE_URL = 'https://jlskqdygbzigqomwctwl.supabase.co';
       const SUPABASE_ANON_KEY = 'sb_publishable_Uop1Pwr-pUIrbIzDQEDI1g_fkgPvoVQ';
       const byId = (id) => document.getElementById(id);
-      const ui = { auth: byId('auth'), app: byId('app'), dashboard: byId('dashboard'), loading: byId('loading'), authError: byId('auth-error'), appError: byId('app-error') };
-      let client = null;
-      let authorized = false;
-      let authCheck = null;
-      let busy = false;
-      let clinics = [];
-      let proofs = [];
+      const ui = { auth: byId('auth'), app: byId('app'), dashboard: byId('dashboard'), clinicView: byId('clinic-view'), loading: byId('loading'), authError: byId('auth-error'), appError: byId('app-error') };
+      let client = null, authorized = false, authCheck = null, busy = false;
+      let clinics = [], current = null, requests = [];
+
       const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-      const showError = (node, message) => { node.textContent = message; node.classList.remove('hidden'); };
+      const showError = (node, m) => { node.textContent = m; node.classList.remove('hidden'); };
       const clearError = (node) => { node.textContent = ''; node.classList.add('hidden'); };
+      const METHOD_AR = { vodafone_cash: 'فودافون كاش', instapay: 'إنستاباي', cash: 'كاش', wallet: 'محفظة' };
+      const methodLabel = (m) => METHOD_AR[String(m || '').toLowerCase()] || (m ? String(m) : 'تحويل');
       const todayCairo = () => {
-        const parts = new Intl.DateTimeFormat('en-US',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
-        const value = Object.fromEntries(parts.map(part => [part.type,part.value]));
-        return `${value.year}-${value.month}-${value.day}`;
+        const p = new Intl.DateTimeFormat('en-US',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+        const v = Object.fromEntries(p.map(x => [x.type,x.value]));
+        return `${v.year}-${v.month}-${v.day}`;
       };
-      const yesterdayCairo = () => {
-        const yesterday = new Date(`${todayCairo()}T12:00:00Z`);
-        yesterday.setUTCDate(yesterday.getUTCDate()-1);
-        return yesterday.toISOString().slice(0,10);
-      };
-      const dateLabel = (d) => { if (!d) return 'غير محدد'; const p=String(d).slice(0,10).split('-'); return p.length===3 ? `${p[2]}/${p[1]}/${p[0]}` : String(d); };
+      const yesterdayCairo = () => { const y = new Date(`${todayCairo()}T12:00:00Z`); y.setUTCDate(y.getUTCDate()-1); return y.toISOString().slice(0,10); };
+      const dateLabel = (d) => { if (!d) return 'غير محدد'; const p = String(d).slice(0,10).split('-'); return p.length===3 ? `${p[2]}/${p[1]}/${p[0]}` : String(d); };
       const localDateTime = (d) => d ? new Intl.DateTimeFormat('ar-EG',{timeZone:'Africa/Cairo',dateStyle:'medium',timeStyle:'short'}).format(new Date(d)) : '';
+      const egp = (a) => a == null || a === '' ? '—' : `${Number(a).toLocaleString('ar-EG')} ج.م`;
+      const statusOf = (until) => !until ? ['unset','غير محدد'] : (String(until).slice(0,10) >= todayCairo() ? ['active','ساري'] : ['expired','منتهي']);
+      const reqStatus = (s) => s === 'approved' ? ['approved','مقبول'] : s === 'rejected' ? ['rejected','مرفوض'] : ['pending','مستني المراجعة'];
 
       function setScreen(screen) {
         ui.auth.classList.toggle('hidden', screen !== 'auth');
         ui.app.classList.toggle('hidden', screen !== 'app');
-        ui.dashboard.classList.add('hidden');
         ui.loading.classList.toggle('hidden', screen !== 'app');
+        if (screen !== 'app') { ui.dashboard.classList.add('hidden'); ui.clinicView.classList.add('hidden'); }
       }
       function sessionUser() { return client && client.auth ? client.auth.getUser() : Promise.resolve({data:{user:null},error:new Error('تعذر تحميل خدمة الدخول.')}); }
 
@@ -124,74 +143,157 @@
           if (error || !membership) {
             await client.auth.signOut({scope:'local'});
             byId('password').value = '';
-            showError(ui.authError,error ? 'تعذر التحقق من صلاحية الحساب. جرّب مرة أخرى.' : 'هذا الحساب غير مصرح له بإدارة المنصة. استخدم حساب الإدارة المعتمد.');
+            showError(ui.authError, error ? 'تعذر التحقق من صلاحية الحساب. جرّب مرة أخرى.' : 'هذا الحساب غير مصرح له بإدارة المنصة. استخدم حساب الإدارة المعتمد.');
             return false;
           }
           authorized = true;
           byId('who').textContent = user.email || '';
           setScreen('app');
-          await loadData();
+          await loadDirectory();
           return true;
         })();
         try { return await authCheck; }
-        catch (err) {
-          console.error('Admin check failed',err);
-          authorized = false; setScreen('auth');
-          showError(ui.authError,'تعذر التحقق من تسجيل الدخول الآن. جرّب مرة أخرى.');
-          return false;
-        } finally { authCheck = null; }
+        catch (err) { console.error('Admin check failed',err); authorized = false; setScreen('auth'); showError(ui.authError,'تعذر التحقق من تسجيل الدخول الآن. جرّب مرة أخرى.'); return false; }
+        finally { authCheck = null; }
       }
 
-      async function loadData() {
+      async function loadDirectory() {
         if (!authorized) return;
-        clearError(ui.appError); ui.loading.classList.remove('hidden'); ui.dashboard.classList.add('hidden');
+        clearError(ui.appError); ui.loading.classList.remove('hidden'); ui.dashboard.classList.add('hidden'); ui.clinicView.classList.add('hidden');
         try {
-          const [clinicResult, subResult, paymentResult] = await Promise.all([
-            client.from('clinics').select('id,name,phone,subscription_price').order('name'),
-            client.from('clinic_subscription').select('clinic_id,paid_until'),
-            client.from('subscription_payments').select('id,clinic_id,amount,method,proof_url,status,created_at').eq('status','pending').order('created_at',{ascending:false}).limit(100)
-          ]);
-          for (const r of [clinicResult,subResult,paymentResult]) if (r.error) throw r.error;
-          const subscriptions = new Map((subResult.data || []).map(row => [String(row.clinic_id), row]));
-          clinics = (clinicResult.data || []).map(row => ({...row, subscription:subscriptions.get(String(row.id)) || null}));
-          const clinicNames = new Map(clinics.map(c => [String(c.id), c.name || 'عيادة']));
-          proofs = (paymentResult.data || []).map(row => ({...row, clinic_name:clinicNames.get(String(row.clinic_id)) || 'عيادة'}));
-          renderClinics(); renderProofs();
+          const {data,error} = await client.rpc('automix_clinic_directory');
+          if (error) throw error;
+          clinics = (data || []).map(r => ({
+            id: r.clinic_id, name: r.clinic_name, phone: r.clinic_phone,
+            doctor_name: r.doctor_name, doctor_phone: r.doctor_phone,
+            paid_until: r.paid_until, price: r.subscription_price, months: r.subscription_months,
+            pending: Number(r.pending_count || 0), last_pending_at: r.last_pending_at
+          }));
+          renderClinics();
           byId('metric-total').textContent = String(clinics.length);
-          byId('metric-active').textContent = String(clinics.filter(c => c.subscription && c.subscription.paid_until && String(c.subscription.paid_until).slice(0,10) >= todayCairo()).length);
-          byId('metric-pending').textContent = String(proofs.length);
-          ui.loading.classList.add('hidden'); ui.dashboard.classList.remove('hidden');
-        } catch (err) {
-          console.error('Admin panel data load failed', err);
+          byId('metric-active').textContent = String(clinics.filter(c => statusOf(c.paid_until)[0] === 'active').length);
+          byId('metric-pending').textContent = String(clinics.reduce((n,c) => n + c.pending, 0));
           ui.loading.classList.add('hidden');
-          showError(ui.appError,'تعذر تحميل البيانات من مشروع العيادة. أعد المحاولة، ولو استمرت المشكلة راجع صلاحيات حساب الإدارة.');
+          if (current) { const fresh = clinics.find(c => String(c.id) === String(current.id)); if (fresh) { current = fresh; renderClinicPage(); } else { current = null; } }
+          if (current) ui.clinicView.classList.remove('hidden'); else ui.dashboard.classList.remove('hidden');
+        } catch (err) {
+          console.error('Directory load failed', err);
+          ui.loading.classList.add('hidden'); ui.dashboard.classList.remove('hidden');
+          showError(ui.appError, /automix_clinic_directory|not_allowed|schema cache/i.test(String(err && (err.message||err)))
+            ? 'لوحة العيادات محتاجة ملف SQL رقم ١ (automix_clinic_directory). شغّله في Supabase ثم اضغط «تحديث».'
+            : 'تعذر تحميل البيانات من مشروع العيادة. أعد المحاولة، ولو استمرت المشكلة راجع صلاحيات حساب الإدارة.');
         }
       }
 
       function renderClinics() {
         const q = byId('search').value.trim().toLocaleLowerCase('ar');
-        const rows = clinics.filter(c => `${c.name || ''} ${c.phone || ''}`.toLocaleLowerCase('ar').includes(q));
+        const rows = clinics.filter(c => `${c.name||''} ${c.phone||''} ${c.doctor_name||''}`.toLocaleLowerCase('ar').includes(q));
         if (!rows.length) { byId('clinic-table').innerHTML = '<div class="empty">لا توجد عيادات مطابقة.</div>'; return; }
         const body = rows.map(c => {
-          const until = c.subscription && c.subscription.paid_until ? String(c.subscription.paid_until).slice(0,10) : '';
-          const status = !until ? ['unset','غير محدد'] : until >= todayCairo() ? ['active','ساري'] : ['expired','منتهي'];
-          return `<tr><td><div class="clinic-name">${esc(c.name || 'عيادة')}</div><div class="clinic-meta">${esc(c.phone || '')}</div></td><td class="subdate">${until ? dateLabel(until) : '—'}</td><td><span class="status ${status[0]}">${status[1]}</span></td><td><div class="clinic-actions"><button class="btn sm extend" data-id="${esc(c.id)}" ${busy?'disabled':''}>تمديد</button><button class="btn danger sm lock" data-id="${esc(c.id)}" ${busy || !until || !(Number(c.subscription_price)>0)?'disabled':''}>قفل</button></div></td></tr>`;
+          const st = statusOf(c.paid_until);
+          const pend = c.pending > 0 ? `<span class="status pending">${c.pending}</span>` : '<span class="muted small">—</span>';
+          return `<tr>
+            <td><div class="clinic-name">${esc(c.name || 'عيادة')}</div><div class="clinic-meta">${esc(c.phone || '')}</div></td>
+            <td><div>${esc(c.doctor_name || '—')}</div><div class="clinic-meta">${esc(c.doctor_phone || '')}</div></td>
+            <td class="subdate">${c.paid_until ? dateLabel(c.paid_until) : '—'}</td>
+            <td><span class="status ${st[0]}">${st[1]}</span></td>
+            <td>${pend}</td>
+            <td><button class="btn sm open-clinic" data-id="${esc(c.id)}">فتح</button></td>
+          </tr>`;
         }).join('');
-        byId('clinic-table').innerHTML = `<table><thead><tr><th>العيادة</th><th>ساري حتى</th><th>الحالة</th><th></th></tr></thead><tbody>${body}</tbody></table>`;
-        document.querySelectorAll('.lock').forEach(btn => btn.addEventListener('click', () => openLock(btn.dataset.id)));
-        document.querySelectorAll('.extend').forEach(btn => btn.addEventListener('click', () => openExtend(btn.dataset.id)));
+        byId('clinic-table').innerHTML = `<table><thead><tr><th>العيادة</th><th>الدكتور</th><th>ساري حتى</th><th>الحالة</th><th>معلّق</th><th></th></tr></thead><tbody>${body}</tbody></table>`;
+        document.querySelectorAll('.open-clinic').forEach(b => b.addEventListener('click', () => openClinic(b.dataset.id)));
       }
 
-      function renderProofs() {
-        byId('pending-count').textContent = String(proofs.length);
-        if (!proofs.length) { byId('proof-list').innerHTML = '<div class="empty">لا توجد طلبات معلّقة.</div>'; return; }
-        byId('proof-list').innerHTML = `<div class="proof-list">${proofs.map(p => `<article class="proof"><div class="proof-icon" aria-hidden="true">▧</div><div><div class="proof-title">${esc(p.clinic_name)}</div><div class="proof-meta">${esc(localDateTime(p.created_at))} · ${esc(p.method || 'تحويل')}</div></div><div class="proof-amount">${p.amount == null ? '—' : `${esc(Number(p.amount).toLocaleString('ar-EG'))} ج.م`}</div><button class="btn ghost sm view-proof" data-id="${esc(p.id)}" ${p.proof_url?'':'disabled'}>عرض</button></article>`).join('')}</div>`;
-        document.querySelectorAll('.view-proof').forEach(btn => btn.addEventListener('click', () => openProof(btn.dataset.id)));
+      async function openClinic(id) {
+        const c = clinics.find(x => String(x.id) === String(id));
+        if (!c) return;
+        current = c; requests = [];
+        ui.dashboard.classList.add('hidden');
+        ui.clinicView.classList.remove('hidden');
+        renderClinicPage();
+        try {
+          const {data,error} = await client.rpc('automix_clinic_requests',{p_clinic:c.id});
+          if (error) throw error;
+          requests = (data || []).map(r => ({ id: r.payment_id, amount: r.amount, method: r.method, sender_ref: r.sender_ref, proof_url: r.proof_url, status: r.status, created_at: r.created_at, reviewed_at: r.reviewed_at }));
+        } catch (err) {
+          console.error('Requests load failed', err);
+          requests = null;
+        }
+        renderClinicPage();
+      }
+
+      function renderClinicPage() {
+        const c = current; if (!c) return;
+        const st = statusOf(c.paid_until);
+        const pendingCount = requests ? requests.filter(r => r.status === 'pending').length : c.pending;
+        const head = `<div class="clinic-hero">
+          <section class="panel"><div class="panel-head"><h2>${esc(c.name || 'عيادة')}</h2><span class="status ${st[0]}">${st[1]}</span></div>
+            <div class="panel-body"><dl class="kv">
+              <dt>الدكتور</dt><dd>${esc(c.doctor_name || '—')}</dd>
+              <dt>تليفون الدكتور</dt><dd dir="ltr">${esc(c.doctor_phone || '—')}</dd>
+              <dt>تليفون العيادة</dt><dd dir="ltr">${esc(c.phone || '—')}</dd>
+              <dt>ساري حتى</dt><dd>${c.paid_until ? dateLabel(c.paid_until) : 'غير محدد'}</dd>
+              <dt>سعر الشهر</dt><dd>${egp(c.price)}</dd>
+              <dt>مدة التجديد</dt><dd>${esc(c.months || '—')} شهر</dd>
+              <dt>طلبات معلّقة</dt><dd>${pendingCount}</dd>
+            </dl></div>
+          </section>
+          <section class="panel"><div class="panel-head"><h2>إجراءات</h2></div><div class="panel-body">
+            <div class="clinic-actions">
+              <button class="btn extend" data-id="${esc(c.id)}" ${busy?'disabled':''}>تمديد الاشتراك</button>
+              <button class="btn danger lock" data-id="${esc(c.id)}" ${busy || !c.paid_until || !(Number(c.price)>0)?'disabled':''}>قفل الاشتراك</button>
+            </div>
+            <p class="muted small" style="margin-top:12px">القفل بيوقف شاشة الدكتور بس؛ المرضى والحجز شغالين.</p>
+          </div></section>
+        </div>`;
+
+        let body;
+        if (requests === null) body = '<div class="empty">تعذر تحميل سجل التحويلات. اضغط «تحديث».</div>';
+        else if (!requests.length) body = '<div class="empty">مفيش تحويلات مسجّلة للعيادة دي.</div>';
+        else body = requests.map(r => {
+          const rs = reqStatus(r.status);
+          return `<article class="req">
+            <div class="req-icon">▧</div>
+            <div>
+              <div class="req-title">${esc(methodLabel(r.method))} · ${egp(r.amount)}</div>
+              <div class="req-meta">${esc(localDateTime(r.created_at))}${r.sender_ref ? ' · من رقم ' + esc(r.sender_ref) : ''}${r.reviewed_at ? ' · اتراجع ' + esc(localDateTime(r.reviewed_at)) : ''}</div>
+            </div>
+            <div class="req-actions">
+              <span class="status ${rs[0]}">${rs[1]}</span>
+              <button class="btn ghost sm view-proof" data-id="${esc(r.id)}" ${r.proof_url?'':'disabled'}>الصورة</button>
+              ${r.status === 'pending' ? `<button class="btn sm approve" data-id="${esc(r.id)}">موافقة</button>` : ''}
+            </div>
+          </article>`;
+        }).join('');
+
+        byId('clinic-detail').innerHTML = head + `<section class="panel"><div class="panel-head"><h2>كل التحويلات</h2><span class="count">${requests ? requests.length : '—'}</span></div><div class="panel-body">${body}</div></section>`;
+        document.querySelectorAll('.extend').forEach(b => b.addEventListener('click', () => openExtend(b.dataset.id)));
+        document.querySelectorAll('.lock').forEach(b => b.addEventListener('click', () => openLock(b.dataset.id)));
+        document.querySelectorAll('.view-proof').forEach(b => b.addEventListener('click', () => openProof(b.dataset.id)));
+        document.querySelectorAll('.approve').forEach(b => b.addEventListener('click', () => openProof(b.dataset.id, true)));
       }
 
       function modal(content) { byId('modal-root').innerHTML = `<div class="overlay" role="presentation"><section class="dialog" role="dialog" aria-modal="true">${content}</section></div>`; }
       function closeModal() { byId('modal-root').innerHTML = ''; }
-      async function openExtend(id) {
+
+      function bindOwnerAction(confirmId, cancelId, request, success, errorText) {
+        const button = byId(confirmId), cancel = byId(cancelId), errorBox = byId('action-error');
+        cancel.onclick = closeModal;
+        button.onclick = async () => {
+          if (!authorized || busy || button.disabled) return;
+          busy = true; button.disabled = true; cancel.disabled = true; clearError(errorBox);
+          try {
+            const {data,error} = await request();
+            if (error) throw error;
+            closeModal();
+            if (authorized) { await loadDirectory(); if (current) await openClinic(current.id); alert(success(data)); }
+          } catch (e) { showError(errorBox, errorText(e)); }
+          finally { busy = false; cancel.disabled = false; if (authorized) renderClinicPage(); }
+        };
+      }
+
+      function openExtend(id) {
         if (!authorized || busy) return;
         const c = clinics.find(row => String(row.id) === String(id)); if (!c) return;
         modal(`<h2>تمديد الاشتراك</h2><p>اختر مدة التمديد لعيادة <b>${esc(c.name || 'عيادة')}</b>. لن يتغير شيء قبل التأكيد.</p><label for="months">مدة التمديد</label><select id="months"><option value="1">شهر واحد</option><option value="2">شهران</option><option value="3">3 شهور</option><option value="6">6 شهور</option><option value="12">سنة</option></select><div class="dialog-actions"><button class="btn ghost" id="cancel-extend">إلغاء</button><button class="btn" id="confirm-extend">تأكيد التمديد</button></div>`);
@@ -199,91 +301,76 @@
         byId('confirm-extend').onclick = async () => {
           const months = Number(byId('months').value);
           if (!authorized || !Number.isInteger(months) || months < 1 || months > 12) return;
-          busy = true; renderClinics();
-          const button = byId('confirm-extend'); if (button) button.disabled = true;
+          busy = true; const b = byId('confirm-extend'); if (b) b.disabled = true;
           try {
             const {error} = await client.rpc('extend_subscription',{p_clinic:c.id,p_months:months,p_until:null,p_note:'Automix owner panel'});
             if (error) throw error;
-            closeModal(); await loadData();
+            closeModal(); await loadDirectory(); if (current) await openClinic(current.id);
             alert(`تم تمديد اشتراك ${c.name || 'العيادة'} لمدة ${months} ${months===1?'شهر':'شهور'}.`);
-          } catch (err) {
-            console.error('Subscription extension failed',err);
-            alert('لم يتم التمديد. تأكد من صلاحية حساب الإدارة، ثم أعد المحاولة.');
-          } finally { busy = false; renderClinics(); }
+          } catch (err) { console.error('Subscription extension failed',err); alert('لم يتم التمديد. تأكد من صلاحية حساب الإدارة، ثم أعد المحاولة.'); }
+          finally { busy = false; renderClinicPage(); }
         };
       }
-      function bindOwnerAction(confirmId,cancelId,request,success,errorText) {
-        const button=byId(confirmId), cancel=byId(cancelId), errorBox=byId('action-error');
-        cancel.onclick=closeModal;
-        button.onclick=async () => {
-          if (!authorized || busy || button.disabled) return;
-          busy=true; button.disabled=true; cancel.disabled=true; clearError(errorBox);
-          try {
-            const {data,error}=await request();
-            if (error) throw error;
-            closeModal();
-            if (authorized) { await loadData(); alert(success(data)); }
-          } catch (e) {
-            showError(errorBox,errorText(e));
-          } finally {
-            busy=false; cancel.disabled=false;
-            if (authorized) renderClinics();
-          }
-        };
-      }
+
       function openLock(id) {
         if (!authorized || busy) return;
-        const c=clinics.find(row => String(row.id)===String(id));
-        const paidUntil=c?.subscription?.paid_until;
-        if (!paidUntil || !(Number(c.subscription_price)>0)) return;
-        const yesterday=yesterdayCairo();
+        const c = clinics.find(row => String(row.id) === String(id));
+        const paidUntil = c && c.paid_until;
+        if (!paidUntil || !(Number(c.price) > 0)) return;
+        const yesterday = yesterdayCairo();
         modal(`<h2>قفل اشتراك العيادة</h2><p>هيتم تغيير تاريخ انتهاء اشتراك <b>${esc(c.name || 'العيادة')}</b> من <b>${esc(dateLabel(paidUntil))}</b> إلى <b>${esc(dateLabel(yesterday))}</b>. ده هيقفل شاشة شغل الدكتور لحد التجديد.</p><div id="action-error" class="error hidden" role="alert"></div><div class="dialog-actions"><button class="btn ghost" id="cancel-lock">إلغاء</button><button class="btn danger" id="confirm-lock">تأكيد القفل</button></div>`);
         bindOwnerAction('confirm-lock','cancel-lock',() => client.rpc('automix_lock_clinic',{p_clinic:c.id,p_yesterday:yesterday,p_paid_until:paidUntil}),
           date => `اتقفل اشتراك العيادة. تاريخ الانتهاء: ${dateLabel(date)}.`,
-          e => /confirmation_date_changed|subscription_changed/.test(String(e?.message)) ? 'تاريخ الاشتراك اتغيّر. اقفل الرسالة واضغط «تحديث» قبل المحاولة.' : 'مقدرناش نأكد القفل. اضغط «تحديث» عشان تشوف حالة الاشتراك قبل أي محاولة تانية.');
+          e => /confirmation_date_changed|subscription_changed/.test(String(e && e.message)) ? 'تاريخ الاشتراك اتغيّر. اقفل الرسالة واضغط «تحديث» قبل المحاولة.' : 'مقدرناش نأكد القفل. اضغط «تحديث» عشان تشوف حالة الاشتراك قبل أي محاولة تانية.');
       }
-      async function openProof(id) {
+
+      async function openProof(id, withApprove) {
         if (!authorized || busy) return;
-        const p = proofs.find(row => String(row.id) === String(id)); if (!p || !p.proof_url) return;
+        const p = (requests || []).find(row => String(row.id) === String(id)); if (!p || !p.proof_url) return;
         try {
           const {data,error} = await client.storage.from('subscription-proofs').createSignedUrl(p.proof_url,600);
           if (error) throw error;
           if (!authorized || busy) return;
-          byId('modal-root').innerHTML = `<div class="overlay"><section class="dialog image-dialog" role="dialog" aria-modal="true"><div class="split"><div><h2>إثبات التحويل</h2><p>${esc(p.clinic_name)} · ${esc(localDateTime(p.created_at))}</p></div><span class="status" style="background:#fbbf2426;color:var(--amber)">معلّق</span></div><img src="${esc(data.signedUrl)}" alt="صورة إثبات التحويل" id="proof-preview"><p>الموافقة بتسجّل الطلب كمُراجع وتمدّد الاشتراك حسب مدة العيادة.</p><div id="action-error" class="error proof-error hidden" role="alert"></div><div class="dialog-actions"><button class="btn ghost" id="close-proof">إغلاق</button><button class="btn" id="approve-proof" disabled>موافقة</button></div></section></div>`;
-          const img=byId('proof-preview'), approve=byId('approve-proof');
-          const showProofState=() => {
-            approve.disabled=!(img.complete && img.naturalWidth>0);
-            if (img.complete && !img.naturalWidth) showError(byId('action-error'),'الصورة ما اتحمّلتش. افتح الطلب تاني قبل الموافقة.');
-          };
-          img.addEventListener('load',showProofState,{once:true});
-          img.addEventListener('error',showProofState,{once:true});
+          const rs = reqStatus(p.status);
+          const canApprove = withApprove && p.status === 'pending';
+          byId('modal-root').innerHTML = `<div class="overlay"><section class="dialog image-dialog" role="dialog" aria-modal="true">
+            <div class="split"><div><h2>إثبات التحويل</h2><p>${esc(current ? current.name : '')} · ${esc(localDateTime(p.created_at))}${p.sender_ref ? ' · من رقم ' + esc(p.sender_ref) : ''}</p></div><span class="status ${rs[0]}">${rs[1]}</span></div>
+            <img src="${esc(data.signedUrl)}" alt="صورة إثبات التحويل" id="proof-preview">
+            <p>${canApprove ? 'الموافقة بتسجّل الطلب كمُراجع وتمدّد الاشتراك حسب مدة العيادة.' : 'الطلب ده اتراجع خلاص.'}</p>
+            <div id="action-error" class="error proof-error hidden" role="alert"></div>
+            <div class="dialog-actions"><button class="btn ghost" id="close-proof">إغلاق</button>${canApprove ? '<button class="btn" id="approve-proof" disabled>موافقة</button>' : ''}</div>
+          </section></div>`;
+          const img = byId('proof-preview');
+          const approve = byId('approve-proof');
+          const showProofState = () => { if (approve) approve.disabled = !(img.complete && img.naturalWidth > 0); if (img.complete && !img.naturalWidth) showError(byId('action-error'),'الصورة ما اتحمّلتش. افتح الطلب تاني قبل الموافقة.'); };
+          img.addEventListener('load', showProofState, {once:true});
+          img.addEventListener('error', showProofState, {once:true});
           if (img.complete) showProofState();
-          bindOwnerAction('approve-proof','close-proof',() => client.rpc('automix_approve_proof',{p_payment:p.id,p_clinic:p.clinic_id}),
+          if (canApprove) bindOwnerAction('approve-proof','close-proof',() => client.rpc('automix_approve_proof',{p_payment:p.id,p_clinic:current.id}),
             date => `اتوافق على الطلب، والاشتراك ساري لحد ${dateLabel(date)}.`,
-            e => String(e?.message).includes('payment_already_reviewed') ? 'الطلب ده اتراجع قبل كده. الاشتراك ما اتمددش مرة تانية.' : 'مقدرناش نأكد الموافقة. اقفل الرسالة واضغط «تحديث» عشان تتأكد من حالة الطلب.');
-        } catch (err) {
-          console.error('Could not open transfer proof',err);
-          alert('تعذر فتح الصورة. قد لا يكون لها ملف مرفق.');
-        }
+            e => String(e && e.message).includes('payment_already_reviewed') ? 'الطلب ده اتراجع قبل كده. الاشتراك ما اتمددش مرة تانية.' : 'مقدرناش نأكد الموافقة. اقفل الرسالة واضغط «تحديث» عشان تتأكد من حالة الطلب.');
+          else byId('close-proof').onclick = closeModal;
+        } catch (err) { console.error('Could not open transfer proof',err); alert('تعذر فتح الصورة. قد لا يكون لها ملف مرفق.'); }
       }
 
+      byId('back-home').addEventListener('click', () => { current = null; requests = []; ui.clinicView.classList.add('hidden'); ui.dashboard.classList.remove('hidden'); renderClinics(); });
       byId('login-form').addEventListener('submit', async (e) => {
         e.preventDefault(); if (!client) { showError(ui.authError,'خدمة الدخول غير متاحة الآن. أعد تحميل الصفحة.'); return; }
-        const button=byId('login-button'); button.disabled=true; clearError(ui.authError);
+        const button = byId('login-button'); button.disabled = true; clearError(ui.authError);
         const {error} = await client.auth.signInWithPassword({email:byId('email').value.trim(),password:byId('password').value});
-        byId('password').value=''; button.disabled=false;
+        byId('password').value = ''; button.disabled = false;
         if (error) showError(ui.authError,'تعذر تسجيل الدخول. راجع البريد وكلمة المرور وحالة الحساب.');
         else await verifyAdmin();
       });
-      byId('logout').addEventListener('click', async () => { authorized=false; await client.auth.signOut({scope:'local'}); setScreen('auth'); clearError(ui.authError); });
-      byId('refresh').addEventListener('click', () => loadData());
+      byId('logout').addEventListener('click', async () => { authorized = false; await client.auth.signOut({scope:'local'}); setScreen('auth'); clearError(ui.authError); });
+      byId('refresh').addEventListener('click', () => loadDirectory());
       byId('search').addEventListener('input', renderClinics);
       document.addEventListener('click', e => { if (!busy && e.target.classList && e.target.classList.contains('overlay')) closeModal(); });
 
       if (window.supabase && window.supabase.createClient) {
         client = window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'automix-clinic-admin-auth'}});
         client.auth.onAuthStateChange((event,session) => {
-          if (event === 'SIGNED_OUT' || !session) { authorized=false; closeModal(); setScreen('auth'); }
+          if (event === 'SIGNED_OUT' || !session) { authorized = false; closeModal(); setScreen('auth'); }
           else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') { setTimeout(() => verifyAdmin(),0); }
         });
         client.auth.getSession().then(({data:{session}}) => { if (session) verifyAdmin(); else setScreen('auth'); });
