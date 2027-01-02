@@ -744,9 +744,10 @@ void openUrl(String url, {bool sameTab = false}) => openExternalUrl(url, sameTab
 void callPhone(String p) => openUrl('tel:' + p.replaceAll(' ', ''), sameTab: true);
 
 /* ---- بيانات دخول المريض على واتساب ----
-   المريض بيدخل برقم موبايله، والباسورد أول ٨ أرقام من رقمه — عشان كده الباسورد
-   بيتكتب في الرسالة بس لو لسه على الباسورد الافتراضي (ماغيّرهوش بنفسه). */
-String waLoginMsg(String name, String clinicId, {required bool withPassword}) {
+   المريض بيدخل برقم موبايله، والباسورد ٨ أرقام عشوائية بيطلعها السيرفر.
+   الباسورد بيتكتب في الرسالة بس لما السكرتيرة تكون شايفاه قدامها (بعد التسجيل
+   أو بعد «باسورد جديد») — مش بيتخمّن من الرقم. */
+String waLoginMsg(String name, String clinicId, {required bool withPassword, String password = ''}) {
   final clinic = gClinicName.trim().isEmpty ? L('العيادة', 'the clinic') : gClinicName.trim();
   final head = L('أهلاً ', 'Hello ') +
       name +
@@ -754,9 +755,11 @@ String waLoginMsg(String name, String clinicId, {required bool withPassword}) {
       clinic +
       L('. تحجز وتشوف ملفك ومواعيدك من هنا: ', '. Book and see your file and appointments here: ') +
       clinicJoinLink(clinicId);
-  return withPassword
-      ? head + L(' الدخول برقم موبايلك، والباسورد أول ٨ أرقام من رقمك.', ' Sign in with your phone number; the password is the first 8 digits of your number.')
-      : head;
+  if (!withPassword) return head;
+  final pw = password.trim();
+  return head + (pw.isEmpty
+      ? L(' الدخول برقم موبايلك، والباسورد اللي وصلك من العيادة.', ' Sign in with your phone number and the password the clinic gave you.')
+      : L(' الدخول برقم موبايلك، والباسورد: ', ' Sign in with your phone number. Password: ') + pw);
 }
 
 Future<void> openPatientWhatsApp(String clinicId, Map p) async {
@@ -4045,7 +4048,7 @@ class _StaffShellState extends State<StaffShell> {
       if (!mounted) return;
       await showDialog(
         context: context,
-        builder: (_) => PatientLoginResult(patientId: pid, name: name.text.trim(), phone: normPhone(phone.text)),
+        builder: (_) => PatientLoginResult(patientId: pid, name: name.text.trim(), phone: normPhone(phone.text), clinicId: widget.clinic['id'].toString()),
       );
     } catch (e) {
       if (mounted) {
@@ -7662,6 +7665,14 @@ class _AuditPageState extends State<AuditPage> {
       ]);
 }
 
+// يفتح واتساب على رقم المريض برسالة فيها رقم الدخول + الباسورد + لينك العيادة.
+void sendLoginWhatsApp(String clinicId, String name, String phone, String password) {
+  final num = waPhone(phone);
+  if (num.isEmpty) return;
+  final msg = waLoginMsg(name, clinicId, withPassword: true, password: password);
+  openUrl('https://wa.me/' + num + '?text=' + Uri.encodeComponent(msg));
+}
+
 // ---------- patient debts ----------
 String waPhone(String p) {
   final d = p.replaceAll(RegExp(r'[^0-9]'), '');
@@ -9033,7 +9044,7 @@ class _PatientsTabState extends State<PatientsTab> {
       if (!mounted) return;
       await showDialog(
         context: context,
-        builder: (_) => PatientLoginResult(patientId: pid, name: name.text.trim(), phone: normPhone(phone.text)),
+        builder: (_) => PatientLoginResult(patientId: pid, name: name.text.trim(), phone: normPhone(phone.text), clinicId: widget.clinicId),
       );
     }
   }
@@ -9750,7 +9761,7 @@ class _PatientDetailState extends State<PatientDetail> {
     setState(() => toothPlans = m);
   }
 
-  // باسورد جديد للمريض: بيرجع لأول ٨ أرقام من موبايله.
+  // باسورد جديد للمريض: ٨ أرقام عشوائية بيطلعها السيرفر (create-patient-login).
   // التحقق من الصلاحية بيحصل في السيرفر (create-patient-login) مش في الواجهة.
   Future<void> resetPatientPassword() async {
     final phone = txt(p['phone']);
@@ -9759,7 +9770,7 @@ class _PatientDetailState extends State<PatientDetail> {
       builder: (ctx) => AlertDialog(
         title: mat.Text(L('باسورد جديد للمريض', 'New patient password'), style: const TextStyle(fontWeight: FontWeight.w800)),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          mat.Text(L('هيترجع لأول ٨ أرقام من موبايل المريض.', 'It goes back to the first 8 digits of the phone.'), style: TextStyle(color: kMuted, fontSize: 13, height: 1.5)),
+          mat.Text(L('هيتعمل باسورد جديد عشوائي ٨ أرقام — مفيش حاجة فيه من رقم المريض.', 'A new random 8-digit password is generated — nothing in it comes from the phone number.'), style: TextStyle(color: kMuted, fontSize: 13, height: 1.5)),
           const SizedBox(height: 6),
           mat.Text(phone.isEmpty ? L('مفيش رقم موبايل متسجل.', 'No phone on file.') : L('الموبايل: ', 'Phone: ') + phone,
               style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 13.5)),
@@ -9793,6 +9804,11 @@ class _PatientDetailState extends State<PatientDetail> {
                   if (ctx.mounted) toast(ctx, L('اتنسخ ✅', 'Copied ✅'));
                 },
                 child: mat.Text(L('نسخ', 'Copy')),
+              ),
+              TextButton.icon(
+                onPressed: () => sendLoginWhatsApp(txt(p['clinic_id']), txt(p['full_name']), phone, pw),
+                icon: const Icon(Icons.chat_rounded, size: 18, color: Color(0xFF25D366)),
+                label: mat.Text(L('واتساب', 'WhatsApp'), style: const TextStyle(color: Color(0xFF128C7E), fontWeight: FontWeight.w800)),
               ),
               FilledButton(onPressed: () => Navigator.pop(ctx), child: mat.Text(L('تم', 'Done'))),
             ],
@@ -9994,7 +10010,7 @@ class _PatientDetailState extends State<PatientDetail> {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   mat.Text(L('باسورد جديد للمريض', 'New patient password'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 14)),
-                  mat.Text(L('يرجّع الباسورد لأول ٨ أرقام من موبايله', 'Resets it to the first 8 digits of the phone'), style: TextStyle(color: kMuted, fontSize: 11.5)),
+                  mat.Text(L('باسورد جديد عشوائي ٨ أرقام — يظهرلك وتقدر تبعته واتساب', 'A new random 8-digit password — shown to you, and you can send it on WhatsApp'), style: TextStyle(color: kMuted, fontSize: 11.5)),
                 ]),
               ),
               Icon(Icons.chevron_left_rounded, color: kMuted),
@@ -19302,7 +19318,8 @@ class LoginDetailsDialog extends StatelessWidget {
 
 class PatientLoginResult extends StatefulWidget {
   final String patientId, name, phone;
-  const PatientLoginResult({super.key, required this.patientId, required this.name, required this.phone});
+  final String clinicId;
+  const PatientLoginResult({super.key, required this.patientId, required this.name, required this.phone, this.clinicId = ''});
   @override
   State<PatientLoginResult> createState() => _PatientLoginResultState();
 }
@@ -19357,7 +19374,7 @@ class _PatientLoginResultState extends State<PatientLoginResult> {
 
   String get _shareText {
     final phone = loginPhone ?? widget.phone;
-    return L('تدخل برقم موبايلك $phone\nالباسورد ${pw ?? ''}', 'Phone: $phone\nPassword: ${pw ?? ''}');
+    return L('تدخل برقم موبايلك $phone\nالباسورد ${pw ?? ''}\nالتطبيق: ', 'Phone: $phone\nPassword: ${pw ?? ''}\nApp: ') + clinicJoinLink(widget.clinicId);
   }
 
   Widget _line(String label, String value, {bool mono = false, Color? color}) => Padding(
@@ -19429,6 +19446,12 @@ class _PatientLoginResultState extends State<PatientLoginResult> {
               icon: const Icon(Icons.copy_rounded, size: 18),
               label: Text(L('انسخ البيانات', 'Copy')),
             ),
+          if (pw != null)
+            TextButton.icon(
+              onPressed: () => sendLoginWhatsApp(widget.clinicId, widget.name, loginPhone ?? widget.phone, pw ?? ''),
+              icon: const Icon(Icons.chat_rounded, size: 18, color: Color(0xFF25D366)),
+              label: Text(L('ابعتها واتساب', 'WhatsApp'), style: const TextStyle(color: Color(0xFF128C7E), fontWeight: FontWeight.w800)),
+            ),
           FilledButton(onPressed: () => Navigator.pop(context), child: Text(L('تم', 'Done'))),
         ],
       );
@@ -19480,9 +19503,25 @@ class _PatientPasswordsPageState extends State<PatientPasswordsPage> {
                 const SizedBox(height: 4),
                 SelectableText(L('الباسورد: ', 'Password: ') + txt(data['password']), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
                 const SizedBox(height: 10),
-                Text(L('هيتعرض مرة واحدة بس. اكتبه للمريض دلوقتي.', 'Shown once only. Give it to the patient now.'), style: TextStyle(color: kMuted, fontSize: 12)),
+                Text(L('هيتعرض مرة واحدة بس. ابعته للمريض دلوقتي.', 'Shown once only. Send it to the patient now.'), style: TextStyle(color: kMuted, fontSize: 12)),
               ]),
-              actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: mat.Text(L('تم', 'Done')))],
+              actions: [
+                TextButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(
+                        text: L('تدخل برقم موبايلك ', 'Phone: ') + txt(data['phone']) + L('\nالباسورد ', '\nPassword: ') + txt(data['password']) + L('\nالتطبيق: ', '\nApp: ') + clinicJoinLink(widget.clinicId)));
+                    if (ctx.mounted) toast(ctx, L('اتنسخت البيانات', 'Copied'));
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 18),
+                  label: mat.Text(L('نسخ', 'Copy')),
+                ),
+                TextButton.icon(
+                  onPressed: () => sendLoginWhatsApp(widget.clinicId, txt(data['name']), txt(data['phone']), txt(data['password'])),
+                  icon: const Icon(Icons.chat_rounded, size: 18, color: Color(0xFF25D366)),
+                  label: mat.Text(L('واتساب', 'WhatsApp'), style: const TextStyle(color: Color(0xFF128C7E), fontWeight: FontWeight.w800)),
+                ),
+                FilledButton(onPressed: () => Navigator.pop(ctx), child: mat.Text(L('تم', 'Done'))),
+              ],
             ),
           );
         }
