@@ -12524,8 +12524,6 @@ class _PatientShellState extends State<PatientShell> {
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: kPrimaryDark)),
             ),
             mat.Text('تبديل العيادة', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: kPrimaryDark)),
-            const SizedBox(width: 4),
-            const Icon(Icons.swap_horiz_rounded, size: 16, color: kPrimaryDark),
           ]),
         ),
       );
