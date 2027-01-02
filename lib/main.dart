@@ -2840,6 +2840,8 @@ class _RoleRouterState extends State<RoleRouter> {
   void initState() {
     super.initState();
     _f = load();
+    // تبديل العيادة من شاشة المريض: بنعيد التوجيه كله بالعيادة الجديدة.
+    gClinicSwitch.addListener(_reload);
     // رجوع التطبيق للشاشة (من تاب تاني أو من الخلفية): بنعيد قراءة paid_until،
     // عشان القفل من لوحة المالك يبان من غير ما حد يقفل التطبيق ويفتحه.
     _life = AppLifecycleListener(onResume: _recheckOnResume);
@@ -2850,6 +2852,7 @@ class _RoleRouterState extends State<RoleRouter> {
 
   @override
   void dispose() {
+    gClinicSwitch.removeListener(_reload);
     _subTimer?.cancel();
     _life?.dispose();
     super.dispose();
@@ -2878,6 +2881,18 @@ class _RoleRouterState extends State<RoleRouter> {
 
   void _reload() => setState(() { _f = load(); });
 
+  /* عيادات الحساب. الأول من دالة السيرفر (بترجّع كل عيادة للحساب حتى لو
+     المريض عنده ملف في أكتر من عيادة)، ولو الدالة لسه مش متشغّلة بنرجع للجدول. */
+  Future<List<Map<String, dynamic>>> fetchMyClinics() async {
+    try {
+      final r = await sb.rpc('patient_my_clinics');
+      final rows = List<dynamic>.from(r as List);
+      final out = [for (final x in rows) if (x is Map) Map<String, dynamic>.from(x)];
+      if (out.isNotEmpty) return out;
+    } catch (_) {}
+    return [for (final r in List<dynamic>.from(await sb.from('clinics').select().order('name'))) Map<String, dynamic>.from(r as Map)];
+  }
+
   Future<Map<String, dynamic>> load() async {
     if (sb.auth.currentUser == null) throw const _NoSessionError();
     // بنصفّر حالة الدور قبل أي قراءة. من غير ده، لو حد سجّل دخول بحساب سكرتيرة
@@ -2890,10 +2905,47 @@ class _RoleRouterState extends State<RoleRouter> {
     // ملاحظة: gPaidUntil مش بيتصفّر هنا. لو قراءة الاشتراك فشلت، بنسيب آخر قيمة معروفة
     // (بتاعة نفس العيادة) بدل ما نصفّرها — لأن الصفر معناه «مفيش انتهاء» وده بيفتح التطبيق.
     Map<String, dynamic>? clinic;
+    var all = <Map<String, dynamic>>[];
     try {
-      clinic = await sb.from('clinics').select().limit(1).maybeSingle();
+      all = await fetchMyClinics();
     } catch (_) {
       throw const _LoadFailedError();
+    }
+    gMyClinics = all;
+    /* جاي من لينك عيادة مش مربوطة بالحساب؟ بنربطها بالحساب قبل ما نختار،
+       بدل ما اللينك يتجاهل والملف يفتح على عيادة تانية. */
+    final linkClinic = gLinkClinic.trim();
+    if (linkClinic.isNotEmpty && !all.any((c) => txt(c['id']) == linkClinic)) {
+      try {
+        final meta = sb.auth.currentUser?.userMetadata ?? const <String, dynamic>{};
+        try {
+          await sb.rpc('patient_link_clinic', params: {
+            'p_clinic': linkClinic,
+            'p_name': txt(meta['full_name']),
+            'p_phone': txt(meta['phone']),
+          });
+        } catch (_) {
+          // الدالة الجديدة لسه مش متشغّلة: بنرجع للطريق القديم (شغال لأول عيادة بس).
+          await joinClinicFromLink(linkClinic, txt(meta['full_name']), txt(meta['phone']));
+        }
+        all = await fetchMyClinics();
+        gMyClinics = all;
+      } catch (_) {}
+    }
+    if (all.isNotEmpty) {
+      // الترتيب: اللي المريض اختاره بنفسه، وبعده العيادة اللي في اللينك، وبعده الأولى.
+      final saved = gSavedClinic;
+      Map<String, dynamic>? pick;
+      for (final c in all) {
+        if (saved.isNotEmpty && txt(c['id']) == saved) pick = c;
+      }
+      if (pick == null) {
+        for (final c in all) {
+          if (linkClinic.isNotEmpty && txt(c['id']) == linkClinic) pick = c;
+        }
+      }
+      pick ??= all.first;
+      clinic = pick;
     }
     if (clinic == null) {
       // مفيش عيادة ظاهرة للحساب ده: بنحاول نربطه أوتوماتيك (المريض اللي لسه مسجل).
@@ -3022,7 +3074,8 @@ class _RoleRouterState extends State<RoleRouter> {
           }
           gStaffMode = false;
           gStaffRole = false;
-          return PatientShell(clinic: d['clinic'], doctor: d['doctor']);
+          // مفتاح بالعيادة: لو المريض بدّل العيادة، الحالة القديمة (تقويم/ملف) تتبني من الأول.
+          return PatientShell(key: ValueKey('ps' + txt(d['clinic']['id'])), clinic: d['clinic'], doctor: d['doctor']);
         },
       );
 }
@@ -3053,6 +3106,19 @@ bool gStaffMode = false;
 // دور المستخدم الحالي: null = لسه مش معروف، true = سكرتيرة، false = دكتور.
 // أي widget بيرسم حاجة للدكتور بس بيستنى الإجابة (مش بيفترض دكتور).
 bool? gStaffRole;
+
+/* ===== المريض اللي عنده ملف في أكتر من عيادة =====
+   الحساب واحد بالرقم، والملف لكل عيادة. لو الحساب مربوط بأكتر من عيادة،
+   المريض بيختار العيادة اللي بيتصفحها، والاختيار بيتحفظ على الجهاز. */
+List<Map<String, dynamic>> gMyClinics = const <Map<String, dynamic>>[];
+const kViewClinicKey = 'view_clinic_v1';
+final ValueNotifier<int> gClinicSwitch = ValueNotifier<int>(0);
+String get gSavedClinic => (lsGet(kViewClinicKey) ?? '').trim();
+void setViewClinic(String id) {
+  final v = id.trim();
+  if (v.isEmpty) return;
+  lsSet(kViewClinicKey, v);
+}
 
 // ===================== Voltix: بوابة الاشتراك المركزية =====================
 // كل حاجة في مكان واحد: لما مشروع فولتكس يتعمل بنحط الرابط والمفتاح هنا وخلاص.
@@ -12373,7 +12439,17 @@ class _PatientShellState extends State<PatientShell> {
     try {
       final uid = sb.auth.currentUser?.id;
       if (uid == null) return;
-      final row = await sb.from('patients').select('must_change_password').eq('user_id', uid).maybeSingle();
+      /* limit(1) مش maybeSingle: الحساب ممكن يكون عنده ملف في أكتر من عيادة،
+         وmaybeSingle بيرمي error وبيخلّي تنبيه «غيّر باسوردك» يسقط في السكوت.
+         بنقرا صف العيادة اللي بيتصفحها بس. */
+      final rows = List<dynamic>.from(await sb
+          .from('patients')
+          .select('must_change_password')
+          .eq('clinic_id', txt(widget.clinic['id']))
+          .eq('user_id', uid)
+          .order('created_at', ascending: true)
+          .limit(1));
+      final row = rows.isEmpty ? null : rows.first;
       if (mounted) setState(() => mustChange = row != null && row['must_change_password'] == true);
     } catch (_) {
       if (mounted) setState(() => mustChange = false);
@@ -12431,6 +12507,64 @@ class _PatientShellState extends State<PatientShell> {
         ]),
       );
 
+  /* شريط العيادة: اسم العيادة اللي بيتصفحها + تبديل.
+     بيظهر بس لو الحساب عنده أكتر من عيادة — مفيش زحمة لحساب عيادة واحدة. */
+  Widget _clinicBar(BuildContext context) => InkWell(
+        onTap: _pickClinic,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          color: kSoft,
+          child: Row(children: [
+            const Icon(Icons.storefront_rounded, size: 16, color: kPrimaryDark),
+            const SizedBox(width: 6),
+            Expanded(
+              child: mat.Text(txt(widget.clinic['name']),
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: kPrimaryDark)),
+            ),
+            mat.Text('تبديل العيادة', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: kPrimaryDark)),
+            const SizedBox(width: 4),
+            const Icon(Icons.swap_horiz_rounded, size: 16, color: kPrimaryDark),
+          ]),
+        ),
+      );
+
+  Future<void> _pickClinic() async {
+    final cur = txt(widget.clinic['id']);
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: kSoft,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            mat.Text('اختار العيادة', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: kInk)),
+            const SizedBox(height: 10),
+            for (final c in gMyClinics)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Panel(
+                  onTap: () => Navigator.pop(ctx, txt(c['id'])),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(children: [
+                    Icon(txt(c['id']) == cur ? Icons.check_circle_rounded : Icons.storefront_rounded,
+                        color: txt(c['id']) == cur ? kPrimary : kMuted, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(child: mat.Text(txt(c['name']), style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: kInk))),
+                  ]),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    );
+    if (picked == null || picked.isEmpty) return;
+    setViewClinic(picked);
+    gClinicSwitch.value++;
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<dynamic>(
         future: reg,
@@ -12452,6 +12586,7 @@ class _PatientShellState extends State<PatientShell> {
           if (i >= pages.length) i = 0;
           return Scaffold(
             body: Column(children: [
+              if (gMyClinics.length > 1) _clinicBar(context),
               if (mustChange == true) _pwBanner(),
               if (orthoFailed) _orthoBanner(),
               Expanded(child: pages[i]),
