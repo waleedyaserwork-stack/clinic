@@ -1,8 +1,14 @@
+import java.io.File
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val releaseKeystore: File? = System.getenv("ANDROID_KEYSTORE_PATH")
+    ?.let { File(it) }
+    ?.takeIf { it.exists() }
 
 android {
     namespace = "com.waleedyaser.clinic"
@@ -38,11 +44,26 @@ android {
         abortOnError = false
     }
 
+    signingConfigs {
+        val ks = releaseKeystore
+        if (ks != null) {
+            create("release") {
+                storeFile = ks
+                storePassword = System.getenv("ANDROID_STORE_PASSWORD")
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            val ks = releaseKeystore
+            signingConfig = if (ks != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }
