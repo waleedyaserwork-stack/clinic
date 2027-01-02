@@ -6379,19 +6379,58 @@ class SubscriptionLock extends StatefulWidget {
 
 class _SubscriptionLockState extends State<SubscriptionLock> {
   bool checking = false;
+  bool loadingReq = true;
+  // آخر طلب تجديد للعيادة (أي حالة) — بنقراه من السيرفر مش من الذاكرة،
+  // عشان الحالة تفضل صح بعد أي ريفريش أو قفل وفتح للتطبيق.
+  Map<String, dynamic>? req;
+
+  String get _cid => txt(widget.clinic['id']);
+  String get _status => txt(req?['status']);
+  DateTime? get _sentAt => req == null ? null : dt(req!['created_at']);
+
+  // الطلب المعلّق بيمنع الرفع ١٤ يوم بس — بعد كده بنسمح يرفع تاني (طلب قديم منسي).
+  bool get _pending => _status == 'pending' && _sentAt != null && DateTime.now().difference(_sentAt!).inDays < 14;
+  bool get _rejected => _status == 'rejected';
+  bool get _approvedNow => _status == 'approved';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRequest();
+  }
+
+  Future<void> _loadRequest() async {
+    try {
+      final r = await sb
+          .from('subscription_payments')
+          .select('id, amount, method, status, created_at, proof_url')
+          .eq('clinic_id', _cid)
+          .order('created_at', ascending: false)
+          .limit(1);
+      final list = List<dynamic>.from(r as List);
+      if (!mounted) return;
+      setState(() {
+        req = list.isEmpty ? null : Map<String, dynamic>.from(list.first as Map);
+        loadingReq = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => loadingReq = false);
+    }
+  }
 
   // بنقرا clinic_subscription.paid_until بس. لو اتجدد من لوحة الإدارة، الشاشة بتفتح.
   Future<void> _recheck() async {
     if (checking) return;
     setState(() => checking = true);
     try {
-      final s = await sb.from('clinic_subscription').select('paid_until').eq('clinic_id', widget.clinic['id']).maybeSingle();
+      final s = await sb.from('clinic_subscription').select('paid_until').eq('clinic_id', _cid).maybeSingle();
       final until = s == null ? null : DateTime.tryParse(txt(s['paid_until']));
       if (!mounted) return;
       if (until != null && until.isAfter(DateTime.now())) {
         widget.onPaid();
         return;
       }
+      _loadRequest();
       toast(context, L('الاشتراك لسه منتهي — بنستنى موافقة الإدارة على التحويل.', 'Still expired — waiting for the admin to approve the transfer.'));
     } catch (_) {
       if (mounted) toast(context, L('مقدرتش أتحقق دلوقتي — جرّب تاني.', "Couldn't check right now — try again."));
@@ -6400,59 +6439,106 @@ class _SubscriptionLockState extends State<SubscriptionLock> {
     }
   }
 
+  Widget _box(Color c, IconData icon, String title, String line) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: c.withAlpha(20), borderRadius: BorderRadius.circular(16), border: Border.all(color: c.withAlpha(70))),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(icon, color: c, size: 22),
+            const SizedBox(width: 8),
+            Expanded(child: mat.Text(title, style: TextStyle(color: c, fontSize: 14.5, fontWeight: FontWeight.w900))),
+          ]),
+          const SizedBox(height: 6),
+          mat.Text(line, style: TextStyle(color: kInk, fontSize: 12.5, height: 1.6)),
+        ]),
+      );
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        body: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Panel(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.lock_clock_rounded, size: 56, color: kAmber),
-                  const SizedBox(height: 14),
-                  mat.Text(L('الاشتراك خلص', 'Subscription expired'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: kInk)),
-                  const SizedBox(height: 8),
-                  mat.Text(L('الاشتراك كان لحد ', 'It ran until ') + (gPaidUntil == null ? '' : gPaidUntil!.toIso8601String().split('T').first), style: TextStyle(color: kMuted, fontSize: 13.5), textAlign: TextAlign.center),
-                  const SizedBox(height: 6),
-                  mat.Text(subPriceLine(widget.clinic), style: TextStyle(color: kInk, fontSize: 13.5, fontWeight: FontWeight.w700), textAlign: TextAlign.center),
-                  const SizedBox(height: 6),
-                  mat.Text(L('ارفع صورة التحويل، وبعد موافقة الإدارة بيرجع الشغل على طول.', 'Upload the transfer photo; the work unlocks as soon as it is approved.'), style: TextStyle(color: kMuted, fontSize: 13), textAlign: TextAlign.center),
-                  const SizedBox(height: 18),
+  Widget build(BuildContext context) {
+    final sent = _sentAt;
+    final amount = req?['amount'];
+    final sentLine = sent == null ? '' : DateFormat('d MMMM, h:mm a', loc).format(sent.toLocal());
+    final amountLine = amount == null ? L('المبلغ: —', 'Amount: —') : L('المبلغ: ', 'Amount: ') + money(amount);
+    return Scaffold(
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Panel(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.lock_clock_rounded, size: 56, color: kAmber),
+                const SizedBox(height: 14),
+                mat.Text(L('الاشتراك خلص', 'Subscription expired'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: kInk)),
+                const SizedBox(height: 8),
+                mat.Text(L('الاشتراك كان لحد ', 'It ran until ') + (gPaidUntil == null ? '' : gPaidUntil!.toIso8601String().split('T').first), style: TextStyle(color: kMuted, fontSize: 13.5), textAlign: TextAlign.center),
+                const SizedBox(height: 6),
+                mat.Text(subPriceLine(widget.clinic), style: TextStyle(color: kInk, fontSize: 13.5, fontWeight: FontWeight.w700), textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                if (_pending)
+                  _box(
+                    const Color(0xFF16A34A),
+                    Icons.mark_email_read_rounded,
+                    L('طلبك وصل ✅ مستني موافقة الإدارة', 'Your request arrived ✅ waiting for approval'),
+                    amountLine + '\n' + L('اتبعت: ', 'Sent: ') + sentLine + '\n' + L('مش محتاج ترفع صورة تانية — الشاشة هتفتح لوحدها أول ما يتقبل.', "You don't need to upload again — this screen opens by itself once it is approved."),
+                  )
+                else if (_rejected)
+                  _box(
+                    const Color(0xFFDC2626),
+                    Icons.error_outline_rounded,
+                    L('الطلب اللي بعته اترفض', 'Your request was rejected'),
+                    L('ارفع صورة تحويل تانية عشان نراجعها من جديد.', 'Upload another transfer photo so we can review it again.'),
+                  )
+                else if (_approvedNow)
+                  _box(
+                    const Color(0xFF16A34A),
+                    Icons.verified_rounded,
+                    L('تمت الموافقة ✅', 'Approved ✅'),
+                    L('بنفتح الشاشة دلوقتي…', 'Opening the screen now…'),
+                  )
+                else
+                  mat.Text(L('ارفع صورة التحويل، وبعد موافقة الإدارة بيرجع الشغل على طول.', 'Upload the transfer photo; the work unlocks as soon as it is approved.'),
+                      style: TextStyle(color: kMuted, fontSize: 13), textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                if (!_pending && !_approvedNow)
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: () => openRenewalSheet(context, widget.clinic, onChanged: widget.onPaid),
+                      onPressed: () => openRenewalSheet(context, widget.clinic, onChanged: () {
+                        _loadRequest();
+                        widget.onPaid();
+                      }),
                       icon: const Icon(Icons.upload_file_rounded),
                       label: mat.Text(L('ارفع صورة التحويل', 'Upload the transfer photo')),
                     ),
                   ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: checking ? null : _recheck,
-                      icon: checking
-                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.refresh_rounded, size: 18),
-                      label: mat.Text(L('تحقق من الحالة', 'Check status')),
-                    ),
+                if (!_pending && !_approvedNow) const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: checking ? null : _recheck,
+                    icon: checking
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.refresh_rounded, size: 18),
+                    label: mat.Text(L('تحقق من الحالة', 'Check status')),
                   ),
-                  const SizedBox(height: 6),
-                  TextButton(
-                    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SubscriptionPricingPage(clinic: widget.clinic))),
-                    child: mat.Text(L('تفاصيل الاشتراك وطلباتي', 'Subscription details and my requests'), style: const TextStyle(fontSize: 12.5)),
-                  ),
-                  const SizedBox(height: 10),
-                  TextButton(onPressed: () => sb.auth.signOut(), child: mat.Text(L('خروج', 'Sign out'), style: TextStyle(color: kMuted))),
-                ]),
-              ),
+                ),
+                const SizedBox(height: 6),
+                TextButton(
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SubscriptionPricingPage(clinic: widget.clinic))),
+                  child: mat.Text(L('تفاصيل الاشتراك وطلباتي', 'Subscription details and my requests'), style: const TextStyle(fontSize: 12.5)),
+                ),
+                const SizedBox(height: 10),
+                TextButton(onPressed: () => sb.auth.signOut(), child: mat.Text(L('خروج', 'Sign out'), style: TextStyle(color: kMuted))),
+              ]),
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 }
-
 
 // =================== Subscription renewal: transfer screenshot + owner approval ===================
 // هل السيرفر بتاع العيادة بيرد دلوقتي؟ بنسأل عشان منقولش «النت» إلا لو فعلاً مفيش اتصال.
