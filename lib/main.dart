@@ -13450,6 +13450,279 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
 }
 
 // Doctor settings: profile, working days, language, sign out.
+// =================== النسخة الاحتياطية (ملف واحد على جهاز الدكتور) ===================
+const kBackupFormat = 1;
+
+// الجداول اللي بتتحفظ. اللي بيتقرا بـclinic_id مباشرة، والولاد من الآباء.
+const kBackupTables = <String>[
+  'patients',
+  'appointments',
+  'visits',
+  'patient_charges',
+  'payments',
+  'patient_intake',
+  'treatment_plans',
+  'ortho_cases',
+  'ortho_visits',
+  'procedures',
+  'stock_items',
+  'stock_usage',
+  'purchases',
+  'cash_drawer',
+  'clinic_expenses',
+  'day_closings',
+  'month_closings',
+  'doctor_schedules',
+  'med_reminders',
+  'message_templates',
+  'tooth_status',
+  'chart_events',
+  'clinic_members',
+];
+const kBackupChildOf = <String, String>{
+  'prescription_items': 'visit_id',
+  'visit_teeth': 'visit_id',
+  'visit_private_notes': 'visit_id',
+  'plan_sessions': 'plan_id',
+};
+
+String backupTwo(int n) => n.toString().padLeft(2, '0');
+
+// اسم الملف: اسم العيادة + التاريخ والساعة، عشان يتفرّق بينهم بعد شهور
+String backupFileName(String clinicName) {
+  final d = DateTime.now();
+  final nm = clinicName.trim().isEmpty ? 'العيادة' : clinicName.trim().replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '-');
+  return 'نسخة-' + nm + '-' + d.year.toString() + '-' + backupTwo(d.month) + '-' + backupTwo(d.day) + '-' + backupTwo(d.hour) + backupTwo(d.minute) + '.json';
+}
+
+String backupStampKey(String clinicId) => 'backup_at_' + clinicId;
+DateTime? lastBackupAt(String clinicId) => DateTime.tryParse(lsGet(backupStampKey(clinicId)) ?? '');
+
+Future<Map<String, dynamic>> buildClinicBackup(Map clinic) async {
+  final cid = txt(clinic['id']);
+  final data = <String, dynamic>{};
+  final skipped = <String>[];
+
+  Future<List<dynamic>> byClinic(String t) async => List<dynamic>.from(await sb.from(t).select().eq('clinic_id', cid));
+
+  Future<List<dynamic>> byParent(String t, String col, List<String> ids) async {
+    if (ids.isEmpty) return const [];
+    final out = <dynamic>[];
+    for (var i = 0; i < ids.length; i += 80) {
+      final end = i + 80 > ids.length ? ids.length : i + 80;
+      out.addAll(List<dynamic>.from(await sb.from(t).select().inFilter(col, ids.sublist(i, end))));
+    }
+    return out;
+  }
+
+  for (final t in kBackupTables) {
+    try {
+      data[t] = await byClinic(t);
+    } catch (_) {
+      skipped.add(t);
+    }
+  }
+  final visitIds = [for (final v in (data['visits'] as List? ?? const [])) if (v is Map) txt(v['id'])];
+  final planIds = [for (final p in (data['treatment_plans'] as List? ?? const [])) if (p is Map) txt(p['id'])];
+  for (final e in kBackupChildOf.entries) {
+    try {
+      data[e.key] = await byParent(e.key, e.value, e.value == 'plan_id' ? planIds : visitIds);
+    } catch (_) {
+      skipped.add(e.key);
+    }
+  }
+
+  return {
+    'app': 'clinic',
+    'format': kBackupFormat,
+    'created_at': DateTime.now().toIso8601String(),
+    'clinic': {'id': cid, 'name': txt(clinic['name'])},
+    'counts': {for (final e in data.entries) e.key: (e.value as List).length},
+    'skipped': skipped,
+    'data': data,
+  };
+}
+
+class ClinicBackupPage extends StatefulWidget {
+  final Map clinic;
+  const ClinicBackupPage({super.key, required this.clinic});
+  @override
+  State<ClinicBackupPage> createState() => _ClinicBackupPageState();
+}
+
+class _ClinicBackupPageState extends State<ClinicBackupPage> {
+  bool busy = false;
+  DateTime? last;
+
+  @override
+  void initState() {
+    super.initState();
+    last = lastBackupAt(txt(widget.clinic['id']));
+  }
+
+  int get daysSince {
+    final l = last;
+    if (l == null) return 9999;
+    return DateTime.now().difference(l).inDays;
+  }
+
+  Future<void> takeBackup() async {
+    setState(() => busy = true);
+    try {
+      final data = await buildClinicBackup(widget.clinic);
+      final name = backupFileName(txt(widget.clinic['name']));
+      final saved = await saveTextFile(name, jsonEncode(data));
+      if (!saved) {
+        if (mounted) {
+          setState(() => busy = false);
+          toast(context, L('النسخة مااتحفظتش — جرّب تاني واختار مكان على الجهاز.', 'The backup was not saved — try again and pick a folder on the device.'));
+        }
+        return;
+      }
+      final now = DateTime.now();
+      lsSet(backupStampKey(txt(widget.clinic['id'])), now.toIso8601String());
+      if (mounted) {
+        setState(() {
+          last = now;
+          busy = false;
+        });
+        final total = (data['counts'] as Map).values.fold<int>(0, (a, b) => a + (b is int ? b : 0));
+        toast(context, L('النسخة اتحفظت: ' + name + ' (' + '$total' + ' صف)', 'Backup saved: ' + name));
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => busy = false);
+        toast(context, L('مقدرتش أعمل النسخة: ', 'Backup failed: ') + e.toString());
+      }
+    }
+  }
+
+  Future<void> restore() async {
+    final text = await pickTextFile();
+    if (text == null || text.trim().isEmpty) return;
+    Map<String, dynamic> payload;
+    try {
+      payload = Map<String, dynamic>.from(jsonDecode(text) as Map);
+    } catch (_) {
+      if (mounted) toast(context, L('الملف مش نسخة احتياطية صالحة.', 'This is not a valid backup file.'));
+      return;
+    }
+    if (txt(payload['app']) != 'clinic' || payload['data'] is! Map) {
+      if (mounted) toast(context, L('الملف مش نسخة احتياطية صالحة.', 'This is not a valid backup file.'));
+      return;
+    }
+    final counts = payload['counts'] is Map ? payload['counts'] as Map : const {};
+    final created = txt(payload['created_at']);
+    final clinicName = payload['clinic'] is Map ? txt((payload['clinic'] as Map)['name']) : '';
+    final total = counts.values.fold<int>(0, (a, b) => a + (b is int ? b : 0));
+    if (!mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(L('استرجاع نسخة', 'Restore a backup')),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(L('العيادة: ', 'Clinic: ') + clinicName, style: TextStyle(color: kInk, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 4),
+          Text(L('تاريخ النسخة: ', 'Taken: ') + (created.isEmpty ? '-' : fmtFullYear(created)), style: TextStyle(color: kMuted)),
+          const SizedBox(height: 4),
+          Text(L('عدد الصفوف: ', 'Rows: ') + '$total', style: TextStyle(color: kMuted)),
+          const SizedBox(height: 10),
+          Text(L('الاسترجاع بيضيف اللي مش موجود بس، ومابيمسحش أي حاجة عندك. حسابات دخول المرضى مش بترجع — الملفات والتاريخ والفلوس بترجع.', 'Restore only adds what is missing and never deletes anything. Patient logins are not restored; files, history and money are.'),
+              style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.5)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(L('إلغاء', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(L('استرجع', 'Restore'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => busy = true);
+    try {
+      final r = await sb.rpc('clinic_restore', params: {'p_payload': payload, 'p_mode': 'merge'});
+      if (!mounted) return;
+      setState(() => busy = false);
+      final added = r is Map ? r.toString() : '';
+      toast(context, L('الاسترجاع خلص ✅ ', 'Restore done ✅ ') + added);
+    } catch (e) {
+      if (mounted) {
+        setState(() => busy = false);
+        toast(context, L('الاسترجاع فشل — مفيش أي حاجة اتغيّرت. ', 'Restore failed — nothing changed. ') + e.toString());
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: pageBar(context, L('النسخة الاحتياطية', 'Backup')),
+        body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+          Panel(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              mat.Text(L('نسخة كاملة لبيانات العيادة', 'A full backup of the clinic data'),
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: kInk)),
+              const SizedBox(height: 6),
+              mat.Text(
+                  L('ملف واحد فيه المرضى والمواعيد والزيارات والروشتات والفلوس والتقويم والمخزن. بيتحفظ على جهازك إنت، مفيش سيرفر ولا حساب.',
+                      'One file with patients, appointments, visits, prescriptions, money, ortho and stock. It saves to your own device — no server, no account.'),
+                  style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.5)),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+                onPressed: busy ? null : takeBackup,
+                icon: const Icon(Icons.download_rounded),
+                label: mat.Text(L('خد نسخة احتياطية دلوقتي', 'Take a backup now'), style: const TextStyle(fontWeight: FontWeight.w800)),
+              ),
+              const SizedBox(height: 8),
+              mat.Text(
+                  last == null
+                      ? L('مفيش نسخة متاخدة قبل كده.', 'No backup taken yet.')
+                      : L('آخر نسخة: ', 'Last backup: ') + fmtFullYear(last!.toIso8601String()),
+                  style: TextStyle(color: last == null ? kCoral : kMuted, fontSize: 12.5, fontWeight: FontWeight.w700)),
+            ]),
+          ),
+          if (daysSince >= 30) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFFED7AA))),
+              child: Row(children: [
+                const Icon(Icons.shield_outlined, size: 20, color: kAmber),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: mat.Text(
+                      last == null
+                          ? L('خد نسخة واحدة على الأقل — لو حصل حاجة في البيانات، النسخة هي اللي ترجّعها.', 'Take at least one backup — it is what brings the data back if anything happens.')
+                          : L('آخر نسخة كانت من ' + '$daysSince' + ' يوم. خد نسخة دلوقتي.', 'Last backup was $daysSince days ago. Take one now.'),
+                      style: const TextStyle(color: kAmber, fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.5)),
+                ),
+              ]),
+            ),
+          ],
+          const SizedBox(height: 16),
+          const SectionTitle('استرجاع نسخة'),
+          Panel(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              mat.Text(L('استرجاع من ملف نسخة', 'Restore from a backup file'),
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: kInk)),
+              const SizedBox(height: 6),
+              mat.Text(
+                  L('بيضيف اللي مش موجود بس، ومابيمسحش أي حاجة. حسابات دخول المرضى مش بترجع — الملفات والزيارات والفلوس بترجع كلها.',
+                      'Only adds what is missing, never deletes. Patient logins are not restored; files, visits and money all come back.'),
+                  style: TextStyle(color: kMuted, fontSize: 12.5, height: 1.5)),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                onPressed: busy ? null : restore,
+                icon: const Icon(Icons.upload_file_rounded),
+                label: mat.Text(L('اختار ملف النسخة', 'Choose the backup file')),
+              ),
+            ]),
+          ),
+          if (busy) const Padding(padding: EdgeInsets.only(top: 20), child: Center(child: CircularProgressIndicator())),
+        ]),
+      );
+}
+
 class DoctorSettingsPage extends StatelessWidget {
   final Map clinic;
   const DoctorSettingsPage({super.key, required this.clinic});
@@ -13480,6 +13753,10 @@ class DoctorSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(L('الإعدادات', 'Settings'), style: const TextStyle(fontWeight: FontWeight.w700)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+          // النسخة الاحتياطية: أول حاجة تحت كارت العيادة — عشان تبقى قدامه دايماً.
+          item(context, Icons.shield_outlined, L('النسخة الاحتياطية', 'Backup'),
+              L('نسخة كاملة على جهازك + استرجاع', 'A full copy on your device + restore'),
+              () => ClinicBackupPage(clinic: clinic)),
           // أول حاجة في الإعدادات: كارت العيادة واللينك، عشان الدكتور يلاقيه لوحده.
           Panel(
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ClinicLinkPage(clinic: clinic))),
