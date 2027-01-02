@@ -10,6 +10,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:qr/qr.dart';
+import 'clinic_link.dart';
 import 'voltix/voltix_api.dart' as vx;
 
 // Supabase project values (the publishable key is meant to be public).
@@ -61,6 +63,8 @@ void ensureMobileViewport() {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initPlatformStorage();
+  // لينك العيادة: لازم يتقرا قبل أي حاجة عشان شاشة الدخول تعرف العيادة.
+  initClinicLink();
   // theme toggle removed: the app is light only
   // 3D tooth chart page: a standalone file that ships next to the app (web/teeth.html).
   setupChartViewFactory();
@@ -531,7 +535,18 @@ Future<bool> ensurePublicLogo(Map clinic) async {
 
 Future<void> loadClinicBranding() async {
   try {
-    final r = await sb.rpc('clinic_branding');
+    // معانا كود عيادة من اللينك؟ بنجيب بيانات العيادة دي بالتحديد، ولو الدالة لسه
+    // مش متشغّلة على السيرفر بنكمل بالدالة القديمة.
+    dynamic r;
+    if (gLinkClinic.isNotEmpty) {
+      try {
+        r = await sb.rpc('clinic_branding_by_id', params: {'p_clinic': gLinkClinic});
+      } catch (_) {
+        r = await sb.rpc('clinic_branding');
+      }
+    } else {
+      r = await sb.rpc('clinic_branding');
+    }
     final m = r is List ? (r.isEmpty ? null : r.first) : r;
     if (m is Map) {
       final n = txt(m['name']);
@@ -973,11 +988,12 @@ class LogoMark extends StatelessWidget {
         width: size,
         height: size,
         color: Colors.white,
-        child: Image.network(
-          Uri.base.resolve('logo.png').toString(),
+        // اللوجو الافتراضي بقى علامة Automix (كان Voltix، العلامة القديمة).
+        child: Image.asset(
+          'assets/automex-icon-512.png',
           width: size,
           height: size,
-          fit: BoxFit.contain,
+          fit: BoxFit.cover,
           errorBuilder: (_, __, ___) => holder,
         ),
       ),
@@ -2282,6 +2298,9 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   bool signup = false, busy = false, hide = true;
+  // تسجيل دكتور جديد: بيعمل عيادته بنفسه من غير أي مساعدة.
+  bool doctorSignup = false;
+  final clinicName = TextEditingController();
   final idCtl = TextEditingController(),
       pass = TextEditingController(),
       name = TextEditingController(),
@@ -2294,6 +2313,39 @@ class _AuthPageState extends State<AuthPage> {
     }
     setState(() => busy = true);
     try {
+      if (doctorSignup) {
+        // دكتور جديد: حساب + عيادة + عضوية دكتور، وبعدها بيدخل على طول.
+        if (name.text.trim().length < 3) {
+          toast(context, 'اكتب اسمك بالكامل');
+          return;
+        }
+        if (clinicName.text.trim().length < 2) {
+          toast(context, 'اكتب اسم العيادة');
+          return;
+        }
+        if (!isValidPhone(phone.text)) {
+          toast(context, 'رقم الموبايل لازم 11 رقم ويبدأ بـ 01');
+          return;
+        }
+        final ph = normPhone(phone.text);
+        await sb.auth.signUp(
+          email: phoneToEmail(ph),
+          password: pass.text,
+          data: {'full_name': name.text.trim(), 'phone': ph, 'role': 'doctor'},
+        );
+        if (sb.auth.currentSession != null) {
+          await sb.rpc('register_clinic_owner', params: {
+            'p_doctor_name': name.text.trim(),
+            'p_clinic_name': clinicName.text.trim(),
+            'p_phone': ph,
+          });
+          gLinkClinic = '';
+          lsDel(kClinicLinkKey);
+        } else if (mounted) {
+          toast(context, 'الحساب اتعمل، سجل دخول');
+        }
+        return;
+      }
       if (signup) {
         if (name.text.trim().length < 3) {
           toast(context, 'اكتب اسمك بالكامل');
@@ -2309,10 +2361,14 @@ class _AuthPageState extends State<AuthPage> {
           password: pass.text,
           data: {'full_name': name.text.trim(), 'phone': ph},
         );
-        // مريض جديد بيسجل من نسخة العيادة: نربط حسابه بالعيادة على طول.
+        // مريض جديد بيسجل: لو جاي من لينك عيادة، بيدخل العيادة دي وملفه بيتعمل لو مش موجود.
         if (sb.auth.currentSession != null) {
           try {
-            await sb.rpc('link_me_as_patient');
+            if (gLinkClinic.isNotEmpty) {
+              await joinClinicFromLink(gLinkClinic, name.text.trim(), ph);
+            } else {
+              await sb.rpc('link_me_as_patient');
+            }
           } catch (_) {}
         }
         if (sb.auth.currentSession == null && mounted) {
@@ -2368,10 +2424,22 @@ class _AuthPageState extends State<AuthPage> {
                 Panel(
                   padding: const EdgeInsets.all(20),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Text(signup ? 'حساب جديد' : 'تسجيل الدخول',
+                    Text(doctorSignup ? 'عيادة جديدة' : (signup ? 'حساب جديد' : 'تسجيل الدخول'),
                         style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
                     const SizedBox(height: 16),
-                    if (signup) ...[
+                    if (doctorSignup) ...[
+                      TextField(controller: name, textInputAction: TextInputAction.next, decoration: deco('اسم الدكتور بالكامل', Icons.person_outline)),
+                      const SizedBox(height: 12),
+                      TextField(controller: clinicName, textInputAction: TextInputAction.next, decoration: deco('اسم العيادة', Icons.local_hospital_outlined)),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: phone,
+                        keyboardType: TextInputType.phone,
+                        maxLength: 11,
+                        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9٠-٩]'))],
+                        decoration: deco('رقم الموبايل (11 رقم)', Icons.phone_outlined).copyWith(counterText: ''),
+                      ),
+                    ] else if (signup) ...[
                       TextField(controller: name, textInputAction: TextInputAction.next, decoration: deco('الاسم بالكامل', Icons.person_outline)),
                       const SizedBox(height: 12),
                       TextField(
@@ -2408,14 +2476,25 @@ class _AuthPageState extends State<AuthPage> {
                       onPressed: busy ? null : submit,
                       child: busy
                           ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
-                          : Text(signup ? 'إنشاء الحساب' : 'دخول', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                          : Text(doctorSignup ? 'اعمل عيادتي' : (signup ? 'إنشاء الحساب' : 'دخول'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                     ),
                   ]),
                 ),
                 const SizedBox(height: 8),
                 TextButton(
-                  onPressed: () => setState(() => signup = !signup),
+                  onPressed: () => setState(() {
+                    signup = !signup;
+                    doctorSignup = false;
+                  }),
                   child: Text(signup ? 'عندي حساب، تسجيل دخول' : 'مريض جديد؟ سجل هنا'),
+                ),
+                TextButton.icon(
+                  onPressed: () => setState(() {
+                    doctorSignup = !doctorSignup;
+                    signup = false;
+                  }),
+                  icon: Icon(doctorSignup ? Icons.arrow_back_rounded : Icons.medical_services_outlined, size: 18),
+                  label: Text(doctorSignup ? 'رجوع لتسجيل الدخول' : 'دكتور؟ اعمل عيادتك من هنا'),
                 ),
                 const SizedBox(height: 14),
                 _InstallGuide(
@@ -2771,7 +2850,13 @@ class _RoleRouterState extends State<RoleRouter> {
       // مفيش عيادة ظاهرة للحساب ده: بنحاول نربطه أوتوماتيك (المريض اللي لسه مسجل).
       // لو الحساب حساب فريق أو مربوط بعيادة تانية، السيرفر بيرفض وبينزل على شاشة بالسبب.
       try {
-        await sb.rpc('link_me_as_patient');
+        if (gLinkClinic.isNotEmpty) {
+          // جاي من لينك عيادة: بندخله العيادة دي بالتحديد (وبنعمل ملفه لو مش موجود).
+          final meta = sb.auth.currentUser?.userMetadata ?? const <String, dynamic>{};
+          await joinClinicFromLink(gLinkClinic, txt(meta['full_name']), txt(meta['phone']));
+        } else {
+          await sb.rpc('link_me_as_patient');
+        }
       } catch (e) {
         final s = e.toString();
         if (s.contains('staff_account')) throw const _StaffNoClinicError();
@@ -2779,6 +2864,10 @@ class _RoleRouterState extends State<RoleRouter> {
         if (s.contains('no_phone') || s.contains('bad_phone')) throw const _NoPhoneError();
         if (s.contains('no_file')) throw const _NoFileError();
         if (s.contains('phone_taken')) throw const _NoFileError();
+        if (s.contains('clinic_not_found')) {
+          gLinkClinic = '';
+          lsDel(kClinicLinkKey);
+        }
         throw const _NoClinicError(); // خطأ مؤقت: الشاشة بتدي زرار محاولة تاني
       }
       try {
@@ -11348,9 +11437,15 @@ class _AddVisitState extends State<AddVisit> {
     }
   }
 
-  Widget field(TextEditingController c, String l, IconData icon, {int lines = 1}) => Padding(
+  // mic: true = زرار ميكروفون جوه الخانة نفسها، بيكتب اللي بتقوله فيها.
+  Widget field(TextEditingController c, String l, IconData icon, {int lines = 1, bool mic = false}) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
-        child: TextField(controller: c, minLines: lines, maxLines: lines + 2, decoration: deco(l, icon)),
+        child: TextField(
+          controller: c,
+          minLines: lines,
+          maxLines: lines + 2,
+          decoration: deco(l, icon).copyWith(suffixIcon: mic && kIsWeb ? MicButton(controller: c) : null),
+        ),
       );
 
   @override
@@ -11453,9 +11548,9 @@ class _AddVisitState extends State<AddVisit> {
           ],
           Panel(
             child: Column(children: [
-              field(complaint, 'الشكوى', Icons.sick_outlined, lines: 2),
-              field(diagnosis, 'تشخيص عام للزيارة (اختياري)', Icons.fact_check_outlined, lines: 1),
-              field(notes, 'ملاحظات (المريض يشوفها)', Icons.notes_rounded, lines: 2),
+              field(complaint, 'الشكوى', Icons.sick_outlined, lines: 2, mic: true),
+              field(diagnosis, 'تشخيص عام للزيارة (اختياري)', Icons.fact_check_outlined, lines: 1, mic: true),
+              field(notes, 'ملاحظات (المريض يشوفها)', Icons.notes_rounded, lines: 2, mic: true),
               field(priv, 'ملاحظة خاصة بيك (المريض مش بيشوفها)', Icons.lock_outline, lines: 1),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
@@ -12820,6 +12915,43 @@ class DoctorSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(L('الإعدادات', 'Settings'), style: const TextStyle(fontWeight: FontWeight.w700)), backgroundColor: Colors.transparent, foregroundColor: kInk, elevation: 0, scrolledUnderElevation: 0),
         body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+          // أول حاجة في الإعدادات: كارت العيادة واللينك، عشان الدكتور يلاقيه لوحده.
+          Panel(
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ClinicLinkPage(clinic: clinic))),
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(color: kPrimary.withAlpha(24), shape: BoxShape.circle),
+                  child: const Icon(Icons.qr_code_2_rounded, color: kPrimary, size: 26),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(L('كارت العيادة والـQR', 'Clinic card and QR'), style: TextStyle(fontWeight: FontWeight.w800, color: kInk, fontSize: 15.5)),
+                    Text(L('اطبع الكارت أو ابعت اللينك لمرضاك', 'Print the card or send the link to your patients'),
+                        style: TextStyle(color: kMuted, fontSize: 12.5)),
+                  ]),
+                ),
+                Icon(Icons.chevron_left_rounded, color: kMuted),
+              ]),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: kBg, borderRadius: BorderRadius.circular(12)),
+                child: Row(children: [
+                  QrCodeView(data: clinicJoinLink(txt(clinic['id'])), size: 64),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(L('المريض بيصور الكود بموبايله ويفتح عيادتك على طول — من غير بحث.', 'The patient scans the code and lands in your clinic, with no search.'),
+                        style: TextStyle(color: kMuted, fontSize: 12, height: 1.45)),
+                  ),
+                ]),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 10),
           item(context, Icons.badge_outlined, L('بيانات الدكتور والعيادة', 'Doctor and clinic profile'), L('الاسم، الصورة، العنوان، سنين الخبرة', 'Name, photo, address, experience'), () => ProfileEditPage(clinic: clinic)),
           item(context, Icons.workspace_premium_rounded, L('الاشتراك والتجديد', 'Subscription and renewal'), L('السعر والمدة وطلباتي', 'Price, duration and my requests'), () => SubscriptionPricingPage(clinic: clinic)),
           item(context, Icons.event_available_outlined, L('أيام وساعات الشغل', 'Working days and hours'), L('حدد أيام الشغل والإجازات في أي وقت', 'Set working days and days off any time'), () => ScheduleEditPage(clinic: clinic)),
