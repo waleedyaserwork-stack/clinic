@@ -742,6 +742,48 @@ String txt(dynamic v) => (v ?? '').toString().trim();
 // ---- helpers: open links, call, print (each platform does it its own way) ----
 void openUrl(String url, {bool sameTab = false}) => openExternalUrl(url, sameTab: sameTab);
 void callPhone(String p) => openUrl('tel:' + p.replaceAll(' ', ''), sameTab: true);
+
+/* ---- بيانات دخول المريض على واتساب ----
+   المريض بيدخل برقم موبايله، والباسورد أول ٨ أرقام من رقمه — عشان كده الباسورد
+   بيتكتب في الرسالة بس لو لسه على الباسورد الافتراضي (ماغيّرهوش بنفسه). */
+String waLoginMsg(String name, String clinicId, {required bool withPassword}) {
+  final clinic = gClinicName.trim().isEmpty ? L('العيادة', 'the clinic') : gClinicName.trim();
+  final head = L('أهلاً ', 'Hello ') +
+      name +
+      L('، دي ', ', this is ') +
+      clinic +
+      L('. تحجز وتشوف ملفك ومواعيدك من هنا: ', '. Book and see your file and appointments here: ') +
+      clinicJoinLink(clinicId);
+  return withPassword
+      ? head + L(' الدخول برقم موبايلك، والباسورد أول ٨ أرقام من رقمك.', ' Sign in with your phone number; the password is the first 8 digits of your number.')
+      : head;
+}
+
+Future<void> openPatientWhatsApp(String clinicId, Map p) async {
+  final phone = txt(p['phone']);
+  if (phone.isEmpty) {
+    return;
+  }
+  var withPw = true;
+  try {
+    final r = await sb.from('patients').select('user_id, must_change_password').eq('id', txt(p['id'])).maybeSingle();
+    if (r != null) {
+      final hasLogin = txt(r['user_id']).isNotEmpty;
+      final stillDefault = r['must_change_password'] == true;
+      withPw = !hasLogin || stillDefault;
+    }
+  } catch (_) {}
+  final msg = waLoginMsg(txt(p['full_name']), clinicId, withPassword: withPw);
+  openUrl('https://wa.me/' + waPhone(phone) + '?text=' + Uri.encodeComponent(msg));
+}
+
+// تذكير ميعاد على واتساب: اليوم والساعة من نفس الميعاد
+String waApptMsg(String name, Map a) {
+  final day = fmtDay(a['starts_at']);
+  final time = DateFormat('h:mm a', loc).format(dt(a['starts_at']).toLocal());
+  final clinic = gClinicName.trim();
+  return 'السلام عليكم يا $name، تذكير بموعدك' + (clinic.isEmpty ? '' : ' في $clinic') + ' يوم $day الساعة $time. لو محتاج تغيّره كلمنا. 🌷';
+}
 void openMap(String address) =>
     openUrl('https://www.google.com/maps/search/?api=1&query=' + Uri.encodeComponent(address));
 String esc(String x) => x.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -1201,6 +1243,13 @@ class ApptTile extends StatelessWidget {
               tooltip: 'اتصال',
               icon: const Icon(Icons.call_rounded, color: kPrimary),
               onPressed: () => callPhone(phone),
+            ),
+          if (showPatient && phone.isNotEmpty)
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: L('واتساب', 'WhatsApp'),
+              icon: const Icon(Icons.chat_rounded, color: Color(0xFF25D366)),
+              onPressed: () => openUrl('https://wa.me/' + waPhone(phone) + '?text=' + Uri.encodeComponent(waApptMsg(name, a))),
             ),
           StatusBadge(txt(a['status'])),
         ]),
@@ -7865,14 +7914,7 @@ List<Widget> apptActionBar(BuildContext context, Map a, VoidCallback refresh) {
       apptBtn(Icons.call_rounded, L('اتصال', 'Call'), () => callPhone(phone)),
     if (phone.isNotEmpty)
       apptBtn(Icons.chat_rounded, L('واتساب', 'WhatsApp'), () {
-        final when = dt(a['starts_at']).toLocal();
-        final day = fmtDay(a['starts_at']);
-        final time = DateFormat('h:mm a', loc).format(when);
-        final clinic = gClinicName.trim();
-        final msg = 'السلام عليكم يا $name، تذكير بموعدك' +
-            (clinic.isEmpty ? '' : ' في $clinic') +
-            ' يوم $day الساعة $time. لو محتاج تغيّره كلمنا. 🌷';
-        openUrl('https://wa.me/' + waPhone(phone) + '?text=' + Uri.encodeComponent(msg));
+        openUrl('https://wa.me/' + waPhone(phone) + '?text=' + Uri.encodeComponent(waApptMsg(name, a)));
       }),
   ];
 }
@@ -8941,6 +8983,194 @@ class _PatientsTabState extends State<PatientsTab> {
       );
 }
 
+
+// ===== صندوق ملخص المريض: أول ٥ ثواني في ملف المريض =====
+// كل القيم بتيجي من حقول موجودة أصلاً في الداتابيز. مفيش حقل جديد ومفيش أي كتابة.
+
+// تاريخ بأرقام (28/12/2026) — التاريخ بالحروف العربي بيتلخبط في العرض من اليمين للشمال
+String fmtNumDate(dynamic v) {
+  try {
+    final d = dt(v);
+    return '${d.day}/${d.month}/${d.year}';
+  } catch (_) {
+    return '';
+  }
+}
+
+// 5/1 · 6:30 م
+String fmtNumDayTime(dynamic v) {
+  try {
+    final d = dt(v);
+    return '${d.day}/${d.month} · ' + DateFormat('h:mm', 'en').format(d) + ' ' + (d.hour < 12 ? L('ص', 'AM') : L('م', 'PM'));
+  } catch (_) {
+    return '';
+  }
+}
+
+// العمر متخزن نص حر في الأسئلة (ممكن "34" أو "34 سنة" أو أرقام عربي) — بنطلع الرقم بس
+String ageYears(String raw) {
+  const ar = '٠١٢٣٤٥٦٧٨٩';
+  var t = raw;
+  for (var i = 0; i < 10; i++) {
+    t = t.replaceAll(ar[i], '$i');
+  }
+  final m = RegExp(r'\d{1,3}').firstMatch(t);
+  if (m == null) return '';
+  final n = int.tryParse(m.group(0)!) ?? 0;
+  if (n <= 0 || n > 120) return '';
+  return '$n ' + L('سنة', 'yrs');
+}
+
+// مفتاح للمقارنة: بنشيل المسافات والعلامات وكلمة حساسية عشان ميتكررش نفس التحذير
+String _alertKey(String s) {
+  var t = s.replaceAll(RegExp(r'[\s:،,.\-—()/]'), '');
+  for (final w in ['حساسية', 'دوا', 'Allergy', 'allergy']) {
+    t = t.replaceAll(w, '');
+  }
+  return t;
+}
+
+// شريط «خد بالك»: تحذير واحد لكل حاجة، مفيش تكرار بين الأسئلة وملف المريض
+List<String> mergeAlerts(List<String> raw) {
+  final out = <String>[];
+  for (final r in raw) {
+    final t = r.trim();
+    if (t.isEmpty) continue;
+    final k = _alertKey(t);
+    if (k.isEmpty) continue;
+    var dup = false;
+    for (final o in out) {
+      final ko = _alertKey(o);
+      if (ko == k || ko.contains(k) || k.contains(ko)) {
+        dup = true;
+        break;
+      }
+    }
+    if (!dup) out.add(t);
+  }
+  return out;
+}
+
+class PatientSummaryBox extends StatelessWidget {
+  final String age, sex, lastVisit, nextVisit, ortho;
+  final num balance;
+  final List<String> alerts;
+  final bool showAlerts;
+  const PatientSummaryBox({
+    super.key,
+    required this.age,
+    required this.sex,
+    required this.lastVisit,
+    required this.nextVisit,
+    required this.balance,
+    this.ortho = '',
+    this.alerts = const <String>[],
+    this.showAlerts = true,
+  });
+
+  static const _red = Color(0xFFB91C1C);
+  static const _redDark = Color(0xFF991B1B);
+  static const _redBg = Color(0xFFFEE2E2);
+  static const _redLine = Color(0xFFFCA5A5);
+  static const _purple = Color(0xFF7C3AED);
+
+  Widget _chip(String t, Color c) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(color: c.withAlpha(20), borderRadius: BorderRadius.circular(999)),
+        child: mat.Text(t, style: TextStyle(color: c, fontSize: 12.5, fontWeight: FontWeight.w900)),
+      );
+
+  Widget _cell(IconData ic, String label, String value) {
+    final none = value.trim().isEmpty || value.trim() == '—';
+    return Expanded(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(ic, size: 15, color: kMuted),
+          const SizedBox(width: 5),
+          mat.Text(label, style: TextStyle(color: kMuted, fontSize: 11.5, fontWeight: FontWeight.w700)),
+        ]),
+        const SizedBox(height: 3),
+        mat.Text(none ? '—' : value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: none ? kMuted : kInk, fontSize: none ? 14.5 : 15.5, fontWeight: FontWeight.w900)),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final who = [if (age.trim().isNotEmpty) age.trim(), if (sex.trim().isNotEmpty) sex.trim()].join(' · ');
+    final pills = [for (final a in alerts) if (a.trim().isNotEmpty) a.trim()];
+    final shown = pills.length > 4 ? pills.take(4).toList() : pills;
+    final rest = pills.length - shown.length;
+    return Panel(
+      padding: const EdgeInsets.all(14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (who.isNotEmpty || ortho.trim().isNotEmpty) ...[
+          Row(children: [
+            if (who.isNotEmpty) _chip(who, kPrimary),
+            const Spacer(),
+            if (ortho.trim().isNotEmpty) _chip(ortho.trim(), _purple),
+          ]),
+          const SizedBox(height: 12),
+        ],
+        Row(children: [
+          _cell(Icons.history_rounded, L('آخر زيارة', 'Last visit'), lastVisit),
+          _cell(Icons.event_available_rounded, L('الميعاد الجاي', 'Next visit'), nextVisit),
+        ]),
+        // شريط الفلوس بيظهر بس لما يكون عليه فلوس. مفيش سطر أخضر لما يبقى صفر.
+        if (balance > 0.5) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: _redBg, borderRadius: BorderRadius.circular(12)),
+            child: Row(children: [
+              const Icon(Icons.account_balance_wallet_rounded, size: 18, color: _red),
+              const SizedBox(width: 8),
+              Expanded(
+                child: mat.Text(L('عليه ', 'Owes ') + money(balance) + L(' — مستحق', ' — due'),
+                    style: const TextStyle(color: _redDark, fontSize: 13.5, fontWeight: FontWeight.w900)),
+              ),
+            ]),
+          ),
+        ],
+        // شريط «خد بالك»: إيجابيات بس. أي إجابة «لا» مبتظهرش هنا خالص.
+        if (showAlerts && shown.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: _redBg, borderRadius: BorderRadius.circular(12), border: Border.all(color: _redLine)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.warning_amber_rounded, size: 18, color: _red),
+                const SizedBox(width: 6),
+                mat.Text(L('خد بالك', 'Careful'), style: const TextStyle(color: _redDark, fontSize: 13, fontWeight: FontWeight.w900)),
+              ]),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final a in shown)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(999)),
+                    child: mat.Text(a, style: const TextStyle(color: _redDark, fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                if (rest > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(999)),
+                    child: mat.Text('+' + '$rest', style: const TextStyle(color: _redDark, fontSize: 12, fontWeight: FontWeight.w900)),
+                  ),
+              ]),
+            ]),
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
 class PatientDetail extends StatefulWidget {
   final Map p;
   final String clinicId;
@@ -8956,6 +9186,10 @@ class _PatientDetailState extends State<PatientDetail> {
   final chargesKey = GlobalKey();
   bool hasOrtho = false, hasTeeth = false, hasDebt = false;
   int visitCount = 0;
+  // ملخص المريض: القيم اللي بتظهر فوق الملف في أول ٥ ثواني
+  String sumAge = '', sumSex = '', sumLastVisit = '', sumNextVisit = '', sumOrtho = '';
+  double sumBalance = 0;
+  List<String> sumAlerts = const <String>[];
   // One timeline: visits + tooth-chart changes + treatment-plan events.
   late Future<List<dynamic>> ev;
   late Future<List<Map<String, dynamic>>> tl;
@@ -9019,6 +9253,7 @@ class _PatientDetailState extends State<PatientDetail> {
     ev = loadEvents();
     tl = buildTimeline();
     setState(() {});
+    extras();
   }
 
   @override
@@ -9255,11 +9490,72 @@ class _PatientDetailState extends State<PatientDetail> {
     try {
       hasTeeth = (await sb.from('tooth_status').select('tooth').eq('patient_id', pid).limit(1) as List).isNotEmpty;
     } catch (_) {}
+    var bal = 0.0;
     try {
       final ch = await sb.from('patient_charges').select('amount, paid_amount').eq('patient_id', pid) as List;
-      hasDebt = ch.fold<double>(0, (a, x) => a + amt(x['amount']) - amt(x['paid_amount'])) > 0.5;
+      bal = ch.fold<double>(0, (a, x) => a + amt(x['amount']) - amt(x['paid_amount']));
+      hasDebt = bal > 0.5;
     } catch (_) {}
-    if (mounted) setState(() {});
+
+    /* ---- ملخص المريض: كل قيمة من حقل موجود أصلاً. مفيش حقل جديد ومفيش أي كتابة. ---- */
+    var lastV = '', nextV = '', ageV = '', sexV = '', orthoV = '';
+    final al = <String>[];
+    try {
+      final v = List<dynamic>.from(await sb.from('visits').select('visit_date').eq('patient_id', pid).order('visit_date', ascending: false).limit(1));
+      if (v.isNotEmpty) lastV = fmtNumDate(v.first['visit_date']);
+    } catch (_) {}
+    try {
+      final a = List<dynamic>.from(await sb
+          .from('appointments')
+          .select('starts_at')
+          .eq('patient_id', pid)
+          .eq('status', 'booked')
+          .gte('starts_at', DateTime.now().toUtc().toIso8601String())
+          .order('starts_at')
+          .limit(1));
+      if (a.isNotEmpty) nextV = fmtNumDayTime(a.first['starts_at']);
+    } catch (_) {}
+    try {
+      final r = await sb.from('patient_intake').select('age, sex, answers, details').eq('patient_id', pid).maybeSingle();
+      if (r != null) {
+        ageV = ageYears(txt(r['age']));
+        final sx = txt(r['sex']);
+        sexV = sx == 'female' ? L('أنثى', 'Female') : (sx == 'male' ? L('ذكر', 'Male') : '');
+        al.addAll(intakeAlerts(Map<String, dynamic>.from(r as Map)));
+      }
+    } catch (_) {}
+    if (txt(p['allergies']).isNotEmpty) al.insert(0, L('حساسية: ', 'Allergy: ') + txt(p['allergies']));
+    if (txt(p['chronic_conditions']).isNotEmpty) {
+      al.insert(txt(p['allergies']).isNotEmpty ? 1 : 0, txt(p['chronic_conditions']));
+    }
+    try {
+      final cs = List<dynamic>.from(await sb.from('ortho_cases').select('start_date, months, status').eq('patient_id', pid).order('created_at', ascending: false).limit(1));
+      if (cs.isNotEmpty) {
+        final c = cs.first as Map;
+        final months = int.tryParse(txt(c['months'])) ?? 18;
+        if (txt(c['status']) == 'done') {
+          orthoV = L('تقويم — خلص', 'Braces — done');
+        } else {
+          final st = dt(c['start_date']);
+          final now = DateTime.now();
+          var mn = (now.year - st.year) * 12 + (now.month - st.month) + 1;
+          if (mn < 1) mn = 1;
+          if (mn > months) mn = months;
+          orthoV = L('تقويم — شهر $mn من $months', 'Braces — month $mn of $months');
+        }
+      }
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        sumAge = ageV;
+        sumSex = sexV;
+        sumLastVisit = lastV;
+        sumNextVisit = nextV;
+        sumOrtho = orthoV;
+        sumBalance = bal;
+        sumAlerts = mergeAlerts(al);
+      });
+    }
   }
 
   Future<void> openAccounts() async {
@@ -9526,6 +9822,43 @@ class _PatientDetailState extends State<PatientDetail> {
               const Divider(height: 24, color: kLine),
               if (txt(p['allergies']).isNotEmpty) ...[Text('الحساسية: ' + txt(p['allergies'])), const SizedBox(height: 4)],
               Text('أمراض مزمنة: ' + (txt(p['chronic_conditions']).isEmpty ? 'لا يوجد' : txt(p['chronic_conditions']))),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 12),
+            child: PatientSummaryBox(
+              age: sumAge,
+              sex: sumSex,
+              lastVisit: sumLastVisit,
+              nextVisit: sumNextVisit,
+              balance: sumBalance,
+              ortho: sumOrtho,
+              alerts: sumAlerts,
+              // التاريخ المرضي للدكتور بس — السكرتيرة بتشوف المواعيد والفلوس
+              showAlerts: !gStaffMode,
+            ),
+          ),
+          Panel(
+            onTap: () => openPatientWhatsApp(widget.clinicId, p),
+            padding: const EdgeInsets.all(16),
+            child: Row(children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: const BoxDecoration(color: Color(0xFF25D366), shape: BoxShape.circle),
+                child: const Icon(Icons.chat_rounded, color: Colors.white, size: 24),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  mat.Text(L('إرسال بيانات الدخول واتساب', 'Send login details on WhatsApp'),
+                      style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5, color: kInk)),
+                  const SizedBox(height: 2),
+                  mat.Text(L('رسالة جاهزة فيها اللينك والباسورد', 'A ready message with the link and password'),
+                      style: TextStyle(color: kMuted, fontSize: 11.5)),
+                ]),
+              ),
+              Icon(Icons.chevron_left_rounded, color: kMuted),
             ]),
           ),
           Panel(
